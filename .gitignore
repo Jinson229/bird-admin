@@ -1,0 +1,20 @@
+# Quarantine & temporary files
+/temp/
+/.agent-trash/
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Dependencies & build outputs
+node_modules/
+dist/
+coverage/
+
+# IDE & OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.log

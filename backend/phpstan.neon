@@ -1,0 +1,12 @@
+parameters:
+    level: 6
+    paths:
+        - app/common
+        - app/module
+        - phpstan/rules
+    tmpDir: runtime/phpstan
+
+rules:
+    - PHPStanRules\ForbidReadonlyRule
+    - PHPStanRules\ForbidRawBuilderWriteRule
+    - PHPStanRules\ForbidDirectDbConnectionBypassRule

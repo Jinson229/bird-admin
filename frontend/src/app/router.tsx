@@ -1,0 +1,54 @@
+import { Route, Routes } from 'react-router';
+import { RouteGuard } from '@/common/auth/RouteGuard';
+import { EmptyView } from '@/common/components/StateViews';
+import type { ModuleRegistry } from '@/common/module/types';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { AdminLayout } from './layouts/AdminLayout';
+
+export interface AppRoutesProps {
+  registry: ModuleRegistry;
+}
+
+function DashboardOverview({ moduleCount }: { moduleCount: number }) {
+  return (
+    <Card className="max-w-xl">
+      <CardHeader>
+        <CardTitle>bird-admin 管理后台基座已就绪</CardTitle>
+        <CardDescription>
+          当前已装配 {moduleCount} 个前端业务模块，可通过 src/modules/index.ts 挂载新模块。
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="text-sm text-muted-foreground">
+        所有接口默认采用同源 /api 前缀并透传响应头 X-Request-Id。
+      </CardContent>
+    </Card>
+  );
+}
+
+export function AppRoutes({ registry }: AppRoutesProps) {
+  return (
+    <Routes>
+      <Route path="/" element={<AdminLayout registry={registry} />}>
+        <Route index element={<DashboardOverview moduleCount={registry.modules.length} />} />
+        {registry.routes.map((route) => (
+          <Route
+            key={route.path}
+            path={route.path.replace(/^\/+/, '')}
+            element={
+              <RouteGuard
+                requireAuth={route.requireAuth ?? true}
+                permission={route.permission}
+              >
+                {route.element}
+              </RouteGuard>
+            }
+          />
+        ))}
+        <Route
+          path="*"
+          element={<EmptyView title="404 页面不存在" description="请检查访问路径或从左侧菜单进入。" />}
+        />
+      </Route>
+    </Routes>
+  );
+}

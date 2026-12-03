@@ -1,0 +1,105 @@
+schema: spec-driven
+
+context: |
+  项目：bird-admin —— 前后端分离的单仓模块化管理后台（backend/ 与 frontend/）。
+  文档语言：Proposal、Specs、Design、Tasks 正文使用简体中文，但必须保留 OpenSpec 结构解析标记英文原文（`## ADDED/MODIFIED/REMOVED/RENAMED Requirements`、`### Requirement:`、`#### Scenario:`、`WHEN`/`THEN`/`AND`）；代码标识符、路由、表名字段、权限码与错误码使用英文。
+
+  ## 技术栈与工具链
+  - 后端（backend/）：PHP 8.5+、Webman 2.x（Workerman 常驻内存）、webman/database（仅 Query Builder）、webman/redis、webman/validation、Phinx（数据库迁移）。
+    - 质量工具：PHP-CS-Fixer（本地 `composer cs-fix`，验收/CI 只检不改 `composer cs-check`）、PHPStan level 6~8（`composer analyse`）、Pest 含 Architecture Tests（`composer test`）。
+  - 前端（frontend/）：React、TypeScript（strict）、Rsbuild 2.x、Tailwind CSS、shadcn/ui、pnpm。
+    - 质量工具：`tsc --noEmit`（`pnpm typecheck`）、ESLint 含模块边界与防环检查（`pnpm lint`）、Rsbuild（`pnpm build`）。
+
+  ## 模块化架构与跨模块依赖治理
+  - 前后端对称模块化：
+    - 后端：共享基座 `backend/app/common/`（Layer 0）；业务模块 `backend/app/module/<module>/`（含 `module.php` 与 `{controller,service,table,validator}`，按需建 `{api,event,listener}`）。
+    - 前端：共享基座 `frontend/src/common/` 与原语层 `frontend/src/components/ui/`；业务模块 `frontend/src/modules/<module>/{pages,components,api,types.ts,routes.tsx,index.ts}`。
+  - 分层、同层规则与显式依赖声明（严禁循环依赖）：
+    - 依赖单向向下：业务模块（`business`）-> 核心模块（`core`）-> 共享基座（`common`）；`common` 严禁反向依赖任何业务/核心模块。
+    - 同层规则：`core` 同层允许单向无环依赖；`business` 同层默认禁止直接依赖，优先经同步事件或下沉至 `core`/`common` 协作（确需单向例外须在 `design.md` 显式论证且满足 DAG 无环）。
+    - 每个后端模块必须通过 `module.php` 显式声明 `name`、`layer`、`requires`、`routes`、`permissions`、`listeners`。
+    - 启动期 `ModuleRegistry` 完整性检查：校验重复模块名、重复路由（方法+路径）、重复权限码、非法跨层/循环/缺失依赖以及监听器类与方法有效性，任一失败即 fail-fast 报错。
+  - 跨模块边界与协作：
+    - 后端对外唯一白名单：仅允许跨模块引用已在 `requires` 中声明模块的 `api/`（薄门面）与 `event/`（事件契约）；禁止跨模块引用对方 `table/`、`service/`、`controller/`、`validator/`（均由 Pest Arch Test 强制校验）。
+    - 跨模块 `api/` 优先提供批量查询方法（如 `findByIds(array $ids)`），防止列表页跨模块 N+1 查询。
+    - 跨模块写操作严禁直接写他模块表（无例外）；只读跨表复杂统计若确需 SQL JOIN，须在 `design.md` 显式说明并声明 `requires` 走只读豁免。
+    - 同步事件（`app/common/` 的轻量 `EventBus`）语义：
+      - 事件类归属发布方模块 `event/`（全局通用事件归 `app/common/event/`），订阅方顺着 `requires` 方向引用，不产生反向依赖。
+      - 监听器声明 `[Class::class, 'method']` 于 Worker 启动期一次性只读装配，由 Webman DI 容器解析无状态监听器实例调用（禁持有请求级可变属性）。
+      - 事务与失败：同步监听器复用当前数据库连接参与调用方事务，异常向上传播并触发主事务回滚；按模块拓扑与声明顺序确定性执行；`EventBus` 必须限制重入/递归派发深度。
+      - 外部副作用：邮件、外部 HTTP、文件/对象存储 IO、消息推送等不可回滚外部副作用禁止在事务提交前直接执行，须走提交后钩子（after-commit）或异步队列并明确失败重试/补偿策略。
+    - 前端模块仅通过 `src/modules/<mod>/index.ts` 对外导出；ESLint 强制禁止 `src/common/*` 引用 `src/modules/*`、禁止跨模块深路径导入、禁止模块循环 `import`。
+  - 后端务实三层：`Controller`（入参校验 + 调 Service + 统一响应）-> `Service`（业务逻辑 + 事务边界 + 跨模块调用）-> `XxxTable`（继承 `BaseTable` 的薄表类）。
+  - 不强行引入 Repository 中间层，不强制 DTO 样板类：优先使用原生关联数组、显式参数与 PHPStan `@phpstan-type` / array-shape 注解；仅在具备稳定全局语义的结构（如认证上下文、状态 `enum`）按需建类。
+
+  ## 后端铁律（PHP 8.5+ / Webman 2.x）
+  - 严格类型：自研源码（`app/module/`、`app/common/`）与测试文件（`tests/`）必须声明 `declare(strict_types=1);`，显式标注参数与返回类型；Webman 框架自带引导/监控进程（如 `app/process/Monitor.php`）不强行改造。
+  - 禁用 `readonly`：同时禁用 `readonly class` 与 `readonly` 属性修饰符；PHP-CS-Fixer 规则不得自动引入 `readonly`。
+  - 少用闭包（按用途约束）：业务层禁止滥用高阶函数式链式回调与深层逻辑嵌套，优先具名方法、可调用类与显式 `foreach`；允许在框架/测试必需回调处使用简短闭包（`Db::transaction`、Query Builder 嵌套条件组、`Route::group`、Pest 测试用例、CLI/进程适配器）。
+  - Controller 禁碰 DB：`Controller` 只能调用 `Service`，严禁直接引用 `support\Db`、`Illuminate\Database\*` 或任何 `*Table` 类。
+  - 禁用 ORM，统一静态无状态 `BaseTable` + Query Builder：
+    - 严禁使用 Eloquent ORM（禁继承 `support\Model` / `Illuminate\Database\Eloquent\Model`，禁 Eloquent 关联、Scope、Accessor/Mutator、Model 事件）。
+    - 全项目仅允许 `BaseTable` 调用 `support\Db::table()` / `Db::connection()->table()`，业务代码严禁硬编码 `Db::table('表名')`。
+    - 每张业务表对应一个 `XxxTable extends BaseTable`（静态无状态调用），集中声明表名、主键、列常量、默认查询列、可写字段白名单与可排序字段白名单；禁止 `SELECT *`。
+    - 写入安全与并发一致性：严禁将原始请求数组整包写入 DB，写入必须走可写字段白名单或校验器显式映射；动态排序与筛选必须走白名单映射；原始 SQL（`Db::raw` / `whereRaw` / `selectRaw`）必须使用参数绑定；关键唯一性必须由数据库唯一索引兜底；涉及重复提交或并发更新的写接口须明确幂等键、乐观锁或条件更新策略。
+    - `BaseTable` 保持极薄与无状态：每次 `query()` 返回全新 `Query\Builder`，严禁自造 ORM 特性（ActiveRecord 写回、脏检查、隐式关联懒加载、模型事件）。
+  - Workerman 常驻内存安全（适用请求路径与业务/基座代码 `app/module/`、`app/common/`；CLI 命令、框架进程适配器如 `Monitor.php` 与测试回调除外）：
+    - 严禁使用 `exit`、`die`、`dd`、`dump`、`var_dump`、`print_r`、`echo`。
+    - 严禁使用静态属性或全局变量存储请求级状态；`XxxTable` 仅允许 `const` 与纯无状态静态方法，严禁声明任何 `static` 属性；DI 单例 Service/Listener 不得持有请求级可变属性；保持 `controller_reuse => false`。
+    - 严禁直接读写 `$_GET`、`$_POST`、`$_COOKIE`、`$_SESSION`、`$_SERVER`，统一经 `support\Request` 获取。
+    - 事务必须通过 `Db::transaction()` 或 `try/finally` 确保提交/回滚防连接池泄漏；批处理/导出必须游标或分块执行，禁全表拉入内存；禁请求路径阻塞 `sleep()`。
+  - 认证、授权与路由安全：
+    - 必须调用 `Route::disableDefaultRoute()`，所有业务接口通过模块 `routes.php` 显式注册，严禁通过默认路由绕过中间件鉴权。
+    - 接口默认拒绝（Deny-by-default）：默认要求认证（401）与权限码授权（403），公开接口须在路由定义处显式标记白名单。
+    - 涉及归属/租户/部门等数据范围隔离的资源，单条读取、修改、删除操作必须校验对象归属与数据范围（防越权）；操作者身份一律从认证上下文获取。
+  - 接口、分页与序列化契约：
+    - 统一 JSON 信封 `{ code, msg, data }`（成功 `code = 0`，422 校验失败附字段级 `errors`）；`X-Request-Id` 置于响应头（由中间件透传或生成并写入结构化日志），不放 JSON Body。
+    - 统一分页结构 `{ items, total, page, page_size }`；默认 `page = 1`、`page_size = 20`，硬上限 `100`；`page < 1`、`page_size < 1`、`page_size > 100` 或非整数必须返回 HTTP `422`（校验层与 `BaseTable::paginate()` 双重兜底）；列表排序必须稳定（次级默认追加主键 `id` 兜底，防翻页漂移）。
+    - 序列化约定：日期时间统一 ISO 8601（带时区，默认 `Asia/Shanghai`）；超出 JS 安全整数范围（`> 2^53 - 1`）的 ID 按字符串输出；显式保留 `null` 语义，不混用空串。
+  - 校验、存储与生产配置：
+    - 入参统一走 `webman/validation` 独立校验器；密码使用 `password_hash` 且敏感字段响应脱敏；所有表结构变更走 Phinx 迁移。
+    - 密钥与数据库/Redis 凭证统一经环境变量读取，严禁硬编码入库；生产环境强制关闭 `debug` 与堆栈输出；日志自动脱敏（密码、Token、密钥、敏感个人字段）。
+
+  ## 前端铁律（React / TS / Rsbuild 2.x / Tailwind / shadcn/ui）
+  - TypeScript 开启 `strict: true`，禁止使用 `any`（未知数据使用 `unknown` + 类型收窄或 Schema 校验）。
+  - `src/components/ui/` 仅放 shadcn/ui 原语组件，严禁耦合业务逻辑或网络请求。
+  - 样式统一使用 Tailwind 语义化 CSS Token（兼容明暗主题），避免散落硬编码色值。
+  - 网络请求统一经 `src/common/` 封装的 HTTP Client（Token 注入、`X-Request-Id` 透传、401 处理、统一错误提示、请求取消），禁止组件内裸调 `fetch`。
+  - 服务端数据状态与本地 UI 状态分离；列表搜索/筛选/分页须处理请求竞态（取消过期请求或忽略旧响应）；关键提交须防重复提交；表单采用 Schema 校验并与后端校验规则对齐；路由守卫与按钮权限统一消费后端权限码（`<module>:<resource>:<action>`）。
+
+  ## 验收门禁（按变更影响范围执行，并接入 CI；guidance 仅作执行提示不替代 CI）
+  - OpenSpec 校验（所有变更）：`openspec validate <change> --strict`
+  - `backend/` 变更：本地 `composer cs-fix`，验收与 CI 执行 `composer cs-check`、`composer analyse`、`composer test`
+  - `frontend/` 变更：`pnpm typecheck`、`pnpm lint`、`pnpm build`
+  - 涉及共享 API 契约、权限码、数据结构或跨端变更时，双端门禁均须通过。
+
+rules:
+  proposal:
+    - 明确受影响的后端模块与前端模块边界，标注是否新增或修改模块间 `requires` 依赖、对外 `api/` 门面、`event/` 契约或 `common/` 基座。
+    - 若涉及数据库迁移、公共响应/分页契约、权限码或路由鉴权变更，必须在影响范围中显式列出。
+  specs:
+    - 正文使用简体中文，严格保留 OpenSpec 解析标记英文原文（`## ADDED/MODIFIED/REMOVED/RENAMED Requirements`、`### Requirement:`、`#### Scenario:`、`WHEN`/`THEN`/`AND`）。
+    - 接口类需求必须明确请求参数、校验规则、认证与权限码（及适用时的数据归属范围）、响应/分页契约（`{ code, msg, data }` + 响应头 `X-Request-Id`）及异常场景（401 / 403 / 422）。
+    - 列表类能力必须覆盖默认分页、`page_size > 100`、`page_size < 1`、`page < 1`、非整数分页参数（均返 422）、空列表以及稳定排序场景。
+    - 跨模块协作需求需明确依赖方向（调用对方 `api/` 或监听对方 `event/` 反转依赖）、批量查询防 N+1 策略及外部副作用的提交后执行语义。
+    - 前端交互需求需覆盖加载态、空态、错误态、无权限态、请求竞态与防重复提交。
+  design:
+    - 后端设计必须明确 Controller / Service / XxxTable / api 门面职责边界、模块 `requires` 与同层规则、显式路由与权限中间件挂载、Phinx 表结构与唯一索引、列常量/可写白名单/排序白名单与并发控制策略，不得引入 ORM、Repository 冗余层、强制 DTO、`readonly` 或业务层滥用闭包。
+    - 明确 Workerman 常驻内存与事件语义（零静态请求态、`BaseTable` 无状态、DI 无状态监听器、同连接事务与异常回滚、防递归、外部副作用提交后执行、Redis 键命名与 TTL）。
+    - 前端设计需明确模块目录结构、对外 `index.ts` 导出面、路由/菜单/权限挂载、shadcn/ui 复用策略、状态分层与请求竞态处理。
+  tasks:
+    - 按本次变更实际受影响范围拆解任务（不强行套用无关步骤）；跨端变更按「Phinx 迁移 -> 后端 Table/Validator/Service/Api/Controller + Pest 测试 -> 前端 API/类型/页面 -> 范围匹配门禁验收」拆解。
+    - 后端任务必须包含 Pest 测试（覆盖主路径、参数校验、认证/权限与归属边界、分页异常返 422 与稳定排序，以及 Arch Test 守住铁律与模块边界）。
+    - 前端任务须包含关键表单校验、权限显隐/路由拦截及竞态/防重交互验证。
+    - 末尾必须列出与受影响范围匹配的门禁验收任务（含 `openspec validate <change> --strict`；后端 `composer cs-check` / `composer analyse` / `composer test`；前端 `pnpm typecheck` / `pnpm lint` / `pnpm build`）。
+
+operations:
+  apply:
+    guidance:
+      - 严格遵守 context 中的前后端铁律与跨模块边界：禁 `readonly`、按用途约束闭包、`declare(strict_types=1)`、禁 ORM 改用静态无状态 `BaseTable` + Query Builder（可写/排序白名单）、不强制 Repository/DTO、Controller 禁碰 DB/Table、禁用默认路由且默认鉴权、跨模块仅引用 `requires` 的 `api/` 与 `event/`、Workerman 常驻内存约束、列表分页上限 100（越界/非法返 422）。
+      - 按变更影响范围执行对应门禁（后端变更跑 `composer cs-fix` -> `composer cs-check`、`composer analyse`、`composer test`；前端变更跑 `pnpm typecheck`、`pnpm lint`、`pnpm build`；涉及共享契约或跨端变更则双端全跑），并执行 `openspec validate <change> --strict`。
+      - 若上述工具链脚本或 CI 门禁尚未初始化（首个基础设施变更阶段），须先搭建完成再执行门禁验证，不得跳过门禁。
+  archive:
+    guidance:
+      - 归档前确认 `openspec validate <change> --strict` 以及与受影响范围匹配的 `backend/`、`frontend/` 验收门禁（含 `composer cs-check`、架构与模块依赖边界测试）全部通过，且无残留调试代码（`dd`、`var_dump`、`console.log`）或 Eloquent 示例文件。
+      - 核对 delta specs 与实际实现的显式路由、权限码、模块 `requires`、`{ code, msg, data }` + `X-Request-Id` 契约、分页 422 校验及数据结构完全一致。

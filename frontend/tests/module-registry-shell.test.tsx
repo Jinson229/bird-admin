@@ -1,0 +1,77 @@
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { AppProviders } from '@/app/providers/AppProviders';
+import { AppRoutes } from '@/app/router';
+import { createModuleRegistry } from '@/common/module/registry';
+import type { ModuleDefinition } from '@/common/module/types';
+
+const sampleModules: ModuleDefinition[] = [
+  {
+    name: 'system',
+    permissions: ['system:user:list', 'system:role:list'],
+    menus: [
+      { key: 'users', label: '用户管理', path: '/system/users', permission: 'system:user:list', order: 1 },
+      { key: 'roles', label: '角色管理', path: '/system/roles', permission: 'system:role:list', order: 2 },
+    ],
+    routes: [
+      { path: '/system/users', permission: 'system:user:list', element: <div>Users Page</div> },
+      { path: '/system/roles', permission: 'system:role:list', element: <div>Roles Page</div> },
+    ],
+  },
+];
+
+describe('ModuleRegistry and AdminLayout shell', () => {
+  it('mounts registered module routes and filters sidebar menus by user permissions', () => {
+    const registry = createModuleRegistry(sampleModules);
+
+    render(
+      <AppProviders
+        initialToken="tok"
+        initialUser={{ id: '1', username: 'operator', permissions: ['system:user:list'] }}
+      >
+        <MemoryRouter initialEntries={['/system/users']}>
+          <AppRoutes registry={registry} />
+        </MemoryRouter>
+      </AppProviders>
+    );
+
+    expect(screen.getByText('Users Page')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '用户管理' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '角色管理' })).not.toBeInTheDocument();
+  });
+
+  it('intercepts unauthorized module route and displays 403 ForbiddenView', () => {
+    const registry = createModuleRegistry(sampleModules);
+
+    render(
+      <AppProviders
+        initialToken="tok"
+        initialUser={{ id: '1', username: 'operator', permissions: ['system:user:list'] }}
+      >
+        <MemoryRouter initialEntries={['/system/roles']}>
+          <AppRoutes registry={registry} />
+        </MemoryRouter>
+      </AppProviders>
+    );
+
+    expect(screen.queryByText('Roles Page')).not.toBeInTheDocument();
+    expect(screen.getByText('403 无访问权限')).toBeInTheDocument();
+  });
+
+  it('throws on duplicate module names or duplicate permission codes', () => {
+    expect(() =>
+      createModuleRegistry([
+        { name: 'system', routes: [], menus: [], permissions: [] },
+        { name: 'system', routes: [], menus: [], permissions: [] },
+      ])
+    ).toThrow(/Duplicate frontend module name/);
+
+    expect(() =>
+      createModuleRegistry([
+        { name: 'a', routes: [], menus: [], permissions: ['system:user:list'] },
+        { name: 'b', routes: [], menus: [], permissions: ['system:user:list'] },
+      ])
+    ).toThrow(/Duplicate frontend permission code/);
+  });
+});

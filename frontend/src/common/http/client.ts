@@ -1,0 +1,177 @@
+import type { ApiEnvelope } from '@/common/types/api';
+import { getBoundAuthToken, notifyBoundUnauthorized } from './authBridge';
+import { ApiAuthError, ApiError, ApiForbiddenError, ApiValidationError } from './errors';
+
+export interface HttpClientOptions {
+  baseUrl?: string;
+  getToken?: () => string | null;
+  onUnauthorized?: (error: ApiAuthError) => void;
+  fetchImpl?: typeof fetch;
+}
+
+export interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+  requestId?: string;
+}
+
+export interface ResponseWithMeta<T> {
+  data: T;
+  requestId: string | null;
+}
+
+function generateRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function joinUrl(baseUrl: string, path: string): string {
+  if (/^https?:\/\//i.test(path)) {
+    return path;
+  }
+  const cleanBase = baseUrl.replace(/\/+$/, '');
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  return `${cleanBase}${cleanPath}`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizeValidationErrors(value: unknown): Record<string, string[]> {
+  if (!isRecord(value)) {
+    return {};
+  }
+  const normalized: Record<string, string[]> = {};
+  for (const [field, messages] of Object.entries(value)) {
+    if (Array.isArray(messages)) {
+      normalized[field] = messages.map((item) => String(item));
+    } else if (typeof messages === 'string') {
+      normalized[field] = [messages];
+    }
+  }
+  return normalized;
+}
+
+export function resolveDefaultApiBaseUrl(): string {
+  const configured = import.meta.env.PUBLIC_API_BASE_URL;
+  return typeof configured === 'string' ? configured.trim() : '';
+}
+
+export function createHttpClient(options: HttpClientOptions = {}) {
+  const baseUrl = options.baseUrl ?? resolveDefaultApiBaseUrl();
+
+  async function requestWithMeta<T>(
+    path: string,
+    reqOptions: RequestOptions = {}
+  ): Promise<ResponseWithMeta<T>> {
+    const fetchFn = options.fetchImpl ?? globalThis.fetch;
+    const method = reqOptions.method ?? 'GET';
+    const headers = new Headers(reqOptions.headers);
+
+    if (!headers.has('Accept')) {
+      headers.set('Accept', 'application/json');
+    }
+
+    const outgoingRequestId = reqOptions.requestId ?? generateRequestId();
+    if (!headers.has('X-Request-Id')) {
+      headers.set('X-Request-Id', outgoingRequestId);
+    }
+
+    const token = options.getToken?.();
+    if (token && !headers.has('Authorization')) {
+      headers.set('Authorization', `Bearer ${token}`);
+    }
+
+    let serializedBody: BodyInit | undefined;
+    if (reqOptions.body !== undefined) {
+      if (reqOptions.body instanceof FormData || typeof reqOptions.body === 'string') {
+        serializedBody = reqOptions.body;
+      } else {
+        if (!headers.has('Content-Type')) {
+          headers.set('Content-Type', 'application/json');
+        }
+        serializedBody = JSON.stringify(reqOptions.body);
+      }
+    }
+
+    const response = await fetchFn(joinUrl(baseUrl, path), {
+      method,
+      headers,
+      body: serializedBody,
+      signal: reqOptions.signal,
+    });
+
+    const responseRequestId = response.headers.get('X-Request-Id');
+    let parsed: unknown = null;
+    const rawText = await response.text();
+    if (rawText.trim() !== '') {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        throw new ApiError('Invalid JSON response from server', response.status, response.status * 100, responseRequestId);
+      }
+    }
+
+    const envelope = isRecord(parsed) ? (parsed as Partial<ApiEnvelope<T>>) : null;
+    const code = typeof envelope?.code === 'number' ? envelope.code : response.status * 100;
+    const msg = typeof envelope?.msg === 'string' && envelope.msg !== '' ? envelope.msg : response.statusText || 'Request failed';
+
+    if (response.status === 401) {
+      const authError = new ApiAuthError(msg, code, responseRequestId);
+      options.onUnauthorized?.(authError);
+      throw authError;
+    }
+
+    if (response.status === 403) {
+      throw new ApiForbiddenError(msg, code, responseRequestId);
+    }
+
+    if (response.status === 422) {
+      const errors = normalizeValidationErrors(envelope?.errors);
+      throw new ApiValidationError(msg, errors, code, responseRequestId);
+    }
+
+    if (!response.ok || envelope === null || code !== 0) {
+      throw new ApiError(msg, response.status, code, responseRequestId);
+    }
+
+    return {
+      data: envelope.data as T,
+      requestId: responseRequestId,
+    };
+  }
+
+  async function request<T>(path: string, reqOptions: RequestOptions = {}): Promise<T> {
+    const result = await requestWithMeta<T>(path, reqOptions);
+    return result.data;
+  }
+
+  return {
+    request,
+    requestWithMeta,
+    get: <T>(path: string, reqOptions: Omit<RequestOptions, 'method' | 'body'> = {}) =>
+      request<T>(path, { ...reqOptions, method: 'GET' }),
+    post: <T>(path: string, body?: unknown, reqOptions: Omit<RequestOptions, 'method' | 'body'> = {}) =>
+      request<T>(path, { ...reqOptions, method: 'POST', body }),
+    put: <T>(path: string, body?: unknown, reqOptions: Omit<RequestOptions, 'method' | 'body'> = {}) =>
+      request<T>(path, { ...reqOptions, method: 'PUT', body }),
+    patch: <T>(path: string, body?: unknown, reqOptions: Omit<RequestOptions, 'method' | 'body'> = {}) =>
+      request<T>(path, { ...reqOptions, method: 'PATCH', body }),
+    delete: <T>(path: string, reqOptions: Omit<RequestOptions, 'method'> = {}) =>
+      request<T>(path, { ...reqOptions, method: 'DELETE' }),
+  };
+}
+
+export const httpClient = createHttpClient({
+  getToken: () => getBoundAuthToken(),
+  onUnauthorized: (error) => notifyBoundUnauthorized(error),
+});
+
+export function useHttpClient() {
+  return httpClient;
+}

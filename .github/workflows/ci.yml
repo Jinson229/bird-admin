@@ -1,0 +1,219 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect Change Scope
+    runs-on: ubuntu-latest
+    outputs:
+      run_backend: ${{ steps.filter.outputs.run_backend }}
+      run_frontend: ${{ steps.filter.outputs.run_frontend }}
+      run_docker: ${{ steps.filter.outputs.run_docker }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Classify changed paths and shared contracts
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" != "pull_request" ]; then
+            bash ./scripts/ci/classify-changes.sh "${GITHUB_EVENT_NAME}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git fetch --no-tags --depth=1 origin "${GITHUB_BASE_REF}"
+          git diff --name-only "origin/${GITHUB_BASE_REF}...HEAD" \
+            | bash ./scripts/ci/classify-changes.sh "pull_request" >> "$GITHUB_OUTPUT"
+
+  openspec-validate:
+    name: OpenSpec Strict Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate OpenSpec changes and specs (pinned v2.3.0)
+        run: npx --yes @fission-ai/openspec@2.3.0 validate --all --strict
+
+  backend-gates:
+    name: Backend Quality & MySQL Integration Gates
+    needs: [changes]
+    if: needs.changes.outputs.run_backend == 'true'
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: bird_admin_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP 8.5
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pdo_mysql, pcntl, posix, redis, mbstring
+          coverage: none
+
+      - name: Validate composer.json & composer.lock
+        working-directory: backend
+        run: composer validate --strict
+
+      - name: Install Composer dependencies
+        working-directory: backend
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Check coding style (dry-run)
+        working-directory: backend
+        run: composer cs-check
+
+      - name: Run PHPStan static analysis
+        working-directory: backend
+        run: composer analyse
+
+      - name: Run Pest unit and AST architecture tests
+        working-directory: backend
+        run: composer test
+
+      - name: Run real MySQL integration tests
+        working-directory: backend
+        env:
+          TEST_DB_ENABLED: '1'
+          TEST_DB_HOST: '127.0.0.1'
+          TEST_DB_PORT: '3306'
+          TEST_DB_DATABASE: 'bird_admin_test'
+          TEST_DB_USERNAME: 'root'
+          TEST_DB_PASSWORD: 'root'
+        run: composer test:integration
+
+  frontend-gates:
+    name: Frontend Quality, Boundary & Build Gates
+    needs: [changes]
+    if: needs.changes.outputs.run_frontend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install frozen frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: TypeScript typecheck
+        working-directory: frontend
+        run: pnpm typecheck
+
+      - name: ESLint boundaries and no-cycle check
+        working-directory: frontend
+        run: pnpm lint
+
+      - name: Vitest interaction and boundary tests
+        working-directory: frontend
+        run: pnpm test
+
+      - name: Rsbuild production build
+        working-directory: frontend
+        run: pnpm build
+
+  backend-docker:
+    name: Backend PHP 8.5 Container Runtime Check
+    needs: [changes]
+    if: needs.changes.outputs.run_docker == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build PHP 8.5 backend image
+        run: docker build -t bird-admin-backend:ci backend
+
+      - name: Verify PHP 8.5, extensions, platform requirements, and live Webman HTTP health probe
+        run: |
+          docker run --rm -v "$PWD/backend:/app" bird-admin-backend:ci sh -c '
+            set -euo pipefail
+            php -r "if (version_compare(PHP_VERSION, \"8.5.0\", \"<\")) { exit(1); }"
+            php -m | grep -qi "^pdo_mysql$"
+            php -m | grep -qi "^pcntl$"
+            php -m | grep -qi "^posix$"
+            php -m | grep -qi "^redis$"
+            composer install --no-interaction --prefer-dist --no-dev
+            composer check-platform-reqs --no-dev
+            php start.php start -d
+            trap "php start.php stop >/dev/null 2>&1 || true" EXIT
+            php -r '\''
+              $ok = false;
+              for ($i = 0; $i < 40; $i++) {
+                $ctx = stream_context_create(["http" => ["ignore_errors" => true, "timeout" => 2]]);
+                $body = @file_get_contents("http://127.0.0.1:8787/api/v1/health", false, $ctx);
+                if (is_string($body)) {
+                  $headers = $http_response_header ?? [];
+                  $statusLine = $headers[0] ?? "";
+                  $json = json_decode($body, true);
+                  $hasReqId = false;
+                  foreach ($headers as $h) {
+                    if (stripos($h, "X-Request-Id:") === 0) { $hasReqId = true; }
+                  }
+                  if (str_contains($statusLine, "200") && ($json["code"] ?? -1) === 0 && $hasReqId) {
+                    $ok = true;
+                    break;
+                  }
+                }
+                usleep(250000);
+              }
+              if (!$ok) { fwrite(STDERR, "Health probe failed\n"); exit(1); }
+              $ctx404 = stream_context_create(["http" => ["ignore_errors" => true, "timeout" => 2]]);
+              @file_get_contents("http://127.0.0.1:8787/index/index", false, $ctx404);
+              $status404 = ($http_response_header[0] ?? "");
+              if (!str_contains($status404, "404")) { fwrite(STDERR, "Default route did not return 404: $status404\n"); exit(1); }
+            '\''
+          '
+
+  ci-gate:
+    name: CI Gate (Required)
+    needs: [changes, openspec-validate, backend-gates, frontend-gates, backend-docker]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify scope detection and all required/triggered checks succeeded
+        shell: bash
+        env:
+          RES_CHANGES: ${{ needs.changes.result }}
+          RES_OPENSPEC: ${{ needs.openspec-validate.result }}
+          NEED_BACKEND: ${{ needs.changes.outputs.run_backend }}
+          RES_BACKEND: ${{ needs.backend-gates.result }}
+          NEED_FRONTEND: ${{ needs.changes.outputs.run_frontend }}
+          RES_FRONTEND: ${{ needs.frontend-gates.result }}
+          NEED_DOCKER: ${{ needs.changes.outputs.run_docker }}
+          RES_DOCKER: ${{ needs.backend-docker.result }}
+        run: bash ./scripts/ci/evaluate-ci-gate.sh

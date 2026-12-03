@@ -1,0 +1,80 @@
+<?php
+
+declare(strict_types=1);
+
+namespace app\common\http\middleware;
+
+use app\common\config\Env;
+use app\common\http\RequestId;
+use support\Response as SupportResponse;
+use Webman\Http\Request;
+use Webman\Http\Response;
+use Webman\MiddlewareInterface;
+
+final class CorsMiddleware implements MiddlewareInterface
+{
+    private const string ALLOW_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
+
+    private const string ALLOW_HEADERS = 'Authorization, Content-Type, X-Request-Id';
+
+    public function process(Request $request, callable $handler): Response
+    {
+        if (strtoupper($request->method()) === 'OPTIONS') {
+            $response = new SupportResponse(204, [], '');
+            self::applyResponseHeaders($request, $response);
+
+            return $response;
+        }
+
+        /** @var Response $response */
+        $response = $handler($request);
+        self::applyResponseHeaders($request, $response);
+
+        return $response;
+    }
+
+    public static function applyResponseHeaders(Request $request, Response $response): void
+    {
+        $matchedOrigin = self::resolveAllowedOrigin($request);
+        if ($matchedOrigin === null) {
+            return;
+        }
+
+        foreach (self::corsHeaders($matchedOrigin) as $name => $value) {
+            $response->withHeader($name, $value);
+        }
+    }
+
+    private static function resolveAllowedOrigin(Request $request): ?string
+    {
+        $allowedOrigins = Env::list('CORS_ALLOWED_ORIGINS');
+        if ($allowedOrigins === []) {
+            return null;
+        }
+
+        $origin = $request->header('Origin');
+        if (!is_string($origin) || $origin === '') {
+            return null;
+        }
+
+        if (!in_array($origin, $allowedOrigins, true)) {
+            return null;
+        }
+
+        return $origin;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private static function corsHeaders(string $origin): array
+    {
+        return [
+            'Access-Control-Allow-Origin' => $origin,
+            'Access-Control-Allow-Methods' => self::ALLOW_METHODS,
+            'Access-Control-Allow-Headers' => self::ALLOW_HEADERS,
+            'Access-Control-Expose-Headers' => RequestId::HEADER,
+            'Vary' => 'Origin',
+        ];
+    }
+}
