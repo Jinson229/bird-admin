@@ -34,6 +34,10 @@ context: |
 
   ## 后端铁律（PHP 8.5+ / Webman 2.x）
   - 严格类型：自研源码（`app/module/`、`app/common/`）与测试文件（`tests/`）必须声明 `declare(strict_types=1);`，显式标注参数与返回类型；Webman 框架自带引导/监控进程（如 `app/process/Monitor.php`）不强行改造。
+  - 显式编程，禁止黑盒魔法（调用链须可静态追踪、IDE 一跳直达真实定义）：
+    - 严禁在自研代码（`app/common/`、`app/module/`）中使用 `__call`、`__callStatic`、`__get`、`__set`、`__isset`、`__unset` 实现 Laravel Facade 式静态代理、动态属性转发或运行时 Macro 扩展；模块 `api/` 薄门面仅编写显式具名方法直接委托本模块 `Service`。
+    - 严禁隐式动态派发与无契约黑盒：禁止业务代码通过字符串拼接类名/方法名动态调用（如 `$obj->$method()`、`Class::$method()`、`new $class()`、`call_user_func($str)`）或定义无明确类契约的隐式全局 helper 包装；允许显式构造函数注入与 `support\Container::get(Xxx::class)` 获取无状态单例（必须传 `::class` 显式类名，禁止魔术字符串 key）。
+    - 框架边界豁免：允许按既有规则使用 Webman 框架官方静态入口（`Webman\Route`、`support\Redis`、`support\Log`、`support\Container`；`support\Db` 仍收敛于 `BaseTable` 与 `TransactionManager`），但禁止在其上再包装自研魔术代理。
   - 禁用 `readonly`：同时禁用 `readonly class` 与 `readonly` 属性修饰符；PHP-CS-Fixer 规则不得自动引入 `readonly`。
   - 少用闭包（按用途约束）：业务层禁止滥用高阶函数式链式回调与深层逻辑嵌套，优先具名方法、可调用类与显式 `foreach`；允许在框架/测试必需回调处使用简短闭包（`Db::transaction`、Query Builder 嵌套条件组、`Route::group`、Pest 测试用例、CLI/进程适配器）。
   - Controller 禁碰 DB：`Controller` 只能调用 `Service`，严禁直接引用 `support\Db`、`Illuminate\Database\*` 或任何 `*Table` 类。
@@ -66,6 +70,7 @@ context: |
   - 样式统一使用 Tailwind 语义化 CSS Token（兼容明暗主题），避免散落硬编码色值。
   - 网络请求统一经 `src/common/` 封装的 HTTP Client（Token 注入、`X-Request-Id` 透传、401 处理、统一错误提示、请求取消），禁止组件内裸调 `fetch`。
   - 服务端数据状态与本地 UI 状态分离；列表搜索/筛选/分页须处理请求竞态（取消过期请求或忽略旧响应）；关键提交须防重复提交；表单采用 Schema 校验并与后端校验规则对齐；路由守卫与按钮权限统一消费后端权限码（`<module>:<resource>:<action>`）。
+  - 显式数据流与可追踪抽象：依赖与状态通过显式 `import`、props/hooks/Context 传递，禁止使用 `Proxy` 魔术拦截、全局隐式事件总线或无法被 TypeScript 静态追踪的字符串派发/配置黑盒。
 
   ## 验收门禁（按变更影响范围执行，并接入 CI；guidance 仅作执行提示不替代 CI）
   - OpenSpec 校验（所有变更）：`openspec validate <change> --strict`
@@ -84,9 +89,9 @@ rules:
     - 跨模块协作需求需明确依赖方向（调用对方 `api/` 或监听对方 `event/` 反转依赖）、批量查询防 N+1 策略及外部副作用的提交后执行语义。
     - 前端交互需求需覆盖加载态、空态、错误态、无权限态、请求竞态与防重复提交。
   design:
-    - 后端设计必须明确 Controller / Service / XxxTable / api 门面职责边界、模块 `requires` 与同层规则、显式路由与权限中间件挂载、Phinx 表结构与唯一索引、列常量/可写白名单/排序白名单与并发控制策略，不得引入 ORM、Repository 冗余层、强制 DTO、`readonly` 或业务层滥用闭包。
+    - 后端设计必须明确 Controller / Service / XxxTable / api 显式薄门面职责边界、模块 `requires` 与同层规则、显式路由与权限中间件挂载、Phinx 表结构与唯一索引、列常量/可写白名单/排序白名单与并发控制策略，不得引入 ORM、魔术方法代理（`__callStatic`/`__call`/`__get`/`__set` 等黑盒）、动态字符串派发、Repository 冗余层、强制 DTO、`readonly` 或业务层滥用闭包。
     - 明确 Workerman 常驻内存与事件语义（零静态请求态、`BaseTable` 无状态、DI 无状态监听器、同连接事务与异常回滚、防递归、外部副作用提交后执行、Redis 键命名与 TTL）。
-    - 前端设计需明确模块目录结构、对外 `index.ts` 导出面、路由/菜单/权限挂载、shadcn/ui 复用策略、状态分层与请求竞态处理。
+    - 前端设计需明确模块目录结构、对外 `index.ts` 导出面、路由/菜单/权限挂载、shadcn/ui 复用策略、显式状态分层与请求竞态处理，不得引入 `Proxy` 魔术拦截、全局隐式事件总线或不可静态追踪的字符串配置黑盒。
   tasks:
     - 按本次变更实际受影响范围拆解任务（不强行套用无关步骤）；跨端变更按「Phinx 迁移 -> 后端 Table/Validator/Service/Api/Controller + Pest 测试 -> 前端 API/类型/页面 -> 范围匹配门禁验收」拆解。
     - 后端任务必须包含 Pest 测试（覆盖主路径、参数校验、认证/权限与归属边界、分页异常返 422 与稳定排序，以及 Arch Test 守住铁律与模块边界）。
@@ -96,7 +101,7 @@ rules:
 operations:
   apply:
     guidance:
-      - 严格遵守 context 中的前后端铁律与跨模块边界：禁 `readonly`、按用途约束闭包、`declare(strict_types=1)`、禁 ORM 改用静态无状态 `BaseTable` + Query Builder（可写/排序白名单）、不强制 Repository/DTO、Controller 禁碰 DB/Table、禁用默认路由且默认鉴权、跨模块仅引用 `requires` 的 `api/` 与 `event/`、Workerman 常驻内存约束、列表分页上限 100（越界/非法返 422）。
+      - 严格遵守 context 中的前后端铁律与跨模块边界：禁 `readonly`、按用途约束闭包、`declare(strict_types=1)`、显式编程禁魔术代理（`__callStatic`/`__call`/`__get`/`__set`）与动态字符串派发（允许 `Container::get(Xxx::class)` 显式类单例）、禁 ORM 改用静态无状态 `BaseTable` + Query Builder（可写/排序白名单）、不强制 Repository/DTO、Controller 禁碰 DB/Table、禁用默认路由且默认鉴权、跨模块仅引用 `requires` 的 `api/` 与 `event/`、Workerman 常驻内存约束、列表分页上限 100（越界/非法返 422）。
       - 按变更影响范围执行对应门禁（后端变更跑 `composer cs-fix` -> `composer cs-check`、`composer analyse`、`composer test`；前端变更跑 `pnpm typecheck`、`pnpm lint`、`pnpm build`；涉及共享契约或跨端变更则双端全跑），并执行 `openspec validate <change> --strict`。
       - 若上述工具链脚本或 CI 门禁尚未初始化（首个基础设施变更阶段），须先搭建完成再执行门禁验证，不得跳过门禁。
   archive:
