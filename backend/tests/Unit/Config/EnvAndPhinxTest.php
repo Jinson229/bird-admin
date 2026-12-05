@@ -55,6 +55,24 @@ test('phinx.php resolves database settings from environment without hardcoded se
     $rawSource = file_get_contents(dirname(__DIR__, 3) . '/phinx.php');
     expect($rawSource)->not->toContain('bird_env_pass');
 
+    // 验证 APP_ENV=local/dev/testing/production 均自动映射到有效 Phinx 环境键
+    $envMappings = [
+        'local' => 'development',
+        'dev' => 'development',
+        'development' => 'development',
+        'testing' => 'testing',
+        'production' => 'production',
+        'unknown-custom' => 'development',
+    ];
+    foreach ($envMappings as $appEnv => $expectedPhinxEnv) {
+        putenv('APP_ENV=' . $appEnv);
+        /** @var array{environments: array<string, mixed>} $loaded */
+        $loaded = require dirname(__DIR__, 3) . '/phinx.php';
+        expect($loaded['environments']['default_environment'])->toBe($expectedPhinxEnv)
+            ->and(array_key_exists($expectedPhinxEnv, $loaded['environments']))->toBeTrue();
+    }
+
+    putenv('APP_ENV');
     putenv('DB_HOST');
     putenv('DB_PORT');
     putenv('DB_DATABASE');

@@ -13,12 +13,13 @@
 ```text
 bird-admin/
 ├── backend/
+│   ├── app/command/          # 基座级 Webman Console 命令（db:migrate / rollback / status / seed / make-*）
 │   ├── app/common/           # Layer 0 后端共享基座（HTTP / 鉴权 / BaseTable / 事务 / EventBus / ModuleRegistry）
-│   ├── app/module/           # 业务与核心模块目录（module.php + {controller,service,table,validator,api,event,listener}）
+│   ├── app/module/           # 业务与核心模块目录（module.php + {controller,service,table,validator,api,event,listener,command}）
 │   ├── config/               # Webman 环境变量驱动配置与显式路由（禁用默认路由）
-│   ├── database/migrations/  # Phinx 数据库迁移
+│   ├── database/             # Phinx 数据库迁移（migrations/）与填充（seeds/）
 │   ├── phpstan/rules/        # 自定义 PHPStan 规则（禁 readonly、禁原始 Builder 写入、禁直调连接/事务）
-│   └── tests/                # Pest 单元 / 特性 / AST 架构 / 真实 MySQL 集成测试
+│   └── tests/                # Pest 单元 / 特性 / AST 架构 / 真实 MySQL + Redis 集成测试
 ├── frontend/
 │   ├── src/app/              # 应用壳层（AdminLayout / router / AppProviders）
 │   ├── src/common/           # 前端共享基座（HTTP Client / AuthProvider / 权限守卫 / 模块注册表 / Hooks）
@@ -38,6 +39,8 @@ bird-admin/
 cd backend
 cp .env.example .env
 composer install
+php webman db:migrate           # 执行数据库迁移（兼容 APP_ENV=local）
+php webman system:init-admin    # 交互式初始化首个超级管理员（隐藏输入密码）
 php start.php start
 ```
 
@@ -66,8 +69,8 @@ composer validate --strict
 composer cs-check
 composer analyse
 composer test
-# 配置 TEST_DB_ENABLED=1 与 TEST_DB_* 后运行真实 MySQL 集成测试：
-# composer test:integration
+# 配置隔离测试库 TEST_DB_ENABLED=1 与 TEST_REDIS_ENABLED=1 后运行真实 MySQL + Redis 集成测试：
+# TEST_DB_ENABLED=1 TEST_REDIS_ENABLED=1 composer test:integration
 
 # 前端门禁
 cd frontend

@@ -1,0 +1,163 @@
+<?php
+
+declare(strict_types=1);
+
+namespace app\module\system\validator;
+
+use app\common\exception\ValidationException;
+use app\common\validation\BaseValidator;
+use app\module\system\enum\UserStatus;
+
+/**
+ * 管理员创建与编辑校验器：直接复用 webman/validation 原生 $rules 与 $scenes（create / update），
+ * 并前置拦截 email/phone 显式空字符串 "" 以守住显式 null 语义。
+ */
+final class UserValidator extends BaseValidator
+{
+    /** @var array<string, string|list<string>> */
+    protected array $rules = [
+        'username' => ['required', 'string', 'regex:/^[A-Za-z0-9_-]{3,64}$/'],
+        'password' => ['required', 'string', 'min:8', 'max:64'],
+        'nickname' => ['required', 'string', 'min:1', 'max:64'],
+        'email' => ['nullable', 'string', 'email', 'max:128'],
+        'phone' => ['nullable', 'string', 'regex:/^[0-9+\-\s]{6,32}$/'],
+        'remark' => ['nullable', 'string', 'max:255'],
+        'status' => ['required', 'integer', 'in:0,1'],
+    ];
+
+    /** @var array<string, list<string>> */
+    protected array $scenes = [
+        'create' => ['username', 'password', 'nickname', 'email', 'phone', 'remark', 'status'],
+        'update' => ['nickname', 'email', 'phone', 'remark', 'status'],
+    ];
+
+    /**
+     * 执行 create 场景校验并规范化输出（username 统一转小写、status 默认启用）。
+     *
+     * @param array<string, mixed> $input
+     * @return array{
+     *     username: string,
+     *     password: string,
+     *     nickname: string,
+     *     email: string|null,
+     *     phone: string|null,
+     *     remark: string,
+     *     status: int
+     * }
+     */
+    public static function validateCreate(array $input): array
+    {
+        $prepared = self::prepareInput($input, true);
+        $validated = self::runSceneWithStrictNullGuard($prepared, 'create');
+
+        return [
+            'username' => strtolower((string) $validated['username']),
+            'password' => (string) $validated['password'],
+            'nickname' => (string) $validated['nickname'],
+            'email' => isset($validated['email']) ? (string) $validated['email'] : null,
+            'phone' => isset($validated['phone']) ? (string) $validated['phone'] : null,
+            'remark' => isset($validated['remark']) ? (string) $validated['remark'] : '',
+            'status' => (int) $validated['status'],
+        ];
+    }
+
+    /**
+     * 执行 update 场景校验并保留显式传键标记（区分“未传该字段”与“显式传 null 清空”）。
+     *
+     * @param array<string, mixed> $input
+     * @return array{
+     *     nickname: string,
+     *     status: int,
+     *     has_email: bool,
+     *     email: string|null,
+     *     has_phone: bool,
+     *     phone: string|null,
+     *     has_remark: bool,
+     *     remark: string
+     * }
+     */
+    public static function validateUpdate(array $input): array
+    {
+        $prepared = self::prepareInput($input, false);
+        $validated = self::runSceneWithStrictNullGuard($prepared, 'update');
+
+        return [
+            'nickname' => (string) $validated['nickname'],
+            'status' => (int) $validated['status'],
+            'has_email' => array_key_exists('email', $input),
+            'email' => isset($validated['email']) ? (string) $validated['email'] : null,
+            'has_phone' => array_key_exists('phone', $input),
+            'phone' => isset($validated['phone']) ? (string) $validated['phone'] : null,
+            'has_remark' => array_key_exists('remark', $input),
+            'remark' => isset($validated['remark']) ? (string) $validated['remark'] : '',
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     * @return array<string, mixed>
+     */
+    private static function prepareInput(array $input, bool $defaultStatus): array
+    {
+        $prepared = $input;
+
+        foreach (['username', 'nickname', 'email', 'phone', 'remark'] as $field) {
+            if (isset($prepared[$field]) && is_string($prepared[$field])) {
+                $prepared[$field] = trim($prepared[$field]);
+            }
+        }
+
+        if ($defaultStatus && (!array_key_exists('status', $prepared) || $prepared['status'] === null)) {
+            $prepared['status'] = UserStatus::ENABLED->value;
+        }
+
+        return $prepared;
+    }
+
+    /**
+     * 结合 webman/validation 场景校验与显式空串/布尔类型守卫，一次聚合返回全部字段级 422 明细。
+     *
+     * @param array<string, mixed> $prepared
+     * @return array<string, mixed>
+     */
+    private static function runSceneWithStrictNullGuard(array $prepared, string $scene): array
+    {
+        /** @var array<string, list<string>> $extraErrors */
+        $extraErrors = [];
+
+        // Illuminate nullable 规则默认将空串 "" 视作 null，此处显式拦截以遵守项目“不混用空串与 null”约定
+        foreach (['email', 'phone'] as $nullableField) {
+            if (array_key_exists($nullableField, $prepared) && $prepared[$nullableField] === '') {
+                $extraErrors[$nullableField][] = sprintf(
+                    'The %s field must be null instead of an empty string.',
+                    $nullableField
+                );
+            }
+        }
+
+        if (array_key_exists('status', $prepared) && is_bool($prepared['status'])) {
+            $extraErrors['status'][] = 'The status field must be 0 or 1.';
+        }
+
+        try {
+            $validated = self::make($prepared)->withScene($scene)->validate();
+        } catch (ValidationException $e) {
+            $merged = $e->errors() ?? [];
+            foreach ($extraErrors as $field => $messages) {
+                $merged[$field] = array_merge($merged[$field] ?? [], $messages);
+            }
+            $firstGroup = reset($merged);
+            $firstMessage = is_array($firstGroup) && isset($firstGroup[0]) ? $firstGroup[0] : $e->getMessage();
+
+            throw new ValidationException($firstMessage, $merged, $e->errorCode(), $e);
+        }
+
+        if ($extraErrors !== []) {
+            $firstGroup = reset($extraErrors);
+
+            throw new ValidationException($firstGroup[0], $extraErrors);
+        }
+
+        return $validated;
+    }
+}

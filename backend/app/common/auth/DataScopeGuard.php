@@ -6,8 +6,14 @@ namespace app\common\auth;
 
 use app\common\exception\ForbiddenException;
 
+/**
+ * 单条资源数据范围守卫，校验当前身份对目标资源的归属或部门数据权限。
+ */
 final class DataScopeGuard
 {
+    /**
+     * 校验通过顺序：超级管理员 -> 资源所有者 -> 全部数据范围 -> 授权部门列表，均不满足则抛 403。
+     */
     public static function assertOwnerOrScope(
         AuthContext $auth,
         int|string $resourceOwnerId,

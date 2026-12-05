@@ -19,6 +19,10 @@ use Webman\Exception\ExceptionHandler;
 use Webman\Http\Request;
 use Webman\Http\Response;
 
+/**
+ * 全局异常渲染器：将自研异常与 Webman/Illuminate 框架异常统一转为标准 JSON 信封，
+ * 始终附带 X-Request-Id 与受控 CORS 响应头，且在非 debug 模式下屏蔽内部细节。
+ */
 final class Handler extends ExceptionHandler
 {
     /** @var array<int, class-string<Throwable>> */

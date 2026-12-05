@@ -28,6 +28,9 @@ export interface ThemeProviderProps {
   defaultTheme?: ThemeMode;
 }
 
+/**
+ * 明暗主题上下文提供者：同步维护根元素 class/data-theme 与 localStorage 持久化偏好。
+ */
 export function ThemeProvider({ children, defaultTheme = 'light' }: ThemeProviderProps) {
   const [theme, setThemeState] = useState<ThemeMode>(() => readInitialTheme(defaultTheme));
 

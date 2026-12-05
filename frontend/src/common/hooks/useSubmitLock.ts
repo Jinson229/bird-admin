@@ -5,6 +5,9 @@ export interface SubmitLockState {
   run: <T>(action: () => Promise<T>) => Promise<T | undefined>;
 }
 
+/**
+ * 防重复提交锁 Hook：使用同步 ref 锁立即拦截连点（避免 React 状态异步更新间隙发出重复写请求）。
+ */
 export function useSubmitLock(): SubmitLockState {
   const lockRef = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);

@@ -51,6 +51,7 @@ test('all backend common, module, and test source files pass AST architecture an
     $allViolations = [];
 
     $scanTargets = [
+        ['dir' => $backendDir . '/app/command', 'scope' => 'command'],
         ['dir' => $backendDir . '/app/common', 'scope' => 'common'],
         ['dir' => $backendDir . '/app/module', 'scope' => 'module'],
         ['dir' => $backendDir . '/tests', 'scope' => 'test'],

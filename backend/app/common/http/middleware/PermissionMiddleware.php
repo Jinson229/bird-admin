@@ -7,24 +7,24 @@ namespace app\common\http\middleware;
 use app\common\auth\AuthContext;
 use app\common\exception\AuthException;
 use app\common\exception\ForbiddenException;
-use app\common\http\RouteMeta;
 use Webman\Http\Request;
 use Webman\Http\Response;
 use Webman\MiddlewareInterface;
+use Webman\Route\Route;
 
+/**
+ * 路由级权限码授权中间件：直接读取 Webman 原生路由参数（public / auth_only / permission），
+ * 除显式公开与仅需登录路由外，未声明权限码或用户无对应权限一律返回 HTTP 403。
+ */
 final class PermissionMiddleware implements MiddlewareInterface
 {
-    private ?RouteMeta $routeMeta;
+    public const string ROUTE_PARAM_AUTH_ONLY = 'auth_only';
 
-    public function __construct(?RouteMeta $routeMeta = null)
-    {
-        $this->routeMeta = $routeMeta;
-    }
+    public const string ROUTE_PARAM_PERMISSION = 'permission';
 
     public function process(Request $request, callable $handler): Response
     {
-        $routeMeta = $this->routeMeta ?? RouteMeta::instance();
-        if ($routeMeta->isPublicRequest($request)) {
+        if (AuthMiddleware::isPublicRequest($request)) {
             /** @var Response $response */
             $response = $handler($request);
 
@@ -36,15 +36,15 @@ final class PermissionMiddleware implements MiddlewareInterface
             throw new AuthException('Authentication required');
         }
 
-        if ($routeMeta->isAuthenticatedOnly($request->route)) {
+        if (self::routeParam($request->route, self::ROUTE_PARAM_AUTH_ONLY) === true) {
             /** @var Response $response */
             $response = $handler($request);
 
             return $response;
         }
 
-        $requiredPermission = $routeMeta->permission($request->route);
-        if ($requiredPermission === null || trim($requiredPermission) === '') {
+        $requiredPermission = self::routeParam($request->route, self::ROUTE_PARAM_PERMISSION);
+        if (!is_string($requiredPermission) || trim($requiredPermission) === '') {
             throw new ForbiddenException('Route is missing required permission metadata');
         }
 
@@ -56,5 +56,14 @@ final class PermissionMiddleware implements MiddlewareInterface
         $response = $handler($request);
 
         return $response;
+    }
+
+    private static function routeParam(?Route $route, string $name): mixed
+    {
+        if ($route === null) {
+            return null;
+        }
+
+        return $route->param($name);
     }
 }

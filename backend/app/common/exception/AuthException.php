@@ -6,6 +6,9 @@ namespace app\common\exception;
 
 use Throwable;
 
+/**
+ * 未认证或凭证失效异常（HTTP 401）。
+ */
 final class AuthException extends BusinessException
 {
     public function __construct(

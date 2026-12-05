@@ -16,7 +16,6 @@ use app\common\http\middleware\CorsMiddleware;
 use app\common\http\middleware\PermissionMiddleware;
 use app\common\http\middleware\RequestIdMiddleware;
 use app\common\http\RequestId;
-use app\common\http\RouteMeta;
 use Monolog\Logger;
 use Webman\Config;
 use Webman\Context;
@@ -84,19 +83,19 @@ test('default Webman route is disabled and health route plus fallback return exp
 
     expect(Route::isDefaultRouteDisabled())->toBeTrue();
 
-    $routeMeta = RouteMeta::instance();
     $healthRoute = Route::getByName('common.health');
     expect($healthRoute)->toBeInstanceOf(RouteObject::class)
-        ->and($routeMeta->isPublic($healthRoute))->toBeTrue()
-        ->and($routeMeta->isPublic(clone $healthRoute))->toBeTrue();
+        ->and($healthRoute?->param('public'))->toBeTrue()
+        ->and((clone $healthRoute)->param('public'))->toBeTrue();
 
-    $fallbackRoute = $routeMeta->markPublic(new RouteObject([], '', [FallbackHandler::class, 'handle']));
+    $fallbackRoute = (new RouteObject([], '', [FallbackHandler::class, 'handle']))
+        ->setParams(['public' => true]);
 
     $middlewares = [
         new RequestIdMiddleware(),
         new CorsMiddleware(),
-        new AuthMiddleware(new DenyAllAuthenticator(), $routeMeta),
-        new PermissionMiddleware($routeMeta),
+        new AuthMiddleware(new DenyAllAuthenticator()),
+        new PermissionMiddleware(),
     ];
 
     // 1. Public health probe succeeds without auth
@@ -140,17 +139,14 @@ test('default Webman route is disabled and health route plus fallback return exp
 });
 
 test('protected routes enforce deny-by-default 401, permission 403, and isolate AuthContext across consecutive requests', function (): void {
-    $routeMeta = new RouteMeta();
-    $protectedRoute = $routeMeta->requirePermission(
-        new RouteObject(['GET'], '/api/v1/system/users', static fn(): Response => JsonResponder::success()),
-        'system:user:list'
-    );
+    $protectedRoute = (new RouteObject(['GET'], '/api/v1/system/users', static fn(): Response => JsonResponder::success()))
+        ->setParams(['permission' => 'system:user:list']);
 
     // 1. Default DenyAllAuthenticator yields 401
     $unauthMiddlewares = [
         new RequestIdMiddleware(),
-        new AuthMiddleware(new DenyAllAuthenticator(), $routeMeta),
-        new PermissionMiddleware($routeMeta),
+        new AuthMiddleware(new DenyAllAuthenticator()),
+        new PermissionMiddleware(),
     ];
     $reqUnauth = buildRawRequest('GET', '/api/v1/system/users');
     $reqUnauth->route = $protectedRoute;
@@ -171,8 +167,8 @@ test('protected routes enforce deny-by-default 401, permission 403, and isolate 
 
     $authMiddlewares = [
         new RequestIdMiddleware(),
-        new AuthMiddleware($stubAuth, $routeMeta),
-        new PermissionMiddleware($routeMeta),
+        new AuthMiddleware($stubAuth),
+        new PermissionMiddleware(),
     ];
 
     $reqForbidden = buildRawRequest('GET', '/api/v1/system/users', ['X-Test-User' => '1']);
@@ -195,7 +191,7 @@ test('protected routes enforce deny-by-default 401, permission 403, and isolate 
     expect($resUser2->getStatusCode())->toBe(200)
         ->and($bodyUser2['data']['uid'])->toBe(2);
 
-    // 4. Non-public route missing requirePermission() metadata denies by default with HTTP 403
+    // 4. Non-public route missing permission metadata denies by default with HTTP 403
     Context::destroy();
     $unconfiguredRoute = new RouteObject(['GET'], '/api/v1/system/unconfigured', static fn(): Response => JsonResponder::success());
     $reqUnconfigured = buildRawRequest('GET', '/api/v1/system/unconfigured', ['X-Test-User' => '2']);
@@ -203,11 +199,10 @@ test('protected routes enforce deny-by-default 401, permission 403, and isolate 
     $resUnconfigured = runPipeline($reqUnconfigured, $authMiddlewares, static fn(): Response => JsonResponder::success(['leaked' => true]));
     expect($resUnconfigured->getStatusCode())->toBe(403);
 
-    // 5. Explicit allowAuthenticatedOnly() route permits authenticated user and rejects unauthenticated (401)
+    // 5. Explicit auth_only route permits authenticated user and rejects unauthenticated (401)
     Context::destroy();
-    $meRoute = $routeMeta->allowAuthenticatedOnly(
-        new RouteObject(['GET'], '/api/v1/auth/me', static fn(): Response => JsonResponder::success())
-    );
+    $meRoute = (new RouteObject(['GET'], '/api/v1/auth/me', static fn(): Response => JsonResponder::success()))
+        ->setParams(['auth_only' => true]);
     $reqMeAuth = buildRawRequest('GET', '/api/v1/auth/me', ['X-Test-User' => '1']);
     $reqMeAuth->route = $meRoute;
     $resMeAuth = runPipeline($reqMeAuth, $authMiddlewares, static fn(): Response => JsonResponder::success(['ok' => true]));
@@ -222,7 +217,8 @@ test('protected routes enforce deny-by-default 401, permission 403, and isolate 
 
 test('FallbackHandler follows real FastRoute constraints, optional parameters, and escaped static literals', function (): void {
     $configPath = dirname(__DIR__, 2) . '/config';
-    Config::load($configPath, ['route', 'bootstrap']);
+    // 跳过 container 防止覆盖前面已装配好的 RouteMeta 单例
+    Config::load($configPath, ['route', 'bootstrap', 'container']);
 
     // Build an isolated FastRoute dispatcher containing constrained, dotted, and optional routes
     $routeRef = new ReflectionClass(Route::class);
@@ -237,12 +233,12 @@ test('FallbackHandler follows real FastRoute constraints, optional parameters, a
     $dispatcherProp->setValue(null, $dispatcher);
 
     try {
-        $routeMeta = new RouteMeta();
-        $fallbackRoute = $routeMeta->markPublic(new RouteObject([], '', [FallbackHandler::class, 'handle']));
+        $fallbackRoute = (new RouteObject([], '', [FallbackHandler::class, 'handle']))
+            ->setParams(['public' => true]);
         $middlewares = [
             new RequestIdMiddleware(),
-            new AuthMiddleware(new DenyAllAuthenticator(), $routeMeta),
-            new PermissionMiddleware($routeMeta),
+            new AuthMiddleware(new DenyAllAuthenticator()),
+            new PermissionMiddleware(),
         ];
 
         $cases = [
@@ -286,13 +282,13 @@ test('DataScopeGuard enforces owner, department scope, and super admin boundarie
 });
 
 test('CorsMiddleware remains silent by default and exposes X-Request-Id when origin is allowlisted', function (): void {
-    $routeMeta = new RouteMeta();
-    $healthRoute = $routeMeta->markPublic(new RouteObject(['GET'], '/api/v1/health', [HealthController::class, 'check']));
+    $healthRoute = (new RouteObject(['GET'], '/api/v1/health', [HealthController::class, 'check']))
+        ->setParams(['public' => true]);
     $middlewares = [
         new RequestIdMiddleware(),
         new CorsMiddleware(),
-        new AuthMiddleware(new DenyAllAuthenticator(), $routeMeta),
-        new PermissionMiddleware($routeMeta),
+        new AuthMiddleware(new DenyAllAuthenticator()),
+        new PermissionMiddleware(),
     ];
 
     // Without CORS_ALLOWED_ORIGINS, no wildcard CORS headers emitted

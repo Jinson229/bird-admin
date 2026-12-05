@@ -6,6 +6,9 @@ namespace app\common\http;
 
 use support\Response;
 
+/**
+ * 统一 JSON 响应构造器，输出标准 { code, msg, data }（及 422 errors）信封并执行响应数据序列化。
+ */
 final class JsonResponder
 {
     /**

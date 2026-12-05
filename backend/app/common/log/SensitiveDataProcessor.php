@@ -8,6 +8,8 @@ use app\common\http\RequestId;
 use Monolog\Processor\ProcessorInterface;
 
 /**
+ * Monolog 日志脱敏处理器：写入前递归掩码敏感字段，并自动注入当前请求的 X-Request-Id。
+ *
  * @phpstan-import-type Record from \Monolog\Logger
  */
 final class SensitiveDataProcessor implements ProcessorInterface

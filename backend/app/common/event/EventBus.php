@@ -10,6 +10,10 @@ use ReflectionMethod;
 use support\Container;
 use Webman\Context;
 
+/**
+ * 轻量同步事件总线。
+ * 监听器于 Worker 启动期一次性装配并冻结，运行时按声明顺序同步执行并复用调用方数据库事务。
+ */
 final class EventBus
 {
     public const int DEFAULT_MAX_DEPTH = 8;
@@ -50,6 +54,8 @@ final class EventBus
     }
 
     /**
+     * 启动期校验并冻结事件监听映射；冻结后禁止运行期动态变更以保证常驻内存一致性。
+     *
      * @param array<class-string, list<array{0: class-string, 1: string}>> $listenersByEvent
      */
     public function boot(array $listenersByEvent): void
@@ -79,6 +85,9 @@ final class EventBus
         return $this->listeners[$eventClass] ?? [];
     }
 
+    /**
+     * 同步派发事件：按顺序调用无状态监听器，异常直接向上传播触发主事务回滚，并通过请求级深度计数防止无限递归。
+     */
     public function dispatch(object $event): void
     {
         $eventClass = $event::class;

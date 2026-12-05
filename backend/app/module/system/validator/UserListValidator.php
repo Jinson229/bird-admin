@@ -1,0 +1,130 @@
+<?php
+
+declare(strict_types=1);
+
+namespace app\module\system\validator;
+
+use app\common\exception\ValidationException;
+use app\common\validation\BaseValidator;
+use app\common\validation\PaginationValidator;
+use app\module\system\table\UserTable;
+
+/**
+ * 管理员分页列表查询参数校验器，校验分页边界（1..100）、筛选条件及白名单排序字段。
+ */
+final class UserListValidator extends BaseValidator
+{
+    /** @var array<string, string|list<string>> */
+    protected array $rules = [];
+
+    /**
+     * @param array<string, mixed> $input
+     * @return array{
+     *     page: int,
+     *     page_size: int,
+     *     username: string|null,
+     *     nickname: string|null,
+     *     status: int|null,
+     *     sort_by: string|null,
+     *     sort_dir: 'asc'|'desc'
+     * }
+     */
+    public static function validateInput(array $input): array
+    {
+        $errors = [];
+        $page = PaginationValidator::DEFAULT_PAGE;
+        $pageSize = PaginationValidator::DEFAULT_PAGE_SIZE;
+
+        try {
+            $pagination = PaginationValidator::resolve($input);
+            $page = $pagination['page'];
+            $pageSize = $pagination['page_size'];
+        } catch (ValidationException $e) {
+            foreach ($e->errors() ?? [] as $field => $messages) {
+                $errors[$field] = $messages;
+            }
+        }
+
+        $username = null;
+        if (array_key_exists('username', $input) && $input['username'] !== null && $input['username'] !== '') {
+            if (!is_string($input['username'])) {
+                $errors['username'][] = 'The username filter must be a string.';
+            } else {
+                $trimmed = trim($input['username']);
+                if (mb_strlen($trimmed) > 64) {
+                    $errors['username'][] = 'The username filter may not exceed 64 characters.';
+                } elseif ($trimmed !== '') {
+                    $username = strtolower($trimmed);
+                }
+            }
+        }
+
+        $nickname = null;
+        if (array_key_exists('nickname', $input) && $input['nickname'] !== null && $input['nickname'] !== '') {
+            if (!is_string($input['nickname'])) {
+                $errors['nickname'][] = 'The nickname filter must be a string.';
+            } else {
+                $trimmed = trim($input['nickname']);
+                if (mb_strlen($trimmed) > 64) {
+                    $errors['nickname'][] = 'The nickname filter may not exceed 64 characters.';
+                } elseif ($trimmed !== '') {
+                    $nickname = $trimmed;
+                }
+            }
+        }
+
+        $status = null;
+        if (array_key_exists('status', $input) && $input['status'] !== null && $input['status'] !== '') {
+            $parsedStatus = PaginationValidator::parseStrictInt($input['status']);
+            if ($parsedStatus === null || ($parsedStatus !== 0 && $parsedStatus !== 1)) {
+                $errors['status'][] = 'The status filter must be 0 or 1.';
+            } else {
+                $status = $parsedStatus;
+            }
+        }
+
+        $sortBy = null;
+        if (array_key_exists('sort_by', $input) && $input['sort_by'] !== null && $input['sort_by'] !== '') {
+            if (!is_string($input['sort_by'])) {
+                $errors['sort_by'][] = 'The sort_by field must be a string.';
+            } else {
+                $candidate = trim($input['sort_by']);
+                if (!in_array($candidate, UserTable::SORTABLE_COLUMNS, true)) {
+                    $errors['sort_by'][] = 'The selected sort_by field is not sortable.';
+                } else {
+                    $sortBy = $candidate;
+                }
+            }
+        }
+
+        $sortDir = 'desc';
+        if (array_key_exists('sort_dir', $input) && $input['sort_dir'] !== null && $input['sort_dir'] !== '') {
+            if (!is_string($input['sort_dir'])) {
+                $errors['sort_dir'][] = 'The sort_dir field must be asc or desc.';
+            } else {
+                $normalizedDir = strtolower(trim($input['sort_dir']));
+                if ($normalizedDir !== 'asc' && $normalizedDir !== 'desc') {
+                    $errors['sort_dir'][] = 'The sort_dir field must be asc or desc.';
+                } else {
+                    $sortDir = $normalizedDir;
+                }
+            }
+        }
+
+        if ($errors !== []) {
+            $firstGroup = reset($errors);
+
+            throw new ValidationException($firstGroup[0], $errors);
+        }
+
+        return [
+            'page' => $page,
+            'page_size' => $pageSize,
+            'username' => $username,
+            'nickname' => $nickname,
+            'status' => $status,
+            'sort_by' => $sortBy,
+            'sort_dir' => $sortDir,
+        ];
+    }
+}

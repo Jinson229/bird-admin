@@ -25,10 +25,25 @@ function DashboardOverview({ moduleCount }: { moduleCount: number }) {
   );
 }
 
+/**
+ * 根路由表：独立挂载模块声明的 publicRoutes（脱离后台布局），
+ * 其余后台路由统一经受保护 AdminLayout 与 RouteGuard 鉴权拦截。
+ */
 export function AppRoutes({ registry }: AppRoutesProps) {
   return (
     <Routes>
-      <Route path="/" element={<AdminLayout registry={registry} />}>
+      {registry.publicRoutes.map((route) => (
+        <Route key={route.path} path={route.path} element={route.element} />
+      ))}
+
+      <Route
+        path="/"
+        element={
+          <RouteGuard requireAuth>
+            <AdminLayout registry={registry} />
+          </RouteGuard>
+        }
+      >
         <Route index element={<DashboardOverview moduleCount={registry.modules.length} />} />
         {registry.routes.map((route) => (
           <Route

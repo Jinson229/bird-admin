@@ -8,6 +8,9 @@ use Psr\Log\LoggerInterface;
 use support\Log;
 use Throwable;
 
+/**
+ * 默认提交后回调失败处理器：记录包含 X-Request-Id 与钩子名称的结构化错误日志。
+ */
 final class LoggingAfterCommitFailureHandler implements AfterCommitFailureHandlerInterface
 {
     private ?LoggerInterface $logger;

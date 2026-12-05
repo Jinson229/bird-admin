@@ -6,6 +6,9 @@ namespace app\common\exception;
 
 use Throwable;
 
+/**
+ * 请求参数校验失败异常（HTTP 422），附带按字段归类的 errors 明细。
+ */
 final class ValidationException extends BusinessException
 {
     /**

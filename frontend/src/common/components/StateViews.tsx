@@ -7,6 +7,7 @@ export interface LoadingViewProps {
   label?: string;
 }
 
+/** 统一异步加载占位视图，供壳层与各业务模块复用。 */
 export function LoadingView({ label = '正在加载...' }: LoadingViewProps) {
   return (
     <div role="status" aria-label={label} className="space-y-3 p-6">
@@ -23,6 +24,7 @@ export interface EmptyViewProps {
   description?: string;
 }
 
+/** 统一空数据状态视图。 */
 export function EmptyView({
   title = '暂无数据',
   description = '当前筛选条件下没有可展示的记录。',
@@ -45,6 +47,7 @@ export interface ErrorViewProps {
   onRetry?: () => void;
 }
 
+/** 统一错误提示视图，可选展示链路 Request ID 与重试操作。 */
 export function ErrorView({
   title = '加载失败',
   message = '请求未能完成，请稍后重试。',
@@ -76,6 +79,7 @@ export interface ForbiddenViewProps {
   permission?: string;
 }
 
+/** 统一 403 无权限状态视图。 */
 export function ForbiddenView({ permission }: ForbiddenViewProps) {
   return (
     <Card role="alert" className="mx-auto max-w-md text-center">

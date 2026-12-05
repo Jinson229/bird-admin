@@ -8,6 +8,14 @@ require_once __DIR__ . '/vendor/autoload.php';
 
 Env::load(__DIR__);
 
+// 将 APP_ENV=local/dev 显式映射到 Phinx 的 development 环境，避免默认执行迁移时因环境名不存在报错
+$rawAppEnv = strtolower(trim(Env::string('APP_ENV', 'development')));
+$defaultEnvironment = match ($rawAppEnv) {
+    'production', 'prod' => 'production',
+    'testing', 'test' => 'testing',
+    default => 'development',
+};
+
 return [
     'paths' => [
         'migrations' => '%%PHINX_CONFIG_DIR%%/database/migrations',
@@ -15,7 +23,7 @@ return [
     ],
     'environments' => [
         'default_migration_table' => 'phinxlog',
-        'default_environment' => Env::string('APP_ENV', 'development'),
+        'default_environment' => $defaultEnvironment,
         'production' => [
             'adapter' => 'mysql',
             'host' => Env::string('DB_HOST', '127.0.0.1'),
