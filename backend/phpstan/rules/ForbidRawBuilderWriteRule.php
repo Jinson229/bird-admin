@@ -14,6 +14,8 @@ use PHPStan\Rules\RuleErrorBuilder;
 use PHPStan\Type\ObjectType;
 
 /**
+ * PHPStan 规则：禁止在 BaseTable 外通过原始 Query\Builder 直接调用写方法，强制所有写入经由可写白名单。
+ *
  * @implements Rule<MethodCall>
  */
 final class ForbidRawBuilderWriteRule implements Rule

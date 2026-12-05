@@ -7,6 +7,7 @@ use app\common\database\BaseTable;
 use app\common\database\TransactionManager;
 use app\common\event\EventBus;
 use Illuminate\Database\Connection;
+use Illuminate\Database\MySqlConnection;
 use Illuminate\Database\Query\Grammars\MySqlGrammar;
 use Illuminate\Database\Query\Processors\MySqlProcessor;
 use Phinx\Config\Config as PhinxConfig;
@@ -92,7 +93,7 @@ function createRealMySqlConnection(): ?Connection
         PDO::ATTR_EMULATE_PREPARES => false,
     ]);
 
-    $connection = new Connection($pdo, $database, '', ['name' => 'mysql']);
+    $connection = new MySqlConnection($pdo, $database, '', ['name' => 'mysql']);
     $connection->setQueryGrammar(new MySqlGrammar($connection));
     $connection->setPostProcessor(new MySqlProcessor());
 
@@ -202,7 +203,7 @@ test('BaseTable executes real MySQL pagination, associative arrays, writable whi
         'title' => 'Dup',
         'status' => 1,
         'created_at' => $sameTimestamp,
-    ]))->toThrow(Throwable::class);
+    ]))->toThrow(\Illuminate\Database\QueryException::class);
 
     // Verify stable pagination across identical created_at timestamps (DESC -> id3, id2 on page 1; id1 on page 2)
     $q1 = IntegrationProbeTable::applySort(IntegrationProbeTable::query(), 'created_at', 'desc');

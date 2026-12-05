@@ -7,6 +7,9 @@ namespace app\common\http;
 use Webman\Context;
 use Webman\Http\Request;
 
+/**
+ * 请求链路标识（X-Request-Id）管理工具：透传合法请求头或自动生成，并仅绑定于当前请求上下文。
+ */
 final class RequestId
 {
     public const string HEADER = 'X-Request-Id';

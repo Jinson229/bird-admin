@@ -9,6 +9,10 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseTransactionsManager;
 use Throwable;
 
+/**
+ * 请求级事务提交后回调管理器，按「数据库连接 × 事务嵌套层级」三维隔离回调帧。
+ * 保证内层提交不提前触发、内层局部回滚仅丢弃该层回调、最外层真实提交按 FIFO 执行且单个失败不阻断后续回调。
+ */
 final class RequestTransactionManager extends DatabaseTransactionsManager
 {
     /**
@@ -65,6 +69,7 @@ final class RequestTransactionManager extends DatabaseTransactionsManager
             'retries' => max(0, $retries),
         ];
 
+        // 当前不在事务内，直接执行回调而不挂起队列
         if ($level <= 0) {
             $this->executeSingleHook($connName, $entry);
 
@@ -109,6 +114,7 @@ final class RequestTransactionManager extends DatabaseTransactionsManager
             }
         }
 
+        // 仍处于外层嵌套事务中：把内层已提交回调提升合并到父层级，等待最外层真实提交
         if ($newTransactionLevel > 0) {
             if ($committedHooks !== []) {
                 if (!isset($this->frames[$connName][$newTransactionLevel])) {
@@ -122,6 +128,7 @@ final class RequestTransactionManager extends DatabaseTransactionsManager
             return [];
         }
 
+        // 最外层事务已真实提交：按 FIFO 依次触发全部待执行回调，单条失败由内部吞错交由失败处理器补偿
         $allReadyHooks = [];
         if (isset($this->frames[$connName])) {
             ksort($this->frames[$connName]);
@@ -161,6 +168,7 @@ final class RequestTransactionManager extends DatabaseTransactionsManager
             return;
         }
 
+        // 局部回滚仅丢弃深于目标层级的内层回调，保留外层已注册回调
         foreach (array_keys($this->frames[$connName]) as $level) {
             if ($level > $newTransactionLevel) {
                 unset($this->frames[$connName][$level]);

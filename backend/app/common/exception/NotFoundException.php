@@ -6,6 +6,9 @@ namespace app\common\exception;
 
 use Throwable;
 
+/**
+ * 目标资源不存在异常（HTTP 404）。
+ */
 final class NotFoundException extends BusinessException
 {
     public function __construct(

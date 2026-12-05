@@ -5,8 +5,23 @@ declare(strict_types=1);
 use app\common\event\EventBus;
 use app\common\module\ModuleConfigException;
 use app\common\module\ModuleRegistry;
+use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Command\Command as SymfonyCommand;
 
 final class RegistryDemoEvent {}
+
+#[AsCommand(name: 'demo:ping', description: 'Demo command A')]
+final class RegistryValidCommandA extends SymfonyCommand {}
+
+#[AsCommand(name: 'demo:pong', description: 'Demo command B')]
+final class RegistryValidCommandB extends SymfonyCommand {}
+
+#[AsCommand(name: 'demo:ping', description: 'Duplicate command name')]
+final class RegistryDuplicateNameCommand extends SymfonyCommand {}
+
+abstract class RegistryAbstractCommand extends SymfonyCommand {}
+
+final class RegistryUnnamedCommand extends SymfonyCommand {}
 
 final class RegistryValidListener
 {
@@ -177,4 +192,80 @@ test('ModuleRegistry rejects invalid listeners and duplicate routes', function (
             ['method' => 'GET', 'path' => '/api/v1/shared-path'],
         ]);
     })->toThrow(ModuleConfigException::class, 'Duplicate route');
+});
+
+test('ModuleRegistry loads valid module commands in topological order and rejects invalid or duplicate command declarations', function (): void {
+    $valid = new ModuleRegistry();
+    $valid->loadRawManifests([
+        [
+            'source' => 'order/module.php',
+            'manifest' => [
+                'name' => 'order',
+                'layer' => 'business',
+                'requires' => ['system'],
+                'routes' => null,
+                'permissions' => [],
+                'listeners' => [],
+                'commands' => [RegistryValidCommandB::class],
+            ],
+        ],
+        [
+            'source' => 'system/module.php',
+            'manifest' => [
+                'name' => 'system',
+                'layer' => 'core',
+                'requires' => [],
+                'routes' => null,
+                'permissions' => [],
+                'listeners' => [],
+                'commands' => [RegistryValidCommandA::class],
+            ],
+        ],
+    ]);
+
+    expect($valid->commands())->toBe([
+        RegistryValidCommandA::class,
+        RegistryValidCommandB::class,
+    ]);
+
+    // 1. 不存在的命令类
+    $missingCmd = new ModuleRegistry();
+    expect(static function () use ($missingCmd): void {
+        $missingCmd->loadRawManifests([
+            ['source' => 'a', 'manifest' => ['name' => 'alpha', 'layer' => 'core', 'requires' => [], 'routes' => null, 'permissions' => [], 'listeners' => [], 'commands' => ['NonExistentCommandClass']]],
+        ]);
+    })->toThrow(ModuleConfigException::class, 'does not exist');
+
+    // 2. 抽象类
+    $abstractCmd = new ModuleRegistry();
+    expect(static function () use ($abstractCmd): void {
+        $abstractCmd->loadRawManifests([
+            ['source' => 'a', 'manifest' => ['name' => 'alpha', 'layer' => 'core', 'requires' => [], 'routes' => null, 'permissions' => [], 'listeners' => [], 'commands' => [RegistryAbstractCommand::class]]],
+        ]);
+    })->toThrow(ModuleConfigException::class, 'concrete subclass');
+
+    // 3. 非 Symfony Command 子类
+    $notCmd = new ModuleRegistry();
+    expect(static function () use ($notCmd): void {
+        $notCmd->loadRawManifests([
+            ['source' => 'a', 'manifest' => ['name' => 'alpha', 'layer' => 'core', 'requires' => [], 'routes' => null, 'permissions' => [], 'listeners' => [], 'commands' => [RegistryDemoEvent::class]]],
+        ]);
+    })->toThrow(ModuleConfigException::class, 'concrete subclass');
+
+    // 4. 缺少命令名
+    $unnamedCmd = new ModuleRegistry();
+    expect(static function () use ($unnamedCmd): void {
+        $unnamedCmd->loadRawManifests([
+            ['source' => 'a', 'manifest' => ['name' => 'alpha', 'layer' => 'core', 'requires' => [], 'routes' => null, 'permissions' => [], 'listeners' => [], 'commands' => [RegistryUnnamedCommand::class]]],
+        ]);
+    })->toThrow(ModuleConfigException::class, 'non-empty command name');
+
+    // 5. 跨模块命令重名
+    $dupCmd = new ModuleRegistry();
+    expect(static function () use ($dupCmd): void {
+        $dupCmd->loadRawManifests([
+            ['source' => 'a', 'manifest' => ['name' => 'alpha', 'layer' => 'core', 'requires' => [], 'routes' => null, 'permissions' => [], 'listeners' => [], 'commands' => [RegistryValidCommandA::class]]],
+            ['source' => 'b', 'manifest' => ['name' => 'beta', 'layer' => 'core', 'requires' => [], 'routes' => null, 'permissions' => [], 'listeners' => [], 'commands' => [RegistryDuplicateNameCommand::class]]],
+        ]);
+    })->toThrow(ModuleConfigException::class, 'Duplicate command name "demo:ping"');
 });

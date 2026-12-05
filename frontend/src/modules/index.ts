@@ -1,3 +1,7 @@
 import type { ModuleDefinition } from '@/common/module/types';
+import { systemModule } from './system';
 
-export const appModules: readonly ModuleDefinition[] = [];
+/**
+ * 前端业务模块唯一装配入口：仅导入各模块顶层 index.ts 公开导出，供应用启动期构建模块注册表。
+ */
+export const appModules: readonly ModuleDefinition[] = [systemModule];

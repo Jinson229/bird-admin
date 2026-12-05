@@ -6,6 +6,10 @@ namespace app\common\auth;
 
 use Webman\Context;
 
+/**
+ * 当前请求的认证身份上下文，仅绑定在 Webman\Context 请求生命周期内，
+ * 请求结束后自动销毁以保证 Workerman 常驻内存下跨请求隔离。
+ */
 final class AuthContext
 {
     public const string CONTEXT_KEY = 'bird.auth_context';
@@ -20,6 +24,8 @@ final class AuthContext
 
     private bool $isSuperAdmin;
 
+    private ?string $tokenHash;
+
     /**
      * @param list<string> $permissions
      * @param array<string, mixed> $dataScope
@@ -29,11 +35,13 @@ final class AuthContext
         array $permissions = [],
         array $dataScope = [],
         bool $isSuperAdmin = false,
+        ?string $tokenHash = null,
     ) {
         $this->userId = $userId;
         $this->permissions = array_values(array_unique($permissions));
         $this->dataScope = $dataScope;
         $this->isSuperAdmin = $isSuperAdmin;
+        $this->tokenHash = $tokenHash !== null && trim($tokenHash) !== '' ? trim($tokenHash) : null;
     }
 
     public function userId(): int|string
@@ -49,6 +57,9 @@ final class AuthContext
         return $this->permissions;
     }
 
+    /**
+     * 判断当前身份是否具备指定权限码；超级管理员直接放行。
+     */
     public function hasPermission(string $permissionCode): bool
     {
         if ($this->isSuperAdmin) {
@@ -69,6 +80,14 @@ final class AuthContext
     public function isSuperAdmin(): bool
     {
         return $this->isSuperAdmin;
+    }
+
+    /**
+     * 返回当前请求所使用的会话令牌哈希（供单端退出登录精准吊销当前会话）。
+     */
+    public function tokenHash(): ?string
+    {
+        return $this->tokenHash;
     }
 
     public static function bind(self $context): void

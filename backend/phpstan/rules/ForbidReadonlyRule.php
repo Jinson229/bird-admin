@@ -13,6 +13,8 @@ use PHPStan\Rules\Rule;
 use PHPStan\Rules\RuleErrorBuilder;
 
 /**
+ * PHPStan 规则：按项目后端铁律全面禁止 readonly class、readonly 属性及构造函数提升的 readonly 参数。
+ *
  * @implements Rule<Node>
  */
 final class ForbidReadonlyRule implements Rule

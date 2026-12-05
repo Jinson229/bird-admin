@@ -1,5 +1,6 @@
-import { Moon, Sun } from 'lucide-react';
-import { Link, Outlet, useLocation } from 'react-router';
+import { LogOut, Moon, Sun } from 'lucide-react';
+import { useState } from 'react';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '@/common/auth/AuthProvider';
 import type { ModuleRegistry } from '@/common/module/types';
 import { useTheme } from '@/common/theme/ThemeProvider';
@@ -12,11 +13,33 @@ export interface AdminLayoutProps {
   registry: ModuleRegistry;
 }
 
+/**
+ * 管理后台主布局壳层：按当前权限过滤侧边栏菜单，
+ * 并在顶栏渲染当前用户信息、经注册表聚合的账号操作（如修改密码）与退出登录按钮。
+ */
 export function AdminLayout({ registry }: AdminLayoutProps) {
-  const { hasPermission, user } = useAuth();
+  const { hasPermission, user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const location = useLocation();
+  const navigate = useNavigate();
+  const [openActionKey, setOpenActionKey] = useState<string | null>(null);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+
   const menus = registry.getAccessibleMenus(hasPermission);
+  const displayName = user ? (user.nickname && user.nickname !== '' ? user.nickname : user.username) : null;
+
+  const handleLogout = async () => {
+    if (isLoggingOut) {
+      return;
+    }
+    setIsLoggingOut(true);
+    try {
+      await logout();
+      void navigate('/login', { replace: true });
+    } finally {
+      setIsLoggingOut(false);
+    }
+  };
 
   return (
     <div className="flex min-h-screen bg-background text-foreground">
@@ -57,9 +80,40 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
 
       <div className="flex flex-1 flex-col">
         <header className="flex h-14 items-center justify-between border-b border-border bg-card px-6">
-          <span className="text-sm text-muted-foreground">模块化管理后台基座</span>
-          <div className="flex items-center gap-3">
-            {user ? <Badge variant="outline">{user.username}</Badge> : null}
+          <span className="text-sm text-muted-foreground">模块化管理后台</span>
+          <div className="flex items-center gap-2">
+            {displayName ? (
+              <div className="flex items-center gap-2">
+                <Badge variant="outline">{displayName}</Badge>
+                {user?.isSuperAdmin ? <Badge variant="secondary">超管</Badge> : null}
+              </div>
+            ) : null}
+
+            {registry.accountActions.map((action) => (
+              <Button
+                key={action.key}
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setOpenActionKey(action.key)}
+              >
+                {action.label}
+              </Button>
+            ))}
+
+            {user ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={isLoggingOut}
+                onClick={() => void handleLogout()}
+              >
+                <LogOut className="mr-1 h-4 w-4" aria-hidden="true" />
+                退出登录
+              </Button>
+            ) : null}
+
             <Button
               type="button"
               variant="ghost"
@@ -76,6 +130,17 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
           <Outlet />
         </main>
       </div>
+
+      {registry.accountActions.map((action) => (
+        <div key={action.key}>
+          {action.renderDialog({
+            open: openActionKey === action.key,
+            onOpenChange: (nextOpen) => {
+              setOpenActionKey(nextOpen ? action.key : null);
+            },
+          })}
+        </div>
+      ))}
     </div>
   );
 }

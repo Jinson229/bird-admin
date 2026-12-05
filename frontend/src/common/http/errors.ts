@@ -1,3 +1,6 @@
+/**
+ * 前端统一接口异常基类，携带 HTTP 状态码、业务错误码与服务端响应头 X-Request-Id。
+ */
 export class ApiError extends Error {
   status: number;
   code: number;

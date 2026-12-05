@@ -6,6 +6,9 @@ namespace app\common\exception;
 
 use Throwable;
 
+/**
+ * 权限码或数据范围不足异常（HTTP 403）。
+ */
 final class ForbiddenException extends BusinessException
 {
     public function __construct(

@@ -7,6 +7,9 @@ namespace app\common\exception;
 use RuntimeException;
 use Throwable;
 
+/**
+ * 业务异常基类，携带统一错误码、HTTP 状态码与可选字段级 errors 明细，由全局 Handler 渲染为标准 JSON 信封。
+ */
 class BusinessException extends RuntimeException
 {
     private int $errorCode;

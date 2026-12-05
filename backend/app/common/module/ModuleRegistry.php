@@ -6,10 +6,16 @@ namespace app\common\module;
 
 use app\common\event\EventBus;
 use InvalidArgumentException;
+use ReflectionClass;
 use support\Container;
+use Symfony\Component\Console\Attribute\AsCommand;
+use Symfony\Component\Console\Command\Command as SymfonyCommand;
 use Webman\Route;
 
 /**
+ * 后端模块注册表：负责加载 app/module/<module>/module.php、执行分层与 DAG 无环拓扑排序、
+ * 校验模块名/权限码/路由/监听器/CLI 命令完整性，并按拓扑序装配 EventBus、显式路由与模块命令。
+ *
  * @phpstan-type ModuleManifest array{
  *     name: string,
  *     layer: 'core'|'business',
@@ -17,6 +23,7 @@ use Webman\Route;
  *     routes: string|null,
  *     permissions: list<string>,
  *     listeners: array<class-string, list<array{0: class-string, 1: string}>>,
+ *     commands: list<class-string>,
  *     allow_same_layer_requires: list<string>,
  *     source: string
  * }
@@ -39,6 +46,9 @@ final class ModuleRegistry
 
     /** @var array<string, string> permission => moduleName */
     private array $permissionOwners = [];
+
+    /** @var array<string, string> commandName => moduleName */
+    private array $commandOwners = [];
 
     private bool $booted = false;
 
@@ -87,6 +97,7 @@ final class ModuleRegistry
         $this->modules = [];
         $this->orderedNames = [];
         $this->permissionOwners = [];
+        $this->commandOwners = [];
         $this->booted = false;
 
         foreach ($rawManifests as $item) {
@@ -119,6 +130,7 @@ final class ModuleRegistry
 
         $this->validateDependenciesAndSort();
         $this->validateListeners();
+        $this->validateCommands();
         $this->booted = true;
     }
 
@@ -154,6 +166,23 @@ final class ModuleRegistry
     public function permissions(): array
     {
         return $this->permissionOwners;
+    }
+
+    /**
+     * 按模块拓扑顺序返回全部已校验的模块 CLI 命令类名，供 backend/webman 自动注册。
+     *
+     * @return list<class-string>
+     */
+    public function commands(): array
+    {
+        $all = [];
+        foreach ($this->orderedModules() as $module) {
+            foreach ($module['commands'] as $commandClass) {
+                $all[] = $commandClass;
+            }
+        }
+
+        return $all;
     }
 
     public function assembleEventBus(EventBus $bus): void
@@ -298,6 +327,15 @@ final class ModuleRegistry
             }
         }
 
+        $rawCommands = $this->parseStringList($raw['commands'] ?? [], 'commands', $source);
+        /** @var list<class-string> $commands */
+        $commands = [];
+        foreach (array_values(array_unique($rawCommands)) as $commandClass) {
+            /** @var class-string $typedCommand */
+            $typedCommand = $commandClass;
+            $commands[] = $typedCommand;
+        }
+
         return [
             'name' => $name,
             'layer' => $layer,
@@ -305,6 +343,7 @@ final class ModuleRegistry
             'routes' => $routes,
             'permissions' => $permissions,
             'listeners' => $listeners,
+            'commands' => $commands,
             'allow_same_layer_requires' => array_values(array_unique($allowSameLayer)),
             'source' => $source,
         ];
@@ -330,6 +369,9 @@ final class ModuleRegistry
         return $result;
     }
 
+    /**
+     * 按 Kahn 拓扑排序校验依赖完整性、分层单向约束与同层规则，检测循环依赖并生成确定性加载顺序。
+     */
     private function validateDependenciesAndSort(): void
     {
         /** @var array<string, int> $inDegree */
@@ -439,6 +481,80 @@ final class ModuleRegistry
                 }
             }
         }
+    }
+
+    /**
+     * 启动期校验模块声明的 CLI 命令类有效性及命令名全局唯一性，避免运行期才暴露注册冲突。
+     */
+    private function validateCommands(): void
+    {
+        foreach ($this->orderedModules() as $module) {
+            foreach ($module['commands'] as $commandClass) {
+                if (!class_exists($commandClass)) {
+                    throw new ModuleConfigException(sprintf(
+                        'Invalid command in module "%s": class %s does not exist.',
+                        $module['name'],
+                        $commandClass
+                    ));
+                }
+
+                $reflection = new ReflectionClass($commandClass);
+                if ($reflection->isAbstract() || !$reflection->isSubclassOf(SymfonyCommand::class)) {
+                    throw new ModuleConfigException(sprintf(
+                        'Invalid command in module "%s": %s must be a concrete subclass of %s.',
+                        $module['name'],
+                        $commandClass,
+                        SymfonyCommand::class
+                    ));
+                }
+
+                /** @var class-string<SymfonyCommand> $typedCommandClass */
+                $typedCommandClass = $commandClass;
+                $commandName = self::resolveCommandName($reflection, $typedCommandClass);
+                if ($commandName === '') {
+                    throw new ModuleConfigException(sprintf(
+                        'Invalid command in module "%s": %s must define a non-empty command name via #[AsCommand] or defaultName.',
+                        $module['name'],
+                        $commandClass
+                    ));
+                }
+
+                if (isset($this->commandOwners[$commandName])) {
+                    throw new ModuleConfigException(sprintf(
+                        'Duplicate command name "%s" declared by modules "%s" and "%s".',
+                        $commandName,
+                        $this->commandOwners[$commandName],
+                        $module['name']
+                    ));
+                }
+
+                $this->commandOwners[$commandName] = $module['name'];
+            }
+        }
+    }
+
+    /**
+     * @param ReflectionClass<SymfonyCommand> $reflection
+     * @param class-string<SymfonyCommand> $commandClass
+     */
+    private static function resolveCommandName(ReflectionClass $reflection, string $commandClass): string
+    {
+        $attributes = $reflection->getAttributes(AsCommand::class);
+        if ($attributes !== []) {
+            $instance = $attributes[0]->newInstance();
+            $trimmed = trim($instance->name);
+            if ($trimmed !== '') {
+                return $trimmed;
+            }
+        }
+
+        $staticProps = $reflection->getStaticProperties();
+        $defaultName = $staticProps['defaultName'] ?? null;
+        if (is_string($defaultName) && trim($defaultName) !== '') {
+            return trim($defaultName);
+        }
+
+        return '';
     }
 
     private static function normalizeRoutePath(string $path): string

@@ -1,0 +1,470 @@
+<?php
+
+declare(strict_types=1);
+
+namespace app\module\system\service;
+
+use app\common\auth\AuthContext;
+use app\common\database\TransactionManager;
+use app\common\event\EventBus;
+use app\common\exception\AuthException;
+use app\common\exception\TooManyRequestsException;
+use app\common\exception\ValidationException;
+use app\common\http\JsonSerializer;
+use app\common\http\RequestId;
+use app\module\system\enum\UserStatus;
+use app\module\system\event\AdminLoggedOutEvent;
+use app\module\system\event\AdminLoginFailedEvent;
+use app\module\system\event\AdminLoginSucceededEvent;
+use app\module\system\table\UserTable;
+use DateTimeImmutable;
+use DateTimeZone;
+use support\Container;
+use support\Log;
+use Throwable;
+use Webman\Config;
+
+/**
+ * 管理员认证与会话管理服务（无状态）。
+ * 负责登录核验、行锁/版本双复核令牌签发、当前会话查询、单端登出、
+ * 行锁保护的个人改密强一致全量吊销以及非阻断认证事件派发。
+ *
+ * @phpstan-type AuthUserPayload array{
+ *     id: int,
+ *     username: string,
+ *     nickname: string,
+ *     email: string|null,
+ *     phone: string|null,
+ *     dept_id: int|null,
+ *     status: int,
+ *     is_super_admin: bool,
+ *     permissions: list<string>,
+ *     last_login_at: string|null
+ * }
+ */
+final class AuthService
+{
+    private ?RedisSessionStore $sessionStore;
+
+    private ?LoginRateLimiter $rateLimiter;
+
+    private ?EventBus $eventBus;
+
+    public function __construct(
+        ?RedisSessionStore $sessionStore = null,
+        ?LoginRateLimiter $rateLimiter = null,
+        ?EventBus $eventBus = null,
+    ) {
+        $this->sessionStore = $sessionStore;
+        $this->rateLimiter = $rateLimiter;
+        $this->eventBus = $eventBus;
+    }
+
+    /**
+     * 校验登录凭证并签发有状态 Bearer Token。
+     * 通过事务内行锁核验 + 令牌签发前后两次数据库权威版本复核，彻底阻断并发改密/禁用/强退签发窗口。
+     *
+     * @return array{
+     *     access_token: string,
+     *     token_type: 'Bearer',
+     *     expires_in: int,
+     *     user: AuthUserPayload
+     * }
+     */
+    public function login(
+        string $username,
+        string $password,
+        string $clientIp,
+        string $userAgent,
+    ): array {
+        $limiter = $this->resolveRateLimiter();
+        $store = $this->resolveSessionStore();
+        $normalizedUsername = strtolower(trim($username));
+
+        try {
+            $limiter->assertNotLocked($normalizedUsername, $clientIp);
+        } catch (TooManyRequestsException $e) {
+            $this->dispatchNonBlockingEvent(new AdminLoginFailedEvent(
+                $normalizedUsername,
+                'rate_limited',
+                $clientIp,
+                $userAgent,
+                RequestId::current(),
+                $this->nowIso8601()
+            ));
+
+            throw $e;
+        }
+
+        $row = UserTable::findByUsernameForAuth($normalizedUsername);
+        if ($row === null) {
+            $limiter->recordFailure($normalizedUsername, $clientIp);
+            $this->dispatchNonBlockingEvent(new AdminLoginFailedEvent(
+                $normalizedUsername,
+                'invalid_credentials',
+                $clientIp,
+                $userAgent,
+                RequestId::current(),
+                $this->nowIso8601()
+            ));
+
+            throw new AuthException('Invalid username or password');
+        }
+
+        $status = (int) ($row[UserTable::STATUS] ?? UserStatus::DISABLED->value);
+        $verifiedPasswordHash = (string) ($row[UserTable::PASSWORD_HASH] ?? '');
+        if ($status !== UserStatus::ENABLED->value) {
+            $limiter->recordFailure($normalizedUsername, $clientIp);
+            $this->dispatchNonBlockingEvent(new AdminLoginFailedEvent(
+                $normalizedUsername,
+                'account_disabled',
+                $clientIp,
+                $userAgent,
+                RequestId::current(),
+                $this->nowIso8601()
+            ));
+
+            throw new AuthException('Invalid username or password');
+        }
+
+        if ($verifiedPasswordHash === '' || !password_verify($password, $verifiedPasswordHash)) {
+            $limiter->recordFailure($normalizedUsername, $clientIp);
+            $this->dispatchNonBlockingEvent(new AdminLoginFailedEvent(
+                $normalizedUsername,
+                'invalid_credentials',
+                $clientIp,
+                $userAgent,
+                RequestId::current(),
+                $this->nowIso8601()
+            ));
+
+            throw new AuthException('Invalid username or password');
+        }
+
+        $userId = (int) $row[UserTable::ID];
+        $expectedVersion = (int) ($row[UserTable::SESSION_VERSION] ?? 1);
+        $now = $this->nowDateTime();
+        $nowDb = $now->format('Y-m-d H:i:s');
+        $nowIso = $now->format(DateTimeImmutable::ATOM);
+        $requestId = RequestId::current();
+        $updated = TransactionManager::run(static function () use (
+            $userId,
+            $expectedVersion,
+            $verifiedPasswordHash,
+            $nowDb,
+            $clientIp,
+        ): bool {
+            // 在排他行锁下重新核对启用态、会话版本与已验证密码哈希，避免同秒同 IP 误判与并发覆盖
+            $lockedRow = UserTable::findByIdForUpdate($userId);
+            if (
+                $lockedRow === null
+                || (int) ($lockedRow[UserTable::STATUS] ?? 0) !== UserStatus::ENABLED->value
+                || (int) ($lockedRow[UserTable::SESSION_VERSION] ?? 0) !== $expectedVersion
+                || (string) ($lockedRow[UserTable::PASSWORD_HASH] ?? '') !== $verifiedPasswordHash
+            ) {
+                return false;
+            }
+
+            $affected = UserTable::updateLoginIfVersionMatches(
+                $userId,
+                $expectedVersion,
+                $nowDb,
+                $clientIp
+            );
+
+            return $affected === 1;
+        });
+
+        if (!$updated) {
+            $this->dispatchNonBlockingEvent(new AdminLoginFailedEvent(
+                $normalizedUsername,
+                'session_version_conflict',
+                $clientIp,
+                $userAgent,
+                $requestId,
+                $nowIso
+            ));
+
+            throw new AuthException('Invalid username or password');
+        }
+
+        // 签发前复核数据库权威版本与状态，阻断 DB 提交后到签发前的并发踢人/改密/禁用
+        if (!$this->isAuthoritativeVersionUnchanged($userId, $expectedVersion)) {
+            $this->dispatchNonBlockingEvent(new AdminLoginFailedEvent(
+                $normalizedUsername,
+                'session_version_conflict',
+                $clientIp,
+                $userAgent,
+                $requestId,
+                $nowIso
+            ));
+
+            throw new AuthException('Invalid username or password');
+        }
+
+        $issued = $store->issueToken($userId, $expectedVersion, $clientIp, $userAgent);
+
+        // 签发后再次复核：若签发窗口内并发发生改密/禁用/强退/删除，立即撤销刚签出令牌且绝不回写旧版本 ctx
+        $latestAuthRow = UserTable::findForAuthContext($userId);
+        if (
+            $latestAuthRow === null
+            || (int) ($latestAuthRow[UserTable::STATUS] ?? 0) !== UserStatus::ENABLED->value
+            || (int) ($latestAuthRow[UserTable::SESSION_VERSION] ?? 0) !== $expectedVersion
+        ) {
+            $store->revokeSingleToken($issued['token_hash'], $userId);
+            $this->dispatchNonBlockingEvent(new AdminLoginFailedEvent(
+                $normalizedUsername,
+                'session_version_conflict',
+                $clientIp,
+                $userAgent,
+                $requestId,
+                $nowIso
+            ));
+
+            throw new AuthException('Invalid username or password');
+        }
+
+        $limiter->clear($normalizedUsername, $clientIp);
+
+        $isSuperAdmin = (bool) ((int) ($latestAuthRow[UserTable::IS_SUPER_ADMIN] ?? 0));
+        $deptId = isset($latestAuthRow[UserTable::DEPT_ID]) ? (int) $latestAuthRow[UserTable::DEPT_ID] : null;
+        $permissions = [];
+        $store->putUserContext($userId, [
+            'status' => UserStatus::ENABLED->value,
+            'is_super_admin' => $isSuperAdmin,
+            'session_version' => $expectedVersion,
+            'dept_id' => $deptId,
+            'permissions' => $permissions,
+            'data_scope' => $isSuperAdmin ? ['all' => true] : [],
+        ]);
+
+        // 数据库提交、令牌签发与二次版本复核全部通过后再非阻断派发登录成功事件，避免并发拒签产生冗余成功事件
+        $this->dispatchNonBlockingEvent(new AdminLoginSucceededEvent(
+            $userId,
+            $normalizedUsername,
+            $clientIp,
+            $userAgent,
+            $requestId,
+            $nowIso
+        ));
+
+        $row[UserTable::IS_SUPER_ADMIN] = $isSuperAdmin ? 1 : 0;
+        $row[UserTable::DEPT_ID] = $deptId;
+        $row[UserTable::LAST_LOGIN_AT] = $nowDb;
+        $row[UserTable::LAST_LOGIN_IP] = $clientIp;
+        $normalized = UserTable::normalizeRow($row);
+
+        return [
+            'access_token' => $issued['token'],
+            'token_type' => 'Bearer',
+            'expires_in' => $issued['expires_in'],
+            'user' => self::buildAuthUserPayload($normalized, $permissions),
+        ];
+    }
+
+    /**
+     * 获取当前登录管理员脱敏资料与权限集合（与登录响应 user 字段保持完全一致）。
+     *
+     * @return AuthUserPayload
+     */
+    public function me(AuthContext $authContext): array
+    {
+        $userId = (int) $authContext->userId();
+        $row = UserTable::find($userId);
+        if ($row === null) {
+            throw new AuthException('Account does not exist');
+        }
+
+        $normalized = UserTable::normalizeRow($row);
+        if ($normalized['status'] !== UserStatus::ENABLED->value) {
+            throw new AuthException('Account is disabled');
+        }
+
+        return self::buildAuthUserPayload($normalized, $authContext->permissions());
+    }
+
+    /**
+     * 精准吊销当前请求所用单端令牌，并派发非阻断登出事件。
+     */
+    public function logout(AuthContext $authContext, string $clientIp, string $userAgent): void
+    {
+        $userId = (int) $authContext->userId();
+        $tokenHash = $authContext->tokenHash();
+
+        if ($tokenHash !== null) {
+            $this->resolveSessionStore()->revokeSingleToken($tokenHash, $userId);
+        }
+
+        $row = UserTable::find($userId, [UserTable::ID, UserTable::USERNAME]);
+        $username = is_array($row) ? (string) ($row[UserTable::USERNAME] ?? '') : '';
+
+        $this->dispatchNonBlockingEvent(new AdminLoggedOutEvent(
+            $userId,
+            $username,
+            $clientIp,
+            $userAgent,
+            RequestId::current(),
+            $this->nowIso8601()
+        ));
+    }
+
+    /**
+     * 在同一事务排他行锁内校验旧密码并以（状态 + session_version + 已核验 password_hash）条件更新密码，
+     * 防止旧改密请求覆盖并发管理员密码重置结果，提交后同步全量吊销全部在线会话。
+     */
+    public function changePassword(
+        AuthContext $authContext,
+        string $currentPassword,
+        string $newPassword,
+    ): void {
+        $userId = (int) $authContext->userId();
+        $newHash = password_hash($newPassword, PASSWORD_DEFAULT);
+        $nowDb = $this->nowDateTime()->format('Y-m-d H:i:s');
+
+        TransactionManager::run(static function () use ($userId, $currentPassword, $newHash, $nowDb): void {
+            $lockedRow = UserTable::findByIdForUpdate($userId);
+            if ($lockedRow === null) {
+                throw new AuthException('Account does not exist');
+            }
+
+            if ((int) ($lockedRow[UserTable::STATUS] ?? 0) !== UserStatus::ENABLED->value) {
+                throw new AuthException('Account is disabled');
+            }
+
+            $storedHash = (string) ($lockedRow[UserTable::PASSWORD_HASH] ?? '');
+            if ($storedHash === '' || !password_verify($currentPassword, $storedHash)) {
+                throw new ValidationException('The current_password is incorrect.', [
+                    'current_password' => ['The current_password is incorrect.'],
+                ]);
+            }
+
+            $expectedVersion = (int) ($lockedRow[UserTable::SESSION_VERSION] ?? 1);
+            $affected = UserTable::updatePasswordIfMatched(
+                $userId,
+                $expectedVersion,
+                $storedHash,
+                $newHash,
+                $nowDb
+            );
+
+            if ($affected !== 1) {
+                throw new AuthException('Password or session state changed concurrently');
+            }
+        });
+
+        // 数据库事务已提交，响应前同步清理 Redis 会话与权限缓存；若存储故障则直接抛 HTTP 503
+        $this->resolveSessionStore()->revokeAllForUser($userId);
+    }
+
+    /**
+     * 统一组装 login.data.user 与 /api/v1/auth/me 的返回结构。
+     *
+     * @param array{
+     *     id: int,
+     *     username: string,
+     *     nickname: string,
+     *     email: string|null,
+     *     phone: string|null,
+     *     dept_id: int|null,
+     *     status: int,
+     *     is_super_admin: bool,
+     *     remark: string,
+     *     last_login_at: string|null,
+     *     last_login_ip: string|null,
+     *     created_at: string|null,
+     *     updated_at: string|null
+     * } $normalizedRow
+     * @param list<string> $permissions
+     * @return AuthUserPayload
+     */
+    public static function buildAuthUserPayload(array $normalizedRow, array $permissions): array
+    {
+        return [
+            'id' => $normalizedRow['id'],
+            'username' => $normalizedRow['username'],
+            'nickname' => $normalizedRow['nickname'],
+            'email' => $normalizedRow['email'],
+            'phone' => $normalizedRow['phone'],
+            'dept_id' => $normalizedRow['dept_id'],
+            'status' => $normalizedRow['status'],
+            'is_super_admin' => $normalizedRow['is_super_admin'],
+            'permissions' => array_values(array_unique($permissions)),
+            'last_login_at' => $normalizedRow['last_login_at'],
+        ];
+    }
+
+    private function isAuthoritativeVersionUnchanged(int $userId, int $expectedVersion): bool
+    {
+        $row = UserTable::findForAuthContext($userId);
+
+        return $row !== null
+            && (int) ($row[UserTable::STATUS] ?? 0) === UserStatus::ENABLED->value
+            && (int) ($row[UserTable::SESSION_VERSION] ?? 0) === $expectedVersion;
+    }
+
+    /**
+     * 派发旁路观测事件并隔离任意监听器异常，防止审计监听器故障改写 200/401/429 认证响应。
+     */
+    private function dispatchNonBlockingEvent(object $event): void
+    {
+        try {
+            $this->resolveEventBus()->dispatch($event);
+        } catch (Throwable $e) {
+            try {
+                if (Config::get('log.default') !== null) {
+                    Log::error('Non-blocking auth event listener failed.', [
+                        'event' => $event::class,
+                        'request_id' => RequestId::current(),
+                        'exception_class' => $e::class,
+                        'message' => $e->getMessage(),
+                    ]);
+                }
+            } catch (Throwable) {
+                // 严禁日志失败影响认证响应
+            }
+        }
+    }
+
+    private function resolveSessionStore(): RedisSessionStore
+    {
+        if ($this->sessionStore !== null) {
+            return $this->sessionStore;
+        }
+
+        $resolved = Container::get(RedisSessionStore::class);
+        if ($resolved instanceof RedisSessionStore) {
+            return $resolved;
+        }
+
+        return new RedisSessionStore();
+    }
+
+    private function resolveRateLimiter(): LoginRateLimiter
+    {
+        if ($this->rateLimiter !== null) {
+            return $this->rateLimiter;
+        }
+
+        $resolved = Container::get(LoginRateLimiter::class);
+        if ($resolved instanceof LoginRateLimiter) {
+            return $resolved;
+        }
+
+        return new LoginRateLimiter();
+    }
+
+    private function resolveEventBus(): EventBus
+    {
+        return $this->eventBus ?? EventBus::instance();
+    }
+
+    private function nowDateTime(): DateTimeImmutable
+    {
+        return new DateTimeImmutable('now', new DateTimeZone(JsonSerializer::DEFAULT_TIMEZONE));
+    }
+
+    private function nowIso8601(): string
+    {
+        return $this->nowDateTime()->format(DateTimeImmutable::ATOM);
+    }
+}

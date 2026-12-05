@@ -11,6 +11,9 @@ use Webman\Http\Request;
 use Webman\Http\Response;
 use Webman\MiddlewareInterface;
 
+/**
+ * 受控跨域中间件：仅当 CORS_ALLOWED_ORIGINS 配置精确命中请求 Origin 时输出跨域头并暴露 X-Request-Id，默认同源不输出通配头。
+ */
 final class CorsMiddleware implements MiddlewareInterface
 {
     private const string ALLOW_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';

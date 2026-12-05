@@ -23,6 +23,7 @@ return [
             'engine' => null,
             'options' => [
                 PDO::ATTR_EMULATE_PREPARES => false,
+                \Pdo\Mysql::ATTR_FOUND_ROWS => true,
             ],
             'pool' => [
                 'max_connections' => Env::int('DB_POOL_MAX', 5),

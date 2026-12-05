@@ -17,6 +17,8 @@ use PHPStan\Rules\RuleErrorBuilder;
 use PHPStan\Type\ObjectType;
 
 /**
+ * PHPStan 规则：禁止在 BaseTable 外直接调用 Db/Connection::table()，禁止在 TransactionManager 外直调事务方法。
+ *
  * @implements Rule<Node>
  */
 final class ForbidDirectDbConnectionBypassRule implements Rule

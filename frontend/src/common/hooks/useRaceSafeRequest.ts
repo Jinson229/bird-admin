@@ -8,6 +8,10 @@ export interface RaceSafeState<TParams, TResult> {
   cancel: () => void;
 }
 
+/**
+ * 请求竞态保护 Hook：通过 AbortController 主动取消旧请求，
+ * 并结合单调递增序号 seqRef 兜底丢弃已乱序返回的过期响应，防止旧数据覆盖新筛选结果。
+ */
 export function useRaceSafeRequest<TParams, TResult>(
   executor: (params: TParams, signal: AbortSignal) => Promise<TResult>
 ): RaceSafeState<TParams, TResult> {

@@ -30,6 +30,11 @@ use PhpParser\Parser;
 use PhpParser\ParserFactory;
 use PHPStanRules\DatabaseGuardPolicy;
 
+/**
+ * 基于 php-parser AST 的架构与边界静态检查器。
+ * 解析真实全限定符号以拦截严格类型缺失、readonly、ORM、Controller 碰表、原始 Builder 绕过写入、
+ * 常驻内存危险调用以及跨模块未声明或内部目录引用。
+ */
 final class AstArchitectureInspector
 {
     private const array FORBIDDEN_DEBUG_FUNCTIONS = [
@@ -82,6 +87,7 @@ final class AstArchitectureInspector
         $isBaseTable = str_ends_with($virtualPath, 'app/common/database/BaseTable.php');
         $isTransactionManager = str_ends_with($virtualPath, 'app/common/database/TransactionManager.php');
         $isRuntimeCode = $scope === 'common' || $scope === 'module';
+        $isCommandCode = $scope === 'command';
         $currentModule = $this->extractModuleNameFromPath($virtualPath);
 
         $collector = new class (
@@ -90,6 +96,7 @@ final class AstArchitectureInspector
             $isBaseTable,
             $isTransactionManager,
             $isRuntimeCode,
+            $isCommandCode,
             $currentModule,
             $moduleRequires,
             self::FORBIDDEN_DEBUG_FUNCTIONS,
@@ -109,6 +116,8 @@ final class AstArchitectureInspector
             private bool $isTransactionManager;
 
             private bool $isRuntimeCode;
+
+            private bool $isCommandCode;
 
             private ?string $currentModule;
 
@@ -149,6 +158,7 @@ final class AstArchitectureInspector
                 bool $isBaseTable,
                 bool $isTransactionManager,
                 bool $isRuntimeCode,
+                bool $isCommandCode,
                 ?string $currentModule,
                 array $moduleRequires,
                 array $forbiddenDebugFunctions,
@@ -161,6 +171,7 @@ final class AstArchitectureInspector
                 $this->isBaseTable = $isBaseTable;
                 $this->isTransactionManager = $isTransactionManager;
                 $this->isRuntimeCode = $isRuntimeCode;
+                $this->isCommandCode = $isCommandCode;
                 $this->currentModule = $currentModule;
                 $this->moduleRequires = $moduleRequires;
                 $this->forbiddenDebugFunctions = $forbiddenDebugFunctions;
@@ -207,6 +218,9 @@ final class AstArchitectureInspector
 
                 if ($this->isRuntimeCode) {
                     $this->checkRuntimeSafety($node, $line);
+                    $this->checkDatabaseAndTransactionRules($node, $line);
+                } elseif ($this->isCommandCode) {
+                    // CLI 命令豁免请求路径输出约束，但仍接受数据库写入白名单与事务门禁约束
                     $this->checkDatabaseAndTransactionRules($node, $line);
                 }
 
@@ -398,10 +412,13 @@ final class AstArchitectureInspector
                     return;
                 }
 
-                if ($this->isRuntimeCode) {
+                if ($this->isRuntimeCode || $this->isCommandCode) {
                     if ($fqcn === 'support\\Model' || str_starts_with($fqcn, 'Illuminate\\Database\\Eloquent\\')) {
                         $this->violations[] = sprintf('%s:%d: Eloquent ORM reference "%s" is forbidden.', $this->virtualPath, $line, $fqcn);
                     }
+                }
+
+                if ($this->isRuntimeCode) {
 
                     if ($this->inControllerClass) {
                         if (

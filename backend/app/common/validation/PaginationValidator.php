@@ -6,6 +6,9 @@ namespace app\common\validation;
 
 use app\common\exception\ValidationException;
 
+/**
+ * 统一分页参数校验器：默认 page=1、page_size=20，硬上限 100，严格要求整数且越界即抛 HTTP 422。
+ */
 final class PaginationValidator extends BaseValidator
 {
     public const int DEFAULT_PAGE = 1;

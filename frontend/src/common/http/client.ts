@@ -5,7 +5,7 @@ import { ApiAuthError, ApiError, ApiForbiddenError, ApiValidationError } from '.
 export interface HttpClientOptions {
   baseUrl?: string;
   getToken?: () => string | null;
-  onUnauthorized?: (error: ApiAuthError) => void;
+  onUnauthorized?: (error: ApiAuthError, requestToken: string | null) => void;
   fetchImpl?: typeof fetch;
 }
 
@@ -15,6 +15,8 @@ export interface RequestOptions {
   headers?: Record<string, string>;
   signal?: AbortSignal;
   requestId?: string;
+  /** 跳过全局 401 未认证拦截（如登录接口密码错误或主动登出容错场景）。 */
+  skipUnauthorizedHandler?: boolean;
 }
 
 export interface ResponseWithMeta<T> {
@@ -62,6 +64,10 @@ export function resolveDefaultApiBaseUrl(): string {
   return typeof configured === 'string' ? configured.trim() : '';
 }
 
+/**
+ * 创建统一 HTTP Client：自动注入 Bearer Token 与 X-Request-Id、透传 AbortSignal、
+ * 解包 { code, msg, data } 信封并统一映射 401/403/422 异常。
+ */
 export function createHttpClient(options: HttpClientOptions = {}) {
   const baseUrl = options.baseUrl ?? resolveDefaultApiBaseUrl();
 
@@ -123,7 +129,9 @@ export function createHttpClient(options: HttpClientOptions = {}) {
 
     if (response.status === 401) {
       const authError = new ApiAuthError(msg, code, responseRequestId);
-      options.onUnauthorized?.(authError);
+      if (!reqOptions.skipUnauthorizedHandler) {
+        options.onUnauthorized?.(authError, token ?? null);
+      }
       throw authError;
     }
 
@@ -169,7 +177,7 @@ export function createHttpClient(options: HttpClientOptions = {}) {
 
 export const httpClient = createHttpClient({
   getToken: () => getBoundAuthToken(),
-  onUnauthorized: (error) => notifyBoundUnauthorized(error),
+  onUnauthorized: (error, requestToken) => notifyBoundUnauthorized(error, requestToken),
 });
 
 export function useHttpClient() {

@@ -50,6 +50,16 @@ if (is_dir($command_path = Util::guessPath(app_path(), '/command', true))) {
     $cli->installCommands($command_path);
 }
 
+// 注册模块清单（app/module/*/module.php）中显式声明的 CLI 命令
+if (class_exists(\app\common\module\ModuleRegistry::class)) {
+    $moduleRegistry = \app\common\module\ModuleRegistry::instance();
+    if ($moduleRegistry->isBooted()) {
+        foreach ($moduleRegistry->commands() as $moduleCommandClass) {
+            $cli->createCommandInstance($moduleCommandClass);
+        }
+    }
+}
+
 foreach (config('plugin', []) as $firm => $projects) {
     if (isset($projects['app'])) {
         foreach (['', '/app'] as $app) {

@@ -1,6 +1,9 @@
 import type { FieldValues, Path, UseFormSetError } from 'react-hook-form';
 import { ApiValidationError } from '@/common/http/errors';
 
+/**
+ * 将后端 HTTP 422 返回的字段级 errors 明细回填到 react-hook-form 对应表单字段。
+ */
 export function applyApiValidationErrors<TFieldValues extends FieldValues>(
   error: unknown,
   setError: UseFormSetError<TFieldValues>

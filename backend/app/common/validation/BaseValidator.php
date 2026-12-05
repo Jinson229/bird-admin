@@ -7,6 +7,9 @@ namespace app\common\validation;
 use app\common\exception\ValidationException;
 use Webman\Validation\Validator;
 
+/**
+ * 独立校验器基类，适配 webman/validation 并在校验失败时统一抛出带字段级明细的 HTTP 422 ValidationException。
+ */
 abstract class BaseValidator extends Validator
 {
     /**

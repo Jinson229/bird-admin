@@ -13,6 +13,11 @@ use LogicException;
 use support\Db;
 use Webman\Context;
 
+/**
+ * 静态无状态数据表基类（无 ORM，基于 Query Builder）。
+ * 全项目仅允许此类调用底层 Db::table()，子类集中声明表名、列常量与可写/可排序白名单，
+ * 且严禁声明 static 属性以确保 Workerman 常驻内存安全。
+ */
 abstract class BaseTable
 {
     public const string CONNECTION = 'mysql';
@@ -38,6 +43,8 @@ abstract class BaseTable
     }
 
     /**
+     * 创建全新的表查询构建器，强制附加显式查询列以禁止 SELECT *。
+     *
      * @param list<string>|null $columns
      */
     public static function query(?array $columns = null): Builder
@@ -89,6 +96,8 @@ abstract class BaseTable
     }
 
     /**
+     * 按子类 WRITABLE_COLUMNS 白名单过滤写入数据；过滤后为空直接抛出 422 防止空写或越权字段落库。
+     *
      * @param array<string, mixed> $data
      * @return array<string, mixed>
      */
@@ -183,6 +192,9 @@ abstract class BaseTable
         return $query->delete();
     }
 
+    /**
+     * 按白名单校验排序字段与方向，并在主排序列非主键时追加主键次级排序，避免翻页数据漂移。
+     */
     public static function applySort(
         Builder $query,
         ?string $sortBy = null,
@@ -218,6 +230,9 @@ abstract class BaseTable
     }
 
     /**
+     * 执行统一契约分页（page >= 1、page_size 1..100，越界抛 422），
+     * 克隆查询后再补齐稳定排序与统计总数，避免污染调用方原始 Builder。
+     *
      * @param list<string>|null $columns
      * @return array{items: list<array<string, mixed>>, total: int, page: int, page_size: int}
      */
@@ -278,6 +293,9 @@ abstract class BaseTable
         return static::TABLE;
     }
 
+    /**
+     * 解析当前请求绑定的数据库连接；优先命中测试或显式事务场景注入的请求级连接覆盖。
+     */
     public static function connection(): Connection
     {
         $override = Context::get(self::CONNECTION_OVERRIDE_PREFIX . static::CONNECTION);
@@ -289,6 +307,66 @@ abstract class BaseTable
         $connection = Db::connection(static::CONNECTION);
 
         return $connection;
+    }
+
+    /**
+     * 仅供子类受控系统方法使用：绕过表单可写白名单插入受控系统记录（如 CLI 初始化超级管理员），
+     * 严禁直接接收未经映射的用户请求数组。
+     *
+     * @param array<string, mixed> $data
+     */
+    protected static function insertTrustedGetId(array $data): int
+    {
+        if ($data === []) {
+            throw new InvalidArgumentException('insertTrustedGetId() requires non-empty data.');
+        }
+
+        return (int) self::rawTableQuery()->insertGetId($data, static::PK);
+    }
+
+    /**
+     * 仅供子类受控系统方法使用：绕过表单可写白名单执行条件更新（如更新登录时间或会话版本），
+     * 严禁直接接收未经映射的用户请求数组。
+     *
+     * @param array<string, mixed> $conditions
+     * @param array<string, mixed> $data
+     */
+    protected static function updateTrustedWhere(array $conditions, array $data): int
+    {
+        if ($conditions === []) {
+            throw new InvalidArgumentException('updateTrustedWhere() requires at least one condition.');
+        }
+
+        if ($data === []) {
+            throw new InvalidArgumentException('updateTrustedWhere() requires non-empty data.');
+        }
+
+        $query = self::rawTableQuery();
+        self::applyEqualityConditions($query, $conditions);
+
+        return $query->update($data);
+    }
+
+    /**
+     * 仅供子类受控系统方法使用：在数据库端原子自增指定整型列（如 session_version）并同步更新附带系统列。
+     *
+     * @param array<string, mixed> $conditions
+     * @param array<string, mixed> $extraTrustedData
+     */
+    protected static function atomicIncrementWhere(
+        array $conditions,
+        string $column,
+        int $amount = 1,
+        array $extraTrustedData = [],
+    ): int {
+        if ($conditions === []) {
+            throw new InvalidArgumentException('atomicIncrementWhere() requires at least one condition.');
+        }
+
+        $query = self::rawTableQuery();
+        self::applyEqualityConditions($query, $conditions);
+
+        return $query->increment($column, $amount, $extraTrustedData);
     }
 
     /**
