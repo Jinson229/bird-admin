@@ -1,11 +1,10 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/app/providers/AppProviders';
 import { useAuth, type AuthContextValue } from '@/common/auth/AuthProvider';
-import { useRaceSafeRequest } from '@/common/hooks/useRaceSafeRequest';
-import { useSubmitLock } from '@/common/hooks/useSubmitLock';
 import { createHttpClient, httpClient } from '@/common/http/client';
 import { ApiAuthError, ApiValidationError } from '@/common/http/errors';
 
@@ -98,46 +97,65 @@ describe('HTTP Client', () => {
   });
 });
 
-describe('useRaceSafeRequest and useSubmitLock', () => {
-  it('cancels and ignores stale slower response when a newer filter query resolves first', async () => {
-    const abortedSignals: boolean[] = [];
+describe('TanStack Query race-safe queries and mutation double-submit guard', () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('aborts stale query and prevents slow earlier response from overwriting newer filter result', async () => {
+    const abortedKeywords: string[] = [];
     const resolvers: Record<string, (val: string) => void> = {};
 
     function SearchProbe() {
-      const { data, execute } = useRaceSafeRequest<string, string>((keyword, signal) => {
-        signal.addEventListener('abort', () => {
-          abortedSignals.push(true);
-        });
-        return new Promise<string>((resolve) => {
-          resolvers[keyword] = resolve;
-        });
+      const [keyword, setKeyword] = useState<string | null>(null);
+      const query = useQuery({
+        queryKey: ['probe', 'search', keyword] as const,
+        enabled: keyword !== null,
+        queryFn: ({ signal }) => {
+          const current = keyword ?? '';
+          signal.addEventListener('abort', () => {
+            abortedKeywords.push(current);
+          });
+          return new Promise<string>((resolve) => {
+            resolvers[current] = resolve;
+          });
+        },
       });
 
       return (
         <div>
-          <span data-testid="result">{data ?? 'none'}</span>
-          <button type="button" onClick={() => void execute('slow-A')}>
+          <span data-testid="result">{query.data ?? 'none'}</span>
+          <button type="button" onClick={() => setKeyword('slow-A')}>
             Load A
           </button>
-          <button type="button" onClick={() => void execute('fast-B')}>
+          <button type="button" onClick={() => setKeyword('fast-B')}>
             Load B
           </button>
         </div>
       );
     }
 
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     const user = userEvent.setup();
-    render(<SearchProbe />);
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SearchProbe />
+      </QueryClientProvider>
+    );
 
     await user.click(screen.getByRole('button', { name: 'Load A' }));
     await user.click(screen.getByRole('button', { name: 'Load B' }));
 
-    expect(abortedSignals).toHaveLength(1);
+    expect(abortedKeywords).toContain('slow-A');
 
     await act(async () => {
       resolvers['fast-B']?.('Result B');
     });
-    expect(screen.getByTestId('result')).toHaveTextContent('Result B');
+    await waitFor(() => {
+      expect(screen.getByTestId('result')).toHaveTextContent('Result B');
+    });
 
     await act(async () => {
       resolvers['slow-A']?.('Stale Result A');
@@ -145,16 +163,17 @@ describe('useRaceSafeRequest and useSubmitLock', () => {
     expect(screen.getByTestId('result')).toHaveTextContent('Result B');
   });
 
-  it('prevents duplicate submissions while in-flight and unlocks after completion or failure', async () => {
+  it('prevents duplicate submissions while mutation is pending and unlocks after completion or failure', async () => {
     let callCount = 0;
     let releaseFirst: (() => void) | null = null;
+    const mutationKey = ['probe', 'submit'] as const;
 
     function SubmitProbe() {
-      const { isSubmitting, run } = useSubmitLock();
+      const queryClient = useQueryClient();
       const [status, setStatus] = useState('idle');
-
-      const handleClick = () => {
-        void run(async () => {
+      const mutation = useMutation({
+        mutationKey,
+        mutationFn: async () => {
           callCount += 1;
           if (callCount === 1) {
             await new Promise<void>((resolve) => {
@@ -165,43 +184,59 @@ describe('useRaceSafeRequest and useSubmitLock', () => {
           }
           setStatus('failed-2');
           throw new Error('boom');
-        }).catch(() => undefined);
+        },
+      });
+
+      const handleClick = () => {
+        if (mutation.isPending || queryClient.isMutating({ mutationKey }) > 0) {
+          return;
+        }
+        void mutation.mutateAsync().catch(() => undefined);
       };
 
       return (
         <div>
           <span data-testid="status">{status}</span>
-          <span data-testid="submitting">{String(isSubmitting)}</span>
-          <button type="button" onClick={handleClick}>
+          <span data-testid="submitting">{String(mutation.isPending)}</span>
+          <button type="button" disabled={mutation.isPending} onClick={handleClick}>
             Submit
           </button>
         </div>
       );
     }
 
+    const queryClient = new QueryClient();
     const user = userEvent.setup();
-    render(<SubmitProbe />);
-    const btn = screen.getByRole('button', { name: 'Submit' });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <SubmitProbe />
+      </QueryClientProvider>
+    );
 
+    const btn = screen.getByRole('button', { name: 'Submit' });
     await user.click(btn);
     await user.click(btn);
     await user.click(btn);
 
     expect(callCount).toBe(1);
     expect(screen.getByTestId('submitting')).toHaveTextContent('true');
+    expect(btn).toBeDisabled();
 
     await act(async () => {
       releaseFirst?.();
     });
 
-    expect(screen.getByTestId('submitting')).toHaveTextContent('false');
-    expect(screen.getByTestId('status')).toHaveTextContent('done-1');
+    await waitFor(() => {
+      expect(screen.getByTestId('submitting')).toHaveTextContent('false');
+      expect(screen.getByTestId('status')).toHaveTextContent('done-1');
+    });
 
-    // Second click after unlock runs and also unlocks cleanly on error
     await user.click(btn);
-    expect(callCount).toBe(2);
-    expect(screen.getByTestId('submitting')).toHaveTextContent('false');
-    expect(screen.getByTestId('status')).toHaveTextContent('failed-2');
+    await waitFor(() => {
+      expect(callCount).toBe(2);
+      expect(screen.getByTestId('submitting')).toHaveTextContent('false');
+      expect(screen.getByTestId('status')).toHaveTextContent('failed-2');
+    });
   });
 });
 

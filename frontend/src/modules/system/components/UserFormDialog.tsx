@@ -1,21 +1,31 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { AlertCircle } from 'lucide-react';
 import { useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { Controller, useForm } from 'react-hook-form';
+import { toast } from 'sonner';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
-import { useSubmitLock, type SubmitLockState } from '@/common/hooks/useSubmitLock';
 import { ApiError } from '@/common/http/errors';
-import { Alert } from '@/components/ui/alert';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
+  DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Select } from '@/components/ui/select';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Spinner } from '@/components/ui/spinner';
 import { Textarea } from '@/components/ui/textarea';
 import { createSystemUser, updateSystemUser } from '../api/users';
 import {
@@ -23,9 +33,19 @@ import {
   emptyStringToNull,
   updateUserFormSchema,
   type CreateUserFormValues,
+  type CreateUserPayload,
   type SystemUserRecord,
   type UpdateUserFormValues,
+  type UpdateUserPayload,
 } from '../types';
+
+const CREATE_USER_MUTATION_KEY = ['system', 'users', 'create'] as const;
+const UPDATE_USER_MUTATION_KEY = ['system', 'users', 'update'] as const;
+
+const USER_STATUS_ITEMS: Record<'1' | '0', string> = {
+  '1': '启用',
+  '0': '禁用',
+};
 
 export interface UserFormDialogProps {
   open: boolean;
@@ -35,11 +55,13 @@ export interface UserFormDialogProps {
 }
 
 function CreateUserForm({
-  submitLock,
+  isPending,
+  onSubmitPayload,
   onClose,
   onSaved,
 }: {
-  submitLock: SubmitLockState;
+  isPending: boolean;
+  onSubmitPayload: (payload: CreateUserPayload) => Promise<SystemUserRecord | undefined>;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -47,6 +69,7 @@ function CreateUserForm({
 
   const {
     register,
+    control,
     handleSubmit,
     setError,
     formState: { errors },
@@ -64,117 +87,157 @@ function CreateUserForm({
   });
 
   const onSubmit = handleSubmit(async (values) => {
-    await submitLock.run(async () => {
-      setFormError(null);
-      try {
-        await createSystemUser({
-          username: values.username.trim(),
-          password: values.password,
-          nickname: values.nickname.trim(),
-          email: emptyStringToNull(values.email),
-          phone: emptyStringToNull(values.phone),
-          remark: values.remark.trim(),
-          status: Number(values.status),
-        });
-        onSaved();
-        onClose();
-      } catch (err: unknown) {
-        if (applyApiValidationErrors(err, setError)) {
-          return;
-        }
-        if (err instanceof ApiError) {
-          setFormError(err.message || '创建管理员失败');
-          return;
-        }
-        setFormError('网络异常，请稍后重试。');
+    setFormError(null);
+    try {
+      const created = await onSubmitPayload({
+        username: values.username.trim(),
+        password: values.password,
+        nickname: values.nickname.trim(),
+        email: emptyStringToNull(values.email),
+        phone: emptyStringToNull(values.phone),
+        remark: values.remark.trim(),
+        status: Number(values.status),
+      });
+      if (!created) {
+        return;
       }
-    });
+      toast.success('管理员创建成功');
+      onSaved();
+      onClose();
+    } catch (err: unknown) {
+      if (applyApiValidationErrors(err, setError)) {
+        return;
+      }
+      if (err instanceof ApiError) {
+        setFormError(err.message || '创建管理员失败');
+        return;
+      }
+      setFormError('网络异常，请稍后重试。');
+    }
   });
 
   return (
-    <form onSubmit={(e) => void onSubmit(e)} className="mt-4 space-y-3" noValidate>
-      {formError ? <Alert variant="destructive">{formError}</Alert> : null}
-
-      <div className="space-y-1">
-        <Label htmlFor="user-create-username">用户名</Label>
-        <Input id="user-create-username" disabled={submitLock.isSubmitting} {...register('username')} />
-        {errors.username ? (
-          <p role="alert" className="text-xs text-destructive">
-            {errors.username.message}
-          </p>
+    <form onSubmit={(e) => void onSubmit(e)} className="space-y-4" noValidate>
+      <FieldGroup className="gap-3.5">
+        {formError ? (
+          <Alert variant="destructive">
+            <AlertCircle aria-hidden="true" />
+            <AlertDescription>{formError}</AlertDescription>
+          </Alert>
         ) : null}
-      </div>
 
-      <div className="space-y-1">
-        <Label htmlFor="user-create-password">初始密码</Label>
-        <Input
-          id="user-create-password"
-          type="password"
-          disabled={submitLock.isSubmitting}
-          {...register('password')}
-        />
-        {errors.password ? (
-          <p role="alert" className="text-xs text-destructive">
-            {errors.password.message}
-          </p>
-        ) : null}
-      </div>
+        <Field data-invalid={Boolean(errors.username) || undefined}>
+          <FieldLabel htmlFor="user-create-username">用户名</FieldLabel>
+          <Input
+            id="user-create-username"
+            aria-invalid={Boolean(errors.username)}
+            disabled={isPending}
+            {...register('username')}
+          />
+          <FieldError errors={[errors.username]} />
+        </Field>
 
-      <div className="space-y-1">
-        <Label htmlFor="user-create-nickname">昵称</Label>
-        <Input id="user-create-nickname" disabled={submitLock.isSubmitting} {...register('nickname')} />
-        {errors.nickname ? (
-          <p role="alert" className="text-xs text-destructive">
-            {errors.nickname.message}
-          </p>
-        ) : null}
-      </div>
+        <Field data-invalid={Boolean(errors.password) || undefined}>
+          <FieldLabel htmlFor="user-create-password">初始密码</FieldLabel>
+          <Input
+            id="user-create-password"
+            type="password"
+            aria-invalid={Boolean(errors.password)}
+            disabled={isPending}
+            {...register('password')}
+          />
+          <FieldError errors={[errors.password]} />
+        </Field>
 
-      <div className="grid grid-cols-2 gap-3">
-        <div className="space-y-1">
-          <Label htmlFor="user-create-email">邮箱（可选）</Label>
-          <Input id="user-create-email" disabled={submitLock.isSubmitting} {...register('email')} />
-          {errors.email ? (
-            <p role="alert" className="text-xs text-destructive">
-              {errors.email.message}
-            </p>
-          ) : null}
+        <Field data-invalid={Boolean(errors.nickname) || undefined}>
+          <FieldLabel htmlFor="user-create-nickname">昵称</FieldLabel>
+          <Input
+            id="user-create-nickname"
+            aria-invalid={Boolean(errors.nickname)}
+            disabled={isPending}
+            {...register('nickname')}
+          />
+          <FieldError errors={[errors.nickname]} />
+        </Field>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field data-invalid={Boolean(errors.email) || undefined}>
+            <FieldLabel htmlFor="user-create-email">邮箱（可选）</FieldLabel>
+            <Input
+              id="user-create-email"
+              aria-invalid={Boolean(errors.email)}
+              disabled={isPending}
+              {...register('email')}
+            />
+            <FieldError errors={[errors.email]} />
+          </Field>
+
+          <Field data-invalid={Boolean(errors.phone) || undefined}>
+            <FieldLabel htmlFor="user-create-phone">联系电话（可选）</FieldLabel>
+            <Input
+              id="user-create-phone"
+              aria-invalid={Boolean(errors.phone)}
+              disabled={isPending}
+              {...register('phone')}
+            />
+            <FieldError errors={[errors.phone]} />
+          </Field>
         </div>
-        <div className="space-y-1">
-          <Label htmlFor="user-create-phone">联系电话（可选）</Label>
-          <Input id="user-create-phone" disabled={submitLock.isSubmitting} {...register('phone')} />
-          {errors.phone ? (
-            <p role="alert" className="text-xs text-destructive">
-              {errors.phone.message}
-            </p>
-          ) : null}
-        </div>
-      </div>
 
-      <div className="space-y-1">
-        <Label htmlFor="user-create-status">账号状态</Label>
-        <Select id="user-create-status" disabled={submitLock.isSubmitting} {...register('status')}>
-          <option value="1">启用</option>
-          <option value="0">禁用</option>
-        </Select>
-      </div>
+        <Field data-invalid={Boolean(errors.status) || undefined}>
+          <FieldLabel htmlFor="user-create-status">账号状态</FieldLabel>
+          <Controller
+            control={control}
+            name="status"
+            render={({ field }) => (
+              <Select
+                items={USER_STATUS_ITEMS}
+                value={field.value}
+                onValueChange={(val) => {
+                  if (val === '0' || val === '1') {
+                    field.onChange(val);
+                  }
+                }}
+                disabled={isPending}
+              >
+                <SelectTrigger id="user-create-status" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="1">启用</SelectItem>
+                  <SelectItem value="0">禁用</SelectItem>
+                </SelectContent>
+              </Select>
+            )}
+          />
+          <FieldError errors={[errors.status]} />
+        </Field>
 
-      <div className="space-y-1">
-        <Label htmlFor="user-create-remark">备注</Label>
-        <Textarea id="user-create-remark" disabled={submitLock.isSubmitting} {...register('remark')} />
-        {errors.remark ? (
-          <p role="alert" className="text-xs text-destructive">
-            {errors.remark.message}
-          </p>
-        ) : null}
-      </div>
+        <Field data-invalid={Boolean(errors.remark) || undefined}>
+          <FieldLabel htmlFor="user-create-remark">备注</FieldLabel>
+          <Textarea
+            id="user-create-remark"
+            aria-invalid={Boolean(errors.remark)}
+            disabled={isPending}
+            {...register('remark')}
+          />
+          <FieldError errors={[errors.remark]} />
+        </Field>
+      </FieldGroup>
 
       <DialogFooter>
-        <Button type="button" variant="outline" disabled={submitLock.isSubmitting} onClick={onClose}>
+        <Button type="button" variant="outline" disabled={isPending} onClick={onClose}>
           取消
         </Button>
-        <Button type="submit" disabled={submitLock.isSubmitting}>
-          {submitLock.isSubmitting ? '创建中...' : '确认创建'}
+        <Button type="submit" disabled={isPending}>
+          {isPending ? (
+            <>
+              <Spinner aria-hidden="true" />
+              创建中...
+            </>
+          ) : (
+            '确认创建'
+          )}
         </Button>
       </DialogFooter>
     </form>
@@ -183,12 +246,17 @@ function CreateUserForm({
 
 function UpdateUserForm({
   editingUser,
-  submitLock,
+  isPending,
+  onSubmitPayload,
   onClose,
   onSaved,
 }: {
   editingUser: SystemUserRecord;
-  submitLock: SubmitLockState;
+  isPending: boolean;
+  onSubmitPayload: (
+    id: number | string,
+    payload: UpdateUserPayload
+  ) => Promise<SystemUserRecord | undefined>;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -196,6 +264,7 @@ function UpdateUserForm({
 
   const {
     register,
+    control,
     handleSubmit,
     setError,
     formState: { errors },
@@ -211,95 +280,137 @@ function UpdateUserForm({
   });
 
   const onSubmit = handleSubmit(async (values) => {
-    await submitLock.run(async () => {
-      setFormError(null);
-      try {
-        await updateSystemUser(editingUser.id, {
-          nickname: values.nickname.trim(),
-          status: Number(values.status),
-          email: emptyStringToNull(values.email),
-          phone: emptyStringToNull(values.phone),
-          remark: values.remark.trim(),
-        });
-        onSaved();
-        onClose();
-      } catch (err: unknown) {
-        if (applyApiValidationErrors(err, setError)) {
-          return;
-        }
-        if (err instanceof ApiError) {
-          setFormError(err.message || '保存失败');
-          return;
-        }
-        setFormError('网络异常，请稍后重试。');
+    setFormError(null);
+    try {
+      const updated = await onSubmitPayload(editingUser.id, {
+        nickname: values.nickname.trim(),
+        status: Number(values.status),
+        email: emptyStringToNull(values.email),
+        phone: emptyStringToNull(values.phone),
+        remark: values.remark.trim(),
+      });
+      if (!updated) {
+        return;
       }
-    });
+      toast.success('管理员信息已更新');
+      onSaved();
+      onClose();
+    } catch (err: unknown) {
+      if (applyApiValidationErrors(err, setError)) {
+        return;
+      }
+      if (err instanceof ApiError) {
+        setFormError(err.message || '保存失败');
+        return;
+      }
+      setFormError('网络异常，请稍后重试。');
+    }
   });
 
   return (
-    <form onSubmit={(e) => void onSubmit(e)} className="mt-4 space-y-3" noValidate>
-      {formError ? <Alert variant="destructive">{formError}</Alert> : null}
-
-      <div className="space-y-1">
-        <Label htmlFor="user-edit-username">用户名</Label>
-        <Input id="user-edit-username" value={editingUser.username} disabled readOnly />
-      </div>
-
-      <div className="space-y-1">
-        <Label htmlFor="user-edit-nickname">昵称</Label>
-        <Input id="user-edit-nickname" disabled={submitLock.isSubmitting} {...register('nickname')} />
-        {errors.nickname ? (
-          <p role="alert" className="text-xs text-destructive">
-            {errors.nickname.message}
-          </p>
+    <form onSubmit={(e) => void onSubmit(e)} className="space-y-4" noValidate>
+      <FieldGroup className="gap-3.5">
+        {formError ? (
+          <Alert variant="destructive">
+            <AlertCircle aria-hidden="true" />
+            <AlertDescription>{formError}</AlertDescription>
+          </Alert>
         ) : null}
-      </div>
 
-      <div className="grid grid-cols-2 gap-3">
-        <div className="space-y-1">
-          <Label htmlFor="user-edit-email">邮箱（可选）</Label>
-          <Input id="user-edit-email" disabled={submitLock.isSubmitting} {...register('email')} />
-          {errors.email ? (
-            <p role="alert" className="text-xs text-destructive">
-              {errors.email.message}
-            </p>
-          ) : null}
+        <Field>
+          <FieldLabel htmlFor="user-edit-username">用户名</FieldLabel>
+          <Input id="user-edit-username" value={editingUser.username} disabled readOnly />
+        </Field>
+
+        <Field data-invalid={Boolean(errors.nickname) || undefined}>
+          <FieldLabel htmlFor="user-edit-nickname">昵称</FieldLabel>
+          <Input
+            id="user-edit-nickname"
+            aria-invalid={Boolean(errors.nickname)}
+            disabled={isPending}
+            {...register('nickname')}
+          />
+          <FieldError errors={[errors.nickname]} />
+        </Field>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field data-invalid={Boolean(errors.email) || undefined}>
+            <FieldLabel htmlFor="user-edit-email">邮箱（可选）</FieldLabel>
+            <Input
+              id="user-edit-email"
+              aria-invalid={Boolean(errors.email)}
+              disabled={isPending}
+              {...register('email')}
+            />
+            <FieldError errors={[errors.email]} />
+          </Field>
+
+          <Field data-invalid={Boolean(errors.phone) || undefined}>
+            <FieldLabel htmlFor="user-edit-phone">联系电话（可选）</FieldLabel>
+            <Input
+              id="user-edit-phone"
+              aria-invalid={Boolean(errors.phone)}
+              disabled={isPending}
+              {...register('phone')}
+            />
+            <FieldError errors={[errors.phone]} />
+          </Field>
         </div>
-        <div className="space-y-1">
-          <Label htmlFor="user-edit-phone">联系电话（可选）</Label>
-          <Input id="user-edit-phone" disabled={submitLock.isSubmitting} {...register('phone')} />
-          {errors.phone ? (
-            <p role="alert" className="text-xs text-destructive">
-              {errors.phone.message}
-            </p>
-          ) : null}
-        </div>
-      </div>
 
-      <div className="space-y-1">
-        <Label htmlFor="user-edit-status">账号状态</Label>
-        <Select id="user-edit-status" disabled={submitLock.isSubmitting} {...register('status')}>
-          <option value="1">启用</option>
-          <option value="0">禁用</option>
-        </Select>
-      </div>
+        <Field data-invalid={Boolean(errors.status) || undefined}>
+          <FieldLabel htmlFor="user-edit-status">账号状态</FieldLabel>
+          <Controller
+            control={control}
+            name="status"
+            render={({ field }) => (
+              <Select
+                items={USER_STATUS_ITEMS}
+                value={field.value}
+                onValueChange={(val) => {
+                  if (val === '0' || val === '1') {
+                    field.onChange(val);
+                  }
+                }}
+                disabled={isPending}
+              >
+                <SelectTrigger id="user-edit-status" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="1">启用</SelectItem>
+                  <SelectItem value="0">禁用</SelectItem>
+                </SelectContent>
+              </Select>
+            )}
+          />
+          <FieldError errors={[errors.status]} />
+        </Field>
 
-      <div className="space-y-1">
-        <Label htmlFor="user-edit-remark">备注</Label>
-        <Textarea id="user-edit-remark" disabled={submitLock.isSubmitting} {...register('remark')} />
-        {errors.remark ? (
-          <p role="alert" className="text-xs text-destructive">
-            {errors.remark.message}
-          </p>
-        ) : null}
-      </div>
+        <Field data-invalid={Boolean(errors.remark) || undefined}>
+          <FieldLabel htmlFor="user-edit-remark">备注</FieldLabel>
+          <Textarea
+            id="user-edit-remark"
+            aria-invalid={Boolean(errors.remark)}
+            disabled={isPending}
+            {...register('remark')}
+          />
+          <FieldError errors={[errors.remark]} />
+        </Field>
+      </FieldGroup>
 
       <DialogFooter>
-        <Button type="button" variant="outline" disabled={submitLock.isSubmitting} onClick={onClose}>
+        <Button type="button" variant="outline" disabled={isPending} onClick={onClose}>
           取消
         </Button>
-        <Button type="submit" disabled={submitLock.isSubmitting}>
-          {submitLock.isSubmitting ? '保存中...' : '保存修改'}
+        <Button type="submit" disabled={isPending}>
+          {isPending ? (
+            <>
+              <Spinner aria-hidden="true" />
+              保存中...
+            </>
+          ) : (
+            '保存修改'
+          )}
         </Button>
       </DialogFooter>
     </form>
@@ -307,49 +418,90 @@ function UpdateUserForm({
 }
 
 /**
- * 管理员新建与编辑对话框。
- * 将提交锁提升到对话框外层并在提交期间锁定所有关闭入口（ESC/遮罩/关闭按钮），
- * 即使父组件强制关闭并重开也不会丢失在途提交锁。
+ * 管理员新建与编辑对话框：
+ * 将 TanStack Query useMutation 提升至对话框外层并在提交期间锁定全部关闭入口
+ * （ESC / 点击遮罩 / 关闭按钮），即使父组件强制关闭再重开也不会丢失在途提交状态。
  */
 export function UserFormDialog({ open, editingUser, onOpenChange, onSaved }: UserFormDialogProps) {
-  const submitLock = useSubmitLock();
+  const queryClient = useQueryClient();
+
+  const createMutation = useMutation({
+    mutationKey: CREATE_USER_MUTATION_KEY,
+    mutationFn: (payload: CreateUserPayload) => createSystemUser(payload),
+  });
+
+  const updateMutation = useMutation({
+    mutationKey: UPDATE_USER_MUTATION_KEY,
+    mutationFn: ({ id, payload }: { id: number | string; payload: UpdateUserPayload }) =>
+      updateSystemUser(id, payload),
+  });
+
+  const isPending = createMutation.isPending || updateMutation.isPending;
+
+  const handleCreate = async (payload: CreateUserPayload) => {
+    if (
+      isPending ||
+      queryClient.isMutating({ mutationKey: CREATE_USER_MUTATION_KEY }) > 0
+    ) {
+      return undefined;
+    }
+    return createMutation.mutateAsync(payload);
+  };
+
+  const handleUpdate = async (id: number | string, payload: UpdateUserPayload) => {
+    if (
+      isPending ||
+      queryClient.isMutating({ mutationKey: UPDATE_USER_MUTATION_KEY }) > 0
+    ) {
+      return undefined;
+    }
+    return updateMutation.mutateAsync({ id, payload });
+  };
 
   const handleOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen && submitLock.isSubmitting) {
+    if (!nextOpen && isPending) {
       return;
     }
     onOpenChange(nextOpen);
   };
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange} preventClose={submitLock.isSubmitting}>
-      <DialogHeader>
-        <DialogTitle>{editingUser ? '编辑管理员' : '新建管理员'}</DialogTitle>
-        <DialogDescription>
-          {editingUser
-            ? '更新管理员基础信息或状态；切换为禁用后将立即吊销该账号全部在线会话。'
-            : '创建新的普通管理员账号，邮箱与电话留空将按 null 存储。'}
-        </DialogDescription>
-      </DialogHeader>
+    <Dialog
+      open={open}
+      onOpenChange={handleOpenChange}
+      disablePointerDismissal={isPending}
+    >
+      <DialogContent showCloseButton={!isPending} className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{editingUser ? '编辑管理员' : '新建管理员'}</DialogTitle>
+          <DialogDescription>
+            {editingUser
+              ? '更新管理员基础信息或状态；切换为禁用后将立即吊销该账号全部在线会话。'
+              : '创建新的普通管理员账号，邮箱与电话留空将按 null 存储。'}
+          </DialogDescription>
+        </DialogHeader>
 
-      {open ? (
-        editingUser ? (
-          <UpdateUserForm
-            key={`edit-${editingUser.id}`}
-            editingUser={editingUser}
-            submitLock={submitLock}
-            onClose={() => onOpenChange(false)}
-            onSaved={onSaved}
-          />
-        ) : (
-          <CreateUserForm
-            key="create"
-            submitLock={submitLock}
-            onClose={() => onOpenChange(false)}
-            onSaved={onSaved}
-          />
-        )
-      ) : null}
+        {open ? (
+          editingUser ? (
+            <UpdateUserForm
+              key={`edit-${editingUser.id}`}
+              editingUser={editingUser}
+              isPending={isPending}
+              onSubmitPayload={handleUpdate}
+              onClose={() => onOpenChange(false)}
+              onSaved={onSaved}
+            />
+          ) : (
+            <CreateUserForm
+              key="create"
+              isPending={isPending}
+              onSubmitPayload={handleCreate}
+              onClose={() => onOpenChange(false)}
+              onSaved={onSaved}
+            />
+          )
+        ) : null}
+      </DialogContent>
     </Dialog>
   );
 }

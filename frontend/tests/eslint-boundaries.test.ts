@@ -14,7 +14,7 @@ function createFixtureLinter(): ESLint {
 }
 
 describe('ESLint 6-layer module boundaries and no-cycle rules', () => {
-  it('allows src/modules/index.ts assembly entry and module-to-module public exports', async () => {
+  it('allows src/modules/index.ts assembly entry, ui importing ui-hook, and module-to-module public exports', async () => {
     const eslint = createFixtureLinter();
     const results = await eslint.lintFiles([
       'src/modules/index.ts',
@@ -24,6 +24,12 @@ describe('ESLint 6-layer module boundaries and no-cycle rules', () => {
 
     const errors = results.flatMap((r) => r.messages.filter((m) => m.severity === 2));
     expect(errors).toEqual([]);
+
+    const uiToMobileHook = await eslint.lintText(
+      "import { useIsMobile } from '@/common/hooks/use-mobile';\nexport const ok = useIsMobile;\n",
+      { filePath: path.join(fixtureRoot, 'src/components/ui/sidebar.tsx') }
+    );
+    expect(uiToMobileHook[0]?.messages.filter((m) => m.severity === 2)).toEqual([]);
   });
 
   it('rejects deep internal imports from module-registry (src/modules/index.ts) and cross-module internals', async () => {

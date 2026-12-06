@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { AppProviders } from '@/app/providers/AppProviders';
@@ -37,8 +37,11 @@ describe('ModuleRegistry and AdminLayout shell', () => {
     );
 
     expect(screen.getByText('Users Page')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '用户管理' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: '角色管理' })).not.toBeInTheDocument();
+    const mainNav = screen.getByLabelText('主导航');
+    expect(within(mainNav).getByRole('link', { name: '用户管理' })).toBeInTheDocument();
+    expect(within(mainNav).queryByRole('link', { name: '角色管理' })).not.toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'breadcrumb' })).toHaveTextContent('用户管理');
+    expect(screen.getByRole('button', { name: '切换侧边栏' })).toBeInTheDocument();
   });
 
   it('intercepts unauthorized module route and displays 403 ForbiddenView', () => {

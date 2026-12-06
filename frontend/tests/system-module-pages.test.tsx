@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { MemoryRouter } from 'react-router';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/app/providers/AppProviders';
 import { AppRoutes } from '@/app/router';
@@ -21,11 +22,21 @@ function jsonResponse(payload: unknown, status = 200, requestId = 'req-test-1'):
   });
 }
 
+async function openRowAction(
+  user: ReturnType<typeof userEvent.setup>,
+  username: string,
+  actionName: string
+) {
+  await user.click(screen.getByRole('button', { name: `操作 ${username}` }));
+  await user.click(await screen.findByRole('menuitem', { name: actionName }));
+}
+
 beforeEach(() => {
   window.localStorage.clear();
 });
 
 afterEach(() => {
+  toast.dismiss();
   vi.restoreAllMocks();
   window.localStorage.clear();
 });
@@ -85,7 +96,7 @@ describe('System module LoginPage and ChangePasswordDialog', () => {
     await user.click(screen.getByRole('button', { name: '登录' }));
     expect(await screen.findByText(/登录失败次数过多/)).toBeInTheDocument();
 
-    // 3. 再次提交并连续双击，防重锁保证只发起一次登录请求
+    // 3. 再次提交并连续双击，useMutation 防重保证只发起一次登录请求
     const submitBtn = screen.getByRole('button', { name: '登录' });
     await user.click(submitBtn);
     await user.click(submitBtn);
@@ -122,7 +133,7 @@ describe('System module LoginPage and ChangePasswordDialog', () => {
     expect(window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBe('super-token-123');
   });
 
-  it('opens ChangePasswordDialog from topbar accountActions, maps 422 errors, and clears session + cache on success', async () => {
+  it('opens ChangePasswordDialog from account dropdown menu, maps 422 errors, and clears session + cache on success', async () => {
     const user = userEvent.setup();
     const registry = createModuleRegistry(appModules);
     const queryClient = new QueryClient();
@@ -165,8 +176,9 @@ describe('System module LoginPage and ChangePasswordDialog', () => {
       </AppProviders>
     );
 
-    await user.click(screen.getByRole('button', { name: '修改密码' }));
-    expect(screen.getByText('修改个人密码')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '账号菜单' }));
+    await user.click(await screen.findByRole('menuitem', { name: '修改密码' }));
+    expect(await screen.findByText('修改个人密码')).toBeInTheDocument();
 
     await user.type(screen.getByLabelText('当前密码'), 'WrongOld#1');
     await user.type(screen.getByLabelText('新密码'), 'NewStrong#2026');
@@ -188,7 +200,7 @@ describe('System module LoginPage and ChangePasswordDialog', () => {
 });
 
 describe('System module UsersPage states, permissions, race-safe filtering, create null semantics, and confirm lock', () => {
-  it('hides unauthorized buttons for read-only users and handles error-to-retry + race-safe filtering', async () => {
+  it('hides unauthorized buttons/row actions for read-only users and handles error-to-retry + race-safe filtering + Base UI select labels', async () => {
     const user = userEvent.setup();
     const registry = createModuleRegistry(appModules);
 
@@ -264,8 +276,11 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
       </AppProviders>
     );
 
-    // 1. 仅具备 system:user:list 时不渲染新建按钮
+    // 1. 仅具备 system:user:list 时不渲染新建按钮，且 Base UI Select 正确渲染中文标签
     expect(screen.queryByRole('button', { name: /新建管理员/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: '按状态筛选' })).toHaveTextContent('全部状态');
+    expect(screen.getByRole('combobox', { name: '排序字段' })).toHaveTextContent('按 ID 排序');
+    expect(screen.getByRole('combobox', { name: '排序方向' })).toHaveTextContent('降序');
 
     // 2. 错误态呈现 Request ID 并支持重试
     expect(await screen.findByText('加载管理员列表失败')).toBeInTheDocument();
@@ -316,12 +331,13 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
       expect(screen.queryByText('Stale User')).not.toBeInTheDocument();
     });
 
-    // 只读用户行内操作按钮全部隐藏
-    expect(screen.queryByRole('button', { name: '编辑' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
+    // 只读用户不渲染行级操作下拉触发器，也不暴露写操作按钮
+    expect(screen.queryByRole('button', { name: '操作 alice' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '编辑' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '删除' })).not.toBeInTheDocument();
   });
 
-  it('submits explicit null for empty optional fields on create and guards delete with confirmation + submit lock', async () => {
+  it('submits explicit null for empty optional fields on create and guards delete with AlertDialog confirmation', async () => {
     const user = userEvent.setup();
     const registry = createModuleRegistry(appModules);
 
@@ -418,13 +434,16 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
     await waitFor(() => expect(createPayloads).toHaveLength(1));
     expect(createPayloads[0]?.email).toBeNull();
     expect(createPayloads[0]?.phone).toBeNull();
+    expect(await screen.findByText('管理员创建成功')).toBeInTheDocument();
 
-    // 2. 删除需要确认弹窗
-    await user.click(screen.getByRole('button', { name: '删除' }));
+    // 2. 删除通过行操作 DropdownMenu 打开标准 AlertDialog 二次确认
+    await openRowAction(user, 'bob', '删除');
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
     expect(screen.getByText('确认删除管理员')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '确认删除' }));
 
     await waitFor(() => expect(deleteCalls).toBe(1));
+    expect(await screen.findByText('已删除管理员「bob」')).toBeInTheDocument();
   });
 
   it('renders 401, 422 field errors, and 503 service unavailable errors on LoginPage', async () => {
@@ -477,7 +496,7 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
     expect(await screen.findByText(/认证服务暂时不可用/)).toBeInTheDocument();
   });
 
-  it('W2 regression: blocks ESC, backdrop, close button during pending create/edit and retains lifted submit lock across forced close/reopen', async () => {
+  it('W2 regression: blocks ESC, backdrop, close button during pending create/edit and retains lifted useMutation lock across forced close/reopen', async () => {
     const user = userEvent.setup();
     const createDeferred: { resolve: ((res: Response) => void) | null } = { resolve: null };
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
@@ -490,7 +509,7 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
     function ControlledDialogHarness() {
       const [open, setOpen] = useState(true);
       return (
-        <>
+        <AppProviders disableAutoHydrate>
           <button type="button" onClick={() => setOpen(false)}>
             强制关闭
           </button>
@@ -498,7 +517,7 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
             重新打开
           </button>
           <UserFormDialog open={open} editingUser={null} onOpenChange={setOpen} onSaved={() => {}} />
-        </>
+        </AppProviders>
       );
     }
 
@@ -510,24 +529,29 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
     await user.click(screen.getByRole('button', { name: '确认创建' }));
 
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole('button', { name: '创建中...' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /创建中/ })).toBeDisabled();
 
     // 提交期间 ESC、遮罩点击与右上角关闭按钮均不得关闭弹窗
-    fireEvent.keyDown(window, { key: 'Escape' });
+    await user.keyboard('{Escape}');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByTestId('dialog-backdrop'));
+    const backdrop = document.querySelector('[data-slot="dialog-overlay"]');
+    expect(backdrop).not.toBeNull();
+    if (backdrop) {
+      fireEvent.pointerDown(backdrop);
+      fireEvent.click(backdrop);
+    }
     expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument();
 
-    expect(screen.getByRole('button', { name: '关闭弹窗' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: '关闭弹窗' }));
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    // 即使外部父组件强制关闭再重开，外层提升的 useMutation 仍保持锁定，不发出第 2 次请求
+    // 注：Base UI 模态弹窗打开时会将背景 DOM 设为 aria-hidden，通过文本定位背后的测试控制按钮
+    fireEvent.click(screen.getByText('强制关闭'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
-    // 即使外部父组件强制关闭再重开，外层提升的 submitLock 仍保持锁定，不发出第 2 次请求
-    await user.click(screen.getByRole('button', { name: '强制关闭' }));
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '重新打开' }));
-    expect(screen.getByRole('button', { name: '创建中...' })).toBeDisabled();
+    fireEvent.click(screen.getByText('重新打开'));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /创建中/ })).toBeDisabled();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
 
     // 结束后释放锁
@@ -673,7 +697,7 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
     expect(await screen.findByText('Bob')).toBeInTheDocument();
 
     // 1. 编辑弹窗：422 字段回填 -> 409 冲突提示 -> pending 防重与 ESC 阻断
-    await user.click(screen.getByRole('button', { name: '编辑' }));
+    await openRowAction(user, 'bob', '编辑');
     await user.click(screen.getByRole('button', { name: '保存修改' }));
     expect(await screen.findByText('昵称包含非法字符')).toBeInTheDocument();
 
@@ -684,7 +708,7 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
     await user.click(saveBtn);
     await user.click(saveBtn);
     expect(editCalls).toBe(3);
-    fireEvent.keyDown(window, { key: 'Escape' });
+    await user.keyboard('{Escape}');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
 
     editDeferred.resolve?.(
@@ -711,7 +735,7 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
     // 2. 重置密码弹窗：422 字段回填 -> 403 越权提示 -> pending 双提交锁
-    await user.click(screen.getByRole('button', { name: '重置密码' }));
+    await openRowAction(user, 'bob', '重置密码');
     await user.type(screen.getByLabelText('新密码'), 'ResetPass#2026');
     await user.type(screen.getByLabelText('确认新密码'), 'ResetPass#2026');
     await user.click(screen.getByRole('button', { name: '确认重置' }));
@@ -724,15 +748,15 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
     await user.click(resetBtn);
     await user.click(resetBtn);
     expect(resetCalls).toBe(3);
-    fireEvent.keyDown(window, { key: 'Escape' });
+    await user.keyboard('{Escape}');
     expect(screen.getByRole('dialog')).toBeInTheDocument();
 
     resetDeferred.resolve?.(jsonResponse({ code: 0, msg: 'Password reset', data: null }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 
-    // 3. 强制下线确认弹窗：503 提示 -> pending 锁与 ESC 阻断 -> 成功后关闭
-    await user.click(screen.getByRole('button', { name: '强制下线' }));
-    expect(screen.getByText('确认强制下线')).toBeInTheDocument();
+    // 3. 强制下线确认弹窗（AlertDialog）：503 提示 -> pending 锁与 ESC 阻断 -> 成功后关闭
+    await openRowAction(user, 'bob', '强制下线');
+    expect(await screen.findByText('确认强制下线')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '确认下线' }));
     expect(await screen.findByText('Session store is temporarily unavailable')).toBeInTheDocument();
 
@@ -740,15 +764,15 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
     await user.click(kickBtn);
     await user.click(kickBtn);
     expect(kickCalls).toBe(2);
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
 
     kickDeferred.resolve?.(jsonResponse({ code: 0, msg: 'User sessions revoked', data: null }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
 
-    // 4. 禁用确认弹窗：触发禁用并验证 409 反馈（编辑第 4 次请求走 pending 模拟）
-    await user.click(screen.getByRole('button', { name: '禁用' }));
-    expect(screen.getByText('确认禁用管理员')).toBeInTheDocument();
+    // 4. 禁用确认弹窗（AlertDialog）：触发禁用并验证 pending 双点击防重
+    await openRowAction(user, 'bob', '禁用');
+    expect(await screen.findByText('确认禁用管理员')).toBeInTheDocument();
     const disableConfirmBtn = screen.getByRole('button', { name: '确认禁用' });
     await user.click(disableConfirmBtn);
     await user.click(disableConfirmBtn);
@@ -774,6 +798,185 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
         },
       })
     );
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+  });
+
+  it('supports Base UI Select status filter and Pagination page navigation', async () => {
+    const user = userEvent.setup();
+    const registry = createModuleRegistry(appModules);
+    const requestedUrls: string[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      requestedUrls.push(url);
+      return Promise.resolve(
+        jsonResponse({
+          code: 0,
+          msg: 'ok',
+          data: {
+            items: [
+              {
+                id: 3,
+                username: 'carol',
+                nickname: 'Carol',
+                email: null,
+                phone: null,
+                dept_id: null,
+                status: 0,
+                is_super_admin: false,
+                remark: '',
+                last_login_at: null,
+                last_login_ip: null,
+                created_at: '2026-12-01T08:00:00+08:00',
+                updated_at: '2026-12-01T08:00:00+08:00',
+              },
+            ],
+            total: 45,
+            page: url.includes('page=2') ? 2 : 1,
+            page_size: 20,
+          },
+        })
+      );
+    });
+
+    render(
+      <AppProviders
+        initialSession={{
+          token: 'super-tok',
+          user: { id: '1', username: 'admin', permissions: [], isSuperAdmin: true },
+        }}
+      >
+        <MemoryRouter initialEntries={['/system/users']}>
+          <AppRoutes registry={registry} />
+        </MemoryRouter>
+      </AppProviders>
+    );
+
+    expect(await screen.findByText('Carol')).toBeInTheDocument();
+    expect(screen.getByText('共 45 条记录，第 1 / 3 页')).toBeInTheDocument();
+
+    // 切换 Base UI Select 状态筛选为「禁用」并点击搜索，确认透传 status=0
+    await user.click(screen.getByRole('combobox', { name: '按状态筛选' }));
+    await user.click(await screen.findByRole('option', { name: '禁用' }));
+    await user.click(screen.getByRole('button', { name: /搜索/ }));
+    await waitFor(() => {
+      expect(requestedUrls.some((u) => u.includes('status=0'))).toBe(true);
+    });
+
+    // 通过标准 Pagination 切换到第 2 页
+    await user.click(screen.getByRole('button', { name: '下一页' }));
+    await waitFor(() => {
+      expect(requestedUrls.some((u) => u.includes('page=2'))).toBe(true);
+    });
+  });
+
+  it('filters row DropdownMenu items by partial permissions and submits Base UI Select status change in UserFormDialog', async () => {
+    const user = userEvent.setup();
+    const registry = createModuleRegistry(appModules);
+    const updatePayloads: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      const method = init?.method ?? 'GET';
+
+      if (method === 'PUT' && url.endsWith('/api/v1/system/users/2')) {
+        const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        updatePayloads.push(parsed);
+        return Promise.resolve(
+          jsonResponse({
+            code: 0,
+            msg: 'ok',
+            data: {
+              id: 2,
+              username: 'bob',
+              nickname: parsed.nickname,
+              email: parsed.email,
+              phone: parsed.phone,
+              dept_id: null,
+              status: parsed.status,
+              is_super_admin: false,
+              remark: parsed.remark,
+              last_login_at: null,
+              last_login_ip: null,
+              created_at: '2026-12-01T08:00:00+08:00',
+              updated_at: '2026-12-05T10:00:00+08:00',
+            },
+          })
+        );
+      }
+
+      return Promise.resolve(
+        jsonResponse({
+          code: 0,
+          msg: 'ok',
+          data: {
+            items: [
+              {
+                id: 2,
+                username: 'bob',
+                nickname: 'Bob',
+                email: null,
+                phone: null,
+                dept_id: null,
+                status: 1,
+                is_super_admin: false,
+                remark: '',
+                last_login_at: null,
+                last_login_ip: null,
+                created_at: '2026-12-01T08:00:00+08:00',
+                updated_at: '2026-12-01T08:00:00+08:00',
+              },
+            ],
+            total: 1,
+            page: 1,
+            page_size: 20,
+          },
+        })
+      );
+    });
+
+    render(
+      <AppProviders
+        initialSession={{
+          token: 'partial-tok',
+          user: {
+            id: '5',
+            username: 'editor',
+            permissions: ['system:user:list', 'system:user:update'],
+            isSuperAdmin: false,
+          },
+        }}
+      >
+        <MemoryRouter initialEntries={['/system/users']}>
+          <AppRoutes registry={registry} />
+        </MemoryRouter>
+      </AppProviders>
+    );
+
+    expect(await screen.findByText('Bob')).toBeInTheDocument();
+
+    // 1. 仅具备 list + update 权限：无「新建管理员」按钮，行级菜单仅展示「编辑」「禁用」且隐藏其他未授权项
+    expect(screen.queryByRole('button', { name: /新建管理员/ })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '操作 bob' }));
+    expect(await screen.findByRole('menuitem', { name: '编辑' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: '禁用' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '重置密码' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '强制下线' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '删除' })).not.toBeInTheDocument();
+
+    // 2. 通过编辑弹窗内 Base UI Select 将账号状态从「启用」切换为「禁用」并提交 status: 0
+    await user.click(screen.getByRole('menuitem', { name: '编辑' }));
+    const statusTrigger = await screen.findByRole('combobox', { name: '账号状态' });
+    expect(statusTrigger).toHaveTextContent('启用');
+
+    await user.click(statusTrigger);
+    await user.click(await screen.findByRole('option', { name: '禁用' }));
+    expect(statusTrigger).toHaveTextContent('禁用');
+
+    await user.click(screen.getByRole('button', { name: '保存修改' }));
+    await waitFor(() => expect(updatePayloads).toHaveLength(1));
+    expect(updatePayloads[0]?.status).toBe(0);
+    expect(await screen.findByText('管理员信息已更新')).toBeInTheDocument();
   });
 });

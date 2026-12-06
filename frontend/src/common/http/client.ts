@@ -179,7 +179,3 @@ export const httpClient = createHttpClient({
   getToken: () => getBoundAuthToken(),
   onUnauthorized: (error, requestToken) => notifyBoundUnauthorized(error, requestToken),
 });
-
-export function useHttpClient() {
-  return httpClient;
-}

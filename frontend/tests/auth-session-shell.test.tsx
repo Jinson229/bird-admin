@@ -177,8 +177,9 @@ describe('AuthProvider hydration, retry, epoch race protection, and RouteGuard r
     expect(screen.getByText('超级管理员')).toBeInTheDocument();
     expect(screen.getByText('超管')).toBeInTheDocument();
 
-    // 顶栏点击经模块注册表聚合的「修改密码」动作打开弹窗
-    await user.click(screen.getByRole('button', { name: '修改密码' }));
+    // 点击侧边栏底部账号菜单，打开经模块注册表聚合的「修改密码」动作弹窗
+    await user.click(screen.getByRole('button', { name: '账号菜单' }));
+    await user.click(await screen.findByRole('menuitem', { name: '修改密码' }));
     expect(screen.getByText('Change Password Slot')).toBeInTheDocument();
   });
 
@@ -275,6 +276,65 @@ describe('AuthProvider hydration, retry, epoch race protection, and RouteGuard r
       expect(screen.getByTestId('auth-user').textContent).toBe('none');
     });
     expect(performLogout).toHaveBeenCalledWith('new-token-B');
+    expect(queryClient.getQueryData(['system', 'users'])).toBeUndefined();
+    expect(window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull();
+  });
+
+  it('switches theme via topbar DropdownMenu and logs out via AdminLayout account menu', async () => {
+    document.documentElement.classList.remove('light', 'dark');
+    document.documentElement.style.colorScheme = '';
+
+    const user = userEvent.setup();
+    const registry = createModuleRegistry([shellTestModule]);
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(['system', 'users'], { items: [{ id: 1 }] });
+    const performLogout = vi.fn(async () => {});
+
+    render(
+      <AppProviders
+        defaultTheme="light"
+        queryClient={queryClient}
+        performLogout={performLogout}
+        initialSession={{
+          token: 'shell-logout-tok',
+          user: { id: '1', username: 'admin', nickname: '总管理员', permissions: [], isSuperAdmin: true },
+        }}
+      >
+        <MemoryRouter initialEntries={['/system/users']}>
+          <AppRoutes registry={registry} />
+        </MemoryRouter>
+      </AppProviders>
+    );
+
+    expect(await screen.findByText('Users Protected Page')).toBeInTheDocument();
+
+    // 1. 通过 AdminLayout 顶栏「切换主题」下拉菜单切换深色 / 浅色 / 跟随系统
+    await user.click(screen.getByRole('button', { name: '切换主题' }));
+    await user.click(await screen.findByRole('menuitem', { name: '深色' }));
+    await waitFor(() => {
+      expect(document.documentElement.classList.contains('dark')).toBe(true);
+      expect(window.localStorage.getItem('theme')).toBe('dark');
+    });
+
+    await user.click(screen.getByRole('button', { name: '切换主题' }));
+    await user.click(await screen.findByRole('menuitem', { name: '浅色' }));
+    await waitFor(() => {
+      expect(document.documentElement.classList.contains('light')).toBe(true);
+      expect(window.localStorage.getItem('theme')).toBe('light');
+    });
+
+    await user.click(screen.getByRole('button', { name: '切换主题' }));
+    await user.click(await screen.findByRole('menuitem', { name: '跟随系统' }));
+    await waitFor(() => {
+      expect(window.localStorage.getItem('theme')).toBe('system');
+    });
+
+    // 2. 通过侧边栏底部账号菜单点击「退出登录」，清空缓存与凭证并跳转至 /login
+    await user.click(screen.getByRole('button', { name: '账号菜单' }));
+    await user.click(await screen.findByRole('menuitem', { name: '退出登录' }));
+
+    expect(await screen.findByText('Login View')).toBeInTheDocument();
+    expect(performLogout).toHaveBeenCalledWith('shell-logout-tok');
     expect(queryClient.getQueryData(['system', 'users'])).toBeUndefined();
     expect(window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull();
   });

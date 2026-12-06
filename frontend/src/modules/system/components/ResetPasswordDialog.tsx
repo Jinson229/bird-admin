@@ -1,26 +1,32 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { AlertCircle } from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { toast } from 'sonner';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
-import { useSubmitLock, type SubmitLockState } from '@/common/hooks/useSubmitLock';
 import { ApiError } from '@/common/http/errors';
-import { Alert } from '@/components/ui/alert';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
+  DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+import { Spinner } from '@/components/ui/spinner';
 import { resetSystemUserPassword } from '../api/users';
 import {
   resetPasswordFormSchema,
   type ResetPasswordFormValues,
   type SystemUserRecord,
 } from '../types';
+
+const RESET_PASSWORD_MUTATION_KEY = ['system', 'users', 'reset-password'] as const;
 
 export interface ResetPasswordDialogProps {
   targetUser: SystemUserRecord | null;
@@ -30,12 +36,17 @@ export interface ResetPasswordDialogProps {
 
 function ResetPasswordForm({
   targetUser,
-  submitLock,
+  isPending,
+  onSubmitValues,
   onClose,
   onSuccess,
 }: {
   targetUser: SystemUserRecord;
-  submitLock: SubmitLockState;
+  isPending: boolean;
+  onSubmitValues: (
+    userId: number | string,
+    values: ResetPasswordFormValues
+  ) => Promise<boolean>;
   onClose: () => void;
   onSuccess: () => void;
 }) {
@@ -55,103 +66,147 @@ function ResetPasswordForm({
   });
 
   const onSubmit = handleSubmit(async (values) => {
-    await submitLock.run(async () => {
-      setFormError(null);
-      try {
-        await resetSystemUserPassword(targetUser.id, values);
-        onSuccess();
-        onClose();
-      } catch (err: unknown) {
-        if (applyApiValidationErrors(err, setError)) {
-          return;
-        }
-        if (err instanceof ApiError) {
-          setFormError(err.message || '重置密码失败');
-          return;
-        }
-        setFormError('网络异常，请稍后重试。');
+    setFormError(null);
+    try {
+      const executed = await onSubmitValues(targetUser.id, values);
+      if (!executed) {
+        return;
       }
-    });
+      toast.success(`已重置「${targetUser.username}」的密码`);
+      onSuccess();
+      onClose();
+    } catch (err: unknown) {
+      if (applyApiValidationErrors(err, setError)) {
+        return;
+      }
+      if (err instanceof ApiError) {
+        setFormError(err.message || '重置密码失败');
+        return;
+      }
+      setFormError('网络异常，请稍后重试。');
+    }
   });
 
   return (
-    <form onSubmit={(e) => void onSubmit(e)} className="mt-4 space-y-4" noValidate>
-      {formError ? <Alert variant="destructive">{formError}</Alert> : null}
-
-      <div className="space-y-1.5">
-        <Label htmlFor="reset-pwd-new">新密码</Label>
-        <Input
-          id="reset-pwd-new"
-          type="password"
-          disabled={submitLock.isSubmitting}
-          {...register('new_password')}
-        />
-        {errors.new_password ? (
-          <p role="alert" className="text-xs text-destructive">
-            {errors.new_password.message}
-          </p>
+    <form onSubmit={(e) => void onSubmit(e)} className="space-y-4" noValidate>
+      <FieldGroup>
+        {formError ? (
+          <Alert variant="destructive">
+            <AlertCircle aria-hidden="true" />
+            <AlertDescription>{formError}</AlertDescription>
+          </Alert>
         ) : null}
-      </div>
 
-      <div className="space-y-1.5">
-        <Label htmlFor="reset-pwd-confirm">确认新密码</Label>
-        <Input
-          id="reset-pwd-confirm"
-          type="password"
-          disabled={submitLock.isSubmitting}
-          {...register('new_password_confirmation')}
-        />
-        {errors.new_password_confirmation ? (
-          <p role="alert" className="text-xs text-destructive">
-            {errors.new_password_confirmation.message}
-          </p>
-        ) : null}
-      </div>
+        <Field data-invalid={Boolean(errors.new_password) || undefined}>
+          <FieldLabel htmlFor="reset-pwd-new">新密码</FieldLabel>
+          <Input
+            id="reset-pwd-new"
+            type="password"
+            aria-invalid={Boolean(errors.new_password)}
+            disabled={isPending}
+            {...register('new_password')}
+          />
+          <FieldError errors={[errors.new_password]} />
+        </Field>
+
+        <Field data-invalid={Boolean(errors.new_password_confirmation) || undefined}>
+          <FieldLabel htmlFor="reset-pwd-confirm">确认新密码</FieldLabel>
+          <Input
+            id="reset-pwd-confirm"
+            type="password"
+            aria-invalid={Boolean(errors.new_password_confirmation)}
+            disabled={isPending}
+            {...register('new_password_confirmation')}
+          />
+          <FieldError errors={[errors.new_password_confirmation]} />
+        </Field>
+      </FieldGroup>
 
       <DialogFooter>
-        <Button type="button" variant="outline" disabled={submitLock.isSubmitting} onClick={onClose}>
+        <Button type="button" variant="outline" disabled={isPending} onClick={onClose}>
           取消
         </Button>
-        <Button type="submit" disabled={submitLock.isSubmitting}>
-          {submitLock.isSubmitting ? '重置中...' : '确认重置'}
+        <Button type="submit" disabled={isPending}>
+          {isPending ? (
+            <>
+              <Spinner aria-hidden="true" />
+              重置中...
+            </>
+          ) : (
+            '确认重置'
+          )}
         </Button>
       </DialogFooter>
     </form>
   );
 }
 
-/** 重置目标管理员密码弹窗：外层持有提交锁并在提交期间禁止关闭。 */
+/** 重置目标管理员密码弹窗：外层持有 useMutation 状态并在提交期间阻断关闭。 */
 export function ResetPasswordDialog({
   targetUser,
   onOpenChange,
   onSuccess,
 }: ResetPasswordDialogProps) {
-  const submitLock = useSubmitLock();
+  const queryClient = useQueryClient();
+
+  const resetMutation = useMutation({
+    mutationKey: RESET_PASSWORD_MUTATION_KEY,
+    mutationFn: ({
+      userId,
+      values,
+    }: {
+      userId: number | string;
+      values: ResetPasswordFormValues;
+    }) => resetSystemUserPassword(userId, values),
+  });
+
+  const isPending = resetMutation.isPending;
+
+  const handleSubmitValues = async (
+    userId: number | string,
+    values: ResetPasswordFormValues
+  ): Promise<boolean> => {
+    if (
+      isPending ||
+      queryClient.isMutating({ mutationKey: RESET_PASSWORD_MUTATION_KEY }) > 0
+    ) {
+      return false;
+    }
+    await resetMutation.mutateAsync({ userId, values });
+    return true;
+  };
 
   const handleOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen && submitLock.isSubmitting) {
+    if (!nextOpen && isPending) {
       return;
     }
     onOpenChange(nextOpen);
   };
 
   return (
-    <Dialog open={targetUser !== null} onOpenChange={handleOpenChange} preventClose={submitLock.isSubmitting}>
-      <DialogHeader>
-        <DialogTitle>重置密码</DialogTitle>
-        <DialogDescription>
-          为管理员「{targetUser?.username ?? ''}」设置新密码，成功后将立即吊销其全部在线会话。
-        </DialogDescription>
-      </DialogHeader>
-      {targetUser ? (
-        <ResetPasswordForm
-          key={`reset-${targetUser.id}`}
-          targetUser={targetUser}
-          submitLock={submitLock}
-          onClose={() => onOpenChange(false)}
-          onSuccess={onSuccess}
-        />
-      ) : null}
+    <Dialog
+      open={targetUser !== null}
+      onOpenChange={handleOpenChange}
+      disablePointerDismissal={isPending}
+    >
+      <DialogContent showCloseButton={!isPending} className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>重置密码</DialogTitle>
+          <DialogDescription>
+            为管理员「{targetUser?.username ?? ''}」设置新密码，成功后将立即吊销其全部在线会话。
+          </DialogDescription>
+        </DialogHeader>
+        {targetUser ? (
+          <ResetPasswordForm
+            key={`reset-${targetUser.id}`}
+            targetUser={targetUser}
+            isPending={isPending}
+            onSubmitValues={handleSubmitValues}
+            onClose={() => onOpenChange(false)}
+            onSuccess={onSuccess}
+          />
+        ) : null}
+      </DialogContent>
     </Dialog>
   );
 }

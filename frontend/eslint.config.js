@@ -57,7 +57,7 @@ export function createEslintConfig(rootDir = import.meta.dirname) {
           { type: 'src-root', pattern: 'src' },
         ],
         'boundaries/files': [
-          { pattern: 'src/common/utils/cn.ts', category: 'cn-util' },
+          { pattern: 'src/common/hooks/use-mobile.ts', category: 'ui-hook' },
           { pattern: 'src/modules/index.ts', category: 'module-registry' },
           { pattern: 'src/modules/*/index.ts', category: 'module-public', capture: ['moduleName'] },
           { pattern: 'src/modules/*/**/*', category: 'module-internal', capture: ['moduleName'] },
@@ -87,7 +87,7 @@ export function createEslintConfig(rootDir = import.meta.dirname) {
                 from: { element: { type: 'ui' } },
                 allow: [
                   { to: { element: { type: 'ui' } } },
-                  { to: { file: { categories: 'cn-util' } } },
+                  { to: { file: { categories: 'ui-hook' } } },
                 ],
               },
               {

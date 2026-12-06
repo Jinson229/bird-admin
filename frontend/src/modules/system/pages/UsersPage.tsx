@@ -1,14 +1,43 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, RefreshCw, Search } from 'lucide-react';
+import { MoreHorizontal, Plus, RefreshCw, Search } from 'lucide-react';
 import { useState } from 'react';
+import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
 import { ApiError } from '@/common/http/errors';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
+import {
+  Pagination,
+  PaginationContent,
+  PaginationItem,
+  PaginationLink,
+  PaginationNext,
+  PaginationPrevious,
+} from '@/components/ui/pagination';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import {
   Table,
   TableBody,
@@ -33,24 +62,57 @@ import type {
   UserSortField,
 } from '../types';
 
+type StatusFilterValue = 'all' | '1' | '0';
+
+const STATUS_FILTER_ITEMS: Record<StatusFilterValue, string> = {
+  all: '全部状态',
+  '1': '启用',
+  '0': '禁用',
+};
+
+const SORT_FIELD_ITEMS: Record<UserSortField, string> = {
+  id: '按 ID 排序',
+  username: '按用户名排序',
+  status: '按状态排序',
+  last_login_at: '按最近登录排序',
+  created_at: '按创建时间排序',
+};
+
+const SORT_DIR_ITEMS: Record<SortDirection, string> = {
+  desc: '降序',
+  asc: '升序',
+};
+
 type PendingConfirmAction =
   | { type: 'delete'; user: SystemUserRecord }
   | { type: 'kick'; user: SystemUserRecord }
   | { type: 'toggle-status'; user: SystemUserRecord; nextStatus: 0 | 1 };
 
+function buildVisiblePages(current: number, totalPages: number): number[] {
+  const start = Math.max(1, current - 2);
+  const end = Math.min(totalPages, start + 4);
+  const adjustedStart = Math.max(1, end - 4);
+  const pages: number[] = [];
+  for (let p = adjustedStart; p <= end; p += 1) {
+    pages.push(p);
+  }
+  return pages;
+}
+
 /**
- * 管理员账号管理页面：
+ * 管理员账号管理页面（shadcn/ui Dashboard 范式）：
  * - 服务端列表通过 TanStack Query 绑定查询参数与 AbortSignal 消除筛选/翻页竞态；
- * - 本地筛选输入、弹窗与确认操作状态显式分离；
- * - 全部操作按钮统一走 PermissionGuard 按权限码控制显隐。
+ * - 筛选排序采用带中文 label 映射的 Base UI Select，分页采用标准 Pagination；
+ * - 行级操作收拢至按权限码过滤的 DropdownMenu，无行写权限时自动隐藏触发器。
  */
 export function UsersPage() {
   const queryClient = useQueryClient();
+  const { hasPermission } = useAuth();
 
   // 本地筛选表单输入（点击搜索或回车后才提交到服务端查询参数）
   const [usernameInput, setUsernameInput] = useState('');
   const [nicknameInput, setNicknameInput] = useState('');
-  const [statusInput, setStatusInput] = useState<'' | '0' | '1'>('');
+  const [statusInput, setStatusInput] = useState<StatusFilterValue>('all');
 
   // 实际驱动服务端查询的参数状态
   const [query, setQuery] = useState<UserListQuery>({
@@ -84,14 +146,14 @@ export function UsersPage() {
       page: 1,
       username: usernameInput.trim(),
       nickname: nicknameInput.trim(),
-      status: statusInput,
+      status: statusInput === 'all' ? '' : statusInput,
     }));
   };
 
   const handleResetFilters = () => {
     setUsernameInput('');
     setNicknameInput('');
-    setStatusInput('');
+    setStatusInput('all');
     setQuery({
       page: 1,
       page_size: 20,
@@ -103,20 +165,34 @@ export function UsersPage() {
     });
   };
 
+  const canUpdate = hasPermission('system:user:update');
+  const canResetPassword = hasPermission('system:user:reset-password');
+  const canKick = hasPermission('system:user:kick');
+  const canDelete = hasPermission('system:user:delete');
+  const hasAnyRowAction = canUpdate || canResetPassword || canKick || canDelete;
+
   const total = usersQuery.data?.total ?? 0;
   const pageSize = usersQuery.data?.page_size ?? query.page_size;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const items = usersQuery.data?.items ?? [];
+  const visiblePages = buildVisiblePages(query.page, totalPages);
 
   const getConfirmMeta = (action: PendingConfirmAction | null) => {
     if (!action) {
-      return { title: '', description: '', confirmLabel: '确认', destructive: false };
+      return {
+        title: '',
+        description: '',
+        confirmLabel: '确认',
+        successMessage: '',
+        destructive: false,
+      };
     }
     if (action.type === 'delete') {
       return {
         title: '确认删除管理员',
         description: `将永久删除管理员「${action.user.username}」并立即吊销其全部在线会话，此操作不可恢复。`,
         confirmLabel: '确认删除',
+        successMessage: `已删除管理员「${action.user.username}」`,
         destructive: true,
       };
     }
@@ -125,6 +201,7 @@ export function UsersPage() {
         title: '确认强制下线',
         description: `将立即吊销管理员「${action.user.username}」在所有设备上的登录会话。`,
         confirmLabel: '确认下线',
+        successMessage: `已强制「${action.user.username}」下线`,
         destructive: false,
       };
     }
@@ -135,6 +212,10 @@ export function UsersPage() {
           ? `禁用「${action.user.username}」后，该账号将无法登录且所有活跃会话立即失效。`
           : `启用「${action.user.username}」后，该账号可重新登录后台。`,
       confirmLabel: action.nextStatus === 0 ? '确认禁用' : '确认启用',
+      successMessage:
+        action.nextStatus === 0
+          ? `已禁用管理员「${action.user.username}」`
+          : `已启用管理员「${action.user.username}」`,
       destructive: action.nextStatus === 0,
     };
   };
@@ -164,12 +245,10 @@ export function UsersPage() {
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <div>
-            <CardTitle>管理员管理</CardTitle>
-            <CardDescription>管理系统管理员账号、启用状态与在线会话安全。</CardDescription>
-          </div>
-          <div className="flex items-center gap-2">
+        <CardHeader>
+          <CardTitle>管理员管理</CardTitle>
+          <CardDescription>管理系统管理员账号、启用状态与在线会话安全。</CardDescription>
+          <CardAction className="flex items-center gap-2">
             <Button
               type="button"
               variant="outline"
@@ -177,7 +256,7 @@ export function UsersPage() {
               onClick={() => void usersQuery.refetch()}
               disabled={usersQuery.isFetching}
             >
-              <RefreshCw className="mr-1 h-4 w-4" aria-hidden="true" />
+              <RefreshCw aria-hidden="true" />
               刷新
             </Button>
             <PermissionGuard code="system:user:create">
@@ -189,11 +268,11 @@ export function UsersPage() {
                   setFormOpen(true);
                 }}
               >
-                <Plus className="mr-1 h-4 w-4" aria-hidden="true" />
+                <Plus aria-hidden="true" />
                 新建管理员
               </Button>
             </PermissionGuard>
-          </div>
+          </CardAction>
         </CardHeader>
 
         <CardContent className="space-y-4">
@@ -217,48 +296,77 @@ export function UsersPage() {
               onChange={(e) => setNicknameInput(e.target.value)}
             />
             <Select
-              aria-label="按状态筛选"
+              items={STATUS_FILTER_ITEMS}
               value={statusInput}
-              onChange={(e) => setStatusInput(e.target.value as '' | '0' | '1')}
+              onValueChange={(val) => {
+                if (val === 'all' || val === '1' || val === '0') {
+                  setStatusInput(val);
+                }
+              }}
             >
-              <option value="">全部状态</option>
-              <option value="1">启用</option>
-              <option value="0">禁用</option>
+              <SelectTrigger aria-label="按状态筛选" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">全部状态</SelectItem>
+                <SelectItem value="1">启用</SelectItem>
+                <SelectItem value="0">禁用</SelectItem>
+              </SelectContent>
             </Select>
             <Select
-              aria-label="排序字段"
+              items={SORT_FIELD_ITEMS}
               value={query.sort_by ?? 'id'}
-              onChange={(e) =>
-                setQuery((prev) => ({
-                  ...prev,
-                  page: 1,
-                  sort_by: e.target.value as UserSortField,
-                }))
-              }
+              onValueChange={(val) => {
+                if (
+                  val === 'id' ||
+                  val === 'username' ||
+                  val === 'status' ||
+                  val === 'last_login_at' ||
+                  val === 'created_at'
+                ) {
+                  setQuery((prev) => ({
+                    ...prev,
+                    page: 1,
+                    sort_by: val,
+                  }));
+                }
+              }}
             >
-              <option value="id">按 ID 排序</option>
-              <option value="username">按用户名排序</option>
-              <option value="status">按状态排序</option>
-              <option value="last_login_at">按最近登录排序</option>
-              <option value="created_at">按创建时间排序</option>
+              <SelectTrigger aria-label="排序字段" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="id">按 ID 排序</SelectItem>
+                <SelectItem value="username">按用户名排序</SelectItem>
+                <SelectItem value="status">按状态排序</SelectItem>
+                <SelectItem value="last_login_at">按最近登录排序</SelectItem>
+                <SelectItem value="created_at">按创建时间排序</SelectItem>
+              </SelectContent>
             </Select>
             <Select
-              aria-label="排序方向"
+              items={SORT_DIR_ITEMS}
               value={query.sort_dir ?? 'desc'}
-              onChange={(e) =>
-                setQuery((prev) => ({
-                  ...prev,
-                  page: 1,
-                  sort_dir: e.target.value as SortDirection,
-                }))
-              }
+              onValueChange={(val) => {
+                if (val === 'desc' || val === 'asc') {
+                  setQuery((prev) => ({
+                    ...prev,
+                    page: 1,
+                    sort_dir: val,
+                  }));
+                }
+              }}
             >
-              <option value="desc">降序</option>
-              <option value="asc">升序</option>
+              <SelectTrigger aria-label="排序方向" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="desc">降序</SelectItem>
+                <SelectItem value="asc">升序</SelectItem>
+              </SelectContent>
             </Select>
             <div className="flex gap-2">
               <Button type="submit" size="sm" className="flex-1">
-                <Search className="mr-1 h-4 w-4" aria-hidden="true" />
+                <Search aria-hidden="true" />
                 搜索
               </Button>
               <Button type="button" variant="outline" size="sm" onClick={handleResetFilters}>
@@ -284,135 +392,176 @@ export function UsersPage() {
             <EmptyView title="暂无管理员数据" description="当前筛选条件下没有匹配的管理员账号。" />
           ) : (
             <>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>ID</TableHead>
-                    <TableHead>用户名</TableHead>
-                    <TableHead>昵称</TableHead>
-                    <TableHead>联系方式</TableHead>
-                    <TableHead>状态</TableHead>
-                    <TableHead>最近登录</TableHead>
-                    <TableHead className="text-right">操作</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {items.map((record) => (
-                    <TableRow key={String(record.id)}>
-                      <TableCell className="font-mono text-xs">{String(record.id)}</TableCell>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <span className="font-medium">{record.username}</span>
-                          {record.is_super_admin ? <Badge variant="secondary">超管</Badge> : null}
-                        </div>
-                      </TableCell>
-                      <TableCell>{record.nickname}</TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        <div>{record.email ?? '-'}</div>
-                        <div>{record.phone ?? '-'}</div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={record.status === 1 ? 'default' : 'destructive'}>
-                          {record.status === 1 ? '启用' : '禁用'}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        <div>{record.last_login_at ?? '从未登录'}</div>
-                        {record.last_login_ip ? <div>{record.last_login_ip}</div> : null}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex justify-end gap-1">
-                          <PermissionGuard code="system:user:update">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => {
-                                setEditingUser(record);
-                                setFormOpen(true);
-                              }}
-                            >
-                              编辑
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() =>
-                                setConfirmAction({
-                                  type: 'toggle-status',
-                                  user: record,
-                                  nextStatus: record.status === 1 ? 0 : 1,
-                                })
-                              }
-                            >
-                              {record.status === 1 ? '禁用' : '启用'}
-                            </Button>
-                          </PermissionGuard>
-                          <PermissionGuard code="system:user:reset-password">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => setResetTarget(record)}
-                            >
-                              重置密码
-                            </Button>
-                          </PermissionGuard>
-                          <PermissionGuard code="system:user:kick">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => setConfirmAction({ type: 'kick', user: record })}
-                            >
-                              强制下线
-                            </Button>
-                          </PermissionGuard>
-                          <PermissionGuard code="system:user:delete">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              className="text-destructive hover:text-destructive"
-                              onClick={() => setConfirmAction({ type: 'delete', user: record })}
-                            >
-                              删除
-                            </Button>
-                          </PermissionGuard>
-                        </div>
-                      </TableCell>
+              <div className="overflow-hidden rounded-lg border">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>ID</TableHead>
+                      <TableHead>用户名</TableHead>
+                      <TableHead>昵称</TableHead>
+                      <TableHead>联系方式</TableHead>
+                      <TableHead>状态</TableHead>
+                      <TableHead>最近登录</TableHead>
+                      {hasAnyRowAction ? <TableHead className="text-right">操作</TableHead> : null}
                     </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                  </TableHeader>
+                  <TableBody>
+                    {items.map((record) => (
+                      <TableRow key={String(record.id)}>
+                        <TableCell className="font-mono text-xs">{String(record.id)}</TableCell>
+                        <TableCell>
+                          <div className="flex items-center gap-2">
+                            <span className="font-medium">{record.username}</span>
+                            {record.is_super_admin ? <Badge variant="secondary">超管</Badge> : null}
+                          </div>
+                        </TableCell>
+                        <TableCell>{record.nickname}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          <div>{record.email ?? '-'}</div>
+                          <div>{record.phone ?? '-'}</div>
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant={record.status === 1 ? 'default' : 'destructive'}>
+                            {record.status === 1 ? '启用' : '禁用'}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          <div>{record.last_login_at ?? '从未登录'}</div>
+                          {record.last_login_ip ? <div>{record.last_login_ip}</div> : null}
+                        </TableCell>
+                        {hasAnyRowAction ? (
+                          <TableCell className="text-right">
+                            <DropdownMenu>
+                              <DropdownMenuTrigger
+                                render={
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    aria-label={`操作 ${record.username}`}
+                                  />
+                                }
+                              >
+                                <MoreHorizontal aria-hidden="true" />
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                <PermissionGuard code="system:user:update">
+                                  <DropdownMenuItem
+                                    onClick={() => {
+                                      setEditingUser(record);
+                                      setFormOpen(true);
+                                    }}
+                                  >
+                                    编辑
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    onClick={() =>
+                                      setConfirmAction({
+                                        type: 'toggle-status',
+                                        user: record,
+                                        nextStatus: record.status === 1 ? 0 : 1,
+                                      })
+                                    }
+                                  >
+                                    {record.status === 1 ? '禁用' : '启用'}
+                                  </DropdownMenuItem>
+                                </PermissionGuard>
+                                <PermissionGuard code="system:user:reset-password">
+                                  <DropdownMenuItem onClick={() => setResetTarget(record)}>
+                                    重置密码
+                                  </DropdownMenuItem>
+                                </PermissionGuard>
+                                <PermissionGuard code="system:user:kick">
+                                  <DropdownMenuItem
+                                    onClick={() => setConfirmAction({ type: 'kick', user: record })}
+                                  >
+                                    强制下线
+                                  </DropdownMenuItem>
+                                </PermissionGuard>
+                                <PermissionGuard code="system:user:delete">
+                                  {canUpdate || canResetPassword || canKick ? (
+                                    <DropdownMenuSeparator />
+                                  ) : null}
+                                  <DropdownMenuItem
+                                    variant="destructive"
+                                    onClick={() =>
+                                      setConfirmAction({ type: 'delete', user: record })
+                                    }
+                                  >
+                                    删除
+                                  </DropdownMenuItem>
+                                </PermissionGuard>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </TableCell>
+                        ) : null}
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
 
-              <div className="flex items-center justify-between text-sm text-muted-foreground">
+              <div className="flex flex-col items-center justify-between gap-2 text-sm text-muted-foreground sm:flex-row">
                 <span>
                   共 {total} 条记录，第 {query.page} / {totalPages} 页
                 </span>
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={query.page <= 1}
-                    onClick={() => setQuery((prev) => ({ ...prev, page: Math.max(1, prev.page - 1) }))}
-                  >
-                    上一页
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={query.page >= totalPages}
-                    onClick={() =>
-                      setQuery((prev) => ({ ...prev, page: Math.min(totalPages, prev.page + 1) }))
-                    }
-                  >
-                    下一页
-                  </Button>
-                </div>
+                <Pagination className="mx-0 w-auto justify-end">
+                  <PaginationContent>
+                    <PaginationItem>
+                      <PaginationPrevious
+                        aria-label="上一页"
+                        text="上一页"
+                        href="#prev"
+                        aria-disabled={query.page <= 1}
+                        tabIndex={query.page <= 1 ? -1 : undefined}
+                        className={query.page <= 1 ? 'pointer-events-none opacity-50' : undefined}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          if (query.page > 1) {
+                            setQuery((prev) => ({ ...prev, page: Math.max(1, prev.page - 1) }));
+                          }
+                        }}
+                      />
+                    </PaginationItem>
+                    {visiblePages.map((pageNum) => (
+                      <PaginationItem key={pageNum}>
+                        <PaginationLink
+                          href={`#page-${pageNum}`}
+                          isActive={pageNum === query.page}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            if (pageNum !== query.page) {
+                              setQuery((prev) => ({ ...prev, page: pageNum }));
+                            }
+                          }}
+                        >
+                          {pageNum}
+                        </PaginationLink>
+                      </PaginationItem>
+                    ))}
+                    <PaginationItem>
+                      <PaginationNext
+                        aria-label="下一页"
+                        text="下一页"
+                        href="#next"
+                        aria-disabled={query.page >= totalPages}
+                        tabIndex={query.page >= totalPages ? -1 : undefined}
+                        className={
+                          query.page >= totalPages ? 'pointer-events-none opacity-50' : undefined
+                        }
+                        onClick={(e) => {
+                          e.preventDefault();
+                          if (query.page < totalPages) {
+                            setQuery((prev) => ({
+                              ...prev,
+                              page: Math.min(totalPages, prev.page + 1),
+                            }));
+                          }
+                        }}
+                      />
+                    </PaginationItem>
+                  </PaginationContent>
+                </Pagination>
               </div>
             </>
           )}
@@ -446,6 +595,7 @@ export function UsersPage() {
         title={confirmMeta.title}
         description={confirmMeta.description}
         confirmLabel={confirmMeta.confirmLabel}
+        successMessage={confirmMeta.successMessage}
         destructive={confirmMeta.destructive}
         onOpenChange={(nextOpen) => {
           if (!nextOpen) {

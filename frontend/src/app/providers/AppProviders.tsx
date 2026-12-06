@@ -1,11 +1,15 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ThemeProvider } from 'next-themes';
 import { useCallback, useState, type ReactNode } from 'react';
 import { AuthProvider, type AuthUser } from '@/common/auth/AuthProvider';
-import { ThemeProvider, type ThemeMode } from '@/common/theme/ThemeProvider';
+import { Toaster } from '@/components/ui/sonner';
+import { TooltipProvider } from '@/components/ui/tooltip';
+
+export type ThemePreference = 'light' | 'dark' | 'system';
 
 export interface AppProvidersProps {
   children: ReactNode;
-  defaultTheme?: ThemeMode;
+  defaultTheme?: ThemePreference;
   initialSession?: { token: string; user: AuthUser } | null;
   initialToken?: string | null;
   initialUser?: AuthUser | null;
@@ -16,12 +20,12 @@ export interface AppProvidersProps {
 }
 
 /**
- * 全局 Context 聚合层：按主题 -> React Query -> 认证上下文顺序包裹应用，
- * 并在会话切换/退出时自动取消在途查询并清空查询缓存。
+ * 全局 Context 聚合层：按 next-themes 主题 -> Base UI Tooltip -> React Query -> 认证上下文顺序包裹应用，
+ * 挂载全局 Sonner Toaster，并在会话切换/退出时自动取消在途查询并清空查询缓存。
  */
 export function AppProviders({
   children,
-  defaultTheme = 'light',
+  defaultTheme = 'system',
   initialSession,
   initialToken,
   initialUser,
@@ -49,20 +53,23 @@ export function AppProviders({
   }, [queryClient]);
 
   return (
-    <ThemeProvider defaultTheme={defaultTheme}>
-      <QueryClientProvider client={queryClient}>
-        <AuthProvider
-          initialSession={initialSession}
-          initialToken={initialToken}
-          initialUser={initialUser}
-          disableAutoHydrate={disableAutoHydrate}
-          fetchCurrentUser={fetchCurrentUser}
-          performLogout={performLogout}
-          onSessionChange={handleSessionChange}
-        >
-          {children}
-        </AuthProvider>
-      </QueryClientProvider>
+    <ThemeProvider attribute="class" defaultTheme={defaultTheme} enableSystem disableTransitionOnChange>
+      <TooltipProvider>
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider
+            initialSession={initialSession}
+            initialToken={initialToken}
+            initialUser={initialUser}
+            disableAutoHydrate={disableAutoHydrate}
+            fetchCurrentUser={fetchCurrentUser}
+            performLogout={performLogout}
+            onSessionChange={handleSessionChange}
+          >
+            {children}
+            <Toaster richColors position="top-right" />
+          </AuthProvider>
+        </QueryClientProvider>
+      </TooltipProvider>
     </ThemeProvider>
   );
 }
