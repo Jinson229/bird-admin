@@ -13,17 +13,36 @@ use PDO;
 use PDOException;
 
 /**
- * 仅用于无外部 MySQL 环境的 Unit/Feature 测试内存连接，精准模拟 sys_user 的 CRUD、
- * 事务回滚、username 唯一约束（1062）、条件更新、原子自增、转义 LIKE 筛选、多列稳定排序与分页统计。
+ * 仅用于无外部 MySQL 环境的 Unit/Feature 测试内存连接，支持 sys_user / sys_dept / sys_menu 多表 CRUD、
+ * 事务回滚、唯一索引约束（1062）、条件更新、原子自增、转义 LIKE 筛选、多列稳定排序与分页统计。
  */
 final class InMemoryUserConnection extends Connection
 {
-    /** @var array<int, array<string, mixed>> */
+    /** @var array<int, array<string, mixed>> 兼容既有单测直接访问 sys_user 行集 */
     public array $rows = [];
+
+    /** @var array<int, array<string, mixed>> sys_dept 内存表行集 */
+    public array $depts = [];
+
+    /** @var array<int, array<string, mixed>> sys_menu 内存表行集 */
+    public array $menus = [];
 
     public int $autoIncrement = 1;
 
-    /** @var list<array{rows: array<int, array<string, mixed>>, autoIncrement: int}> */
+    public int $deptAutoIncrement = 1;
+
+    public int $menuAutoIncrement = 1;
+
+    /**
+     * @var list<array{
+     *     rows: array<int, array<string, mixed>>,
+     *     depts: array<int, array<string, mixed>>,
+     *     menus: array<int, array<string, mixed>>,
+     *     autoIncrement: int,
+     *     deptAutoIncrement: int,
+     *     menuAutoIncrement: int
+     * }>
+     */
     private array $txSnapshots = [];
 
     /** @var list<string> */
@@ -55,8 +74,6 @@ final class InMemoryUserConnection extends Connection
     }
 
     /**
-     * 直接向内存表写入夹具行数据并返回自增 ID。
-     *
      * @param array<string, mixed> $row
      */
     public function seedUser(array $row): int
@@ -91,6 +108,66 @@ final class InMemoryUserConnection extends Connection
     }
 
     /**
+     * @param array<string, mixed> $row
+     */
+    public function seedDept(array $row): int
+    {
+        $id = isset($row['id']) ? (int) $row['id'] : $this->deptAutoIncrement++;
+        if ($id >= $this->deptAutoIncrement) {
+            $this->deptAutoIncrement = $id + 1;
+        }
+
+        $record = array_merge([
+            'id' => $id,
+            'parent_id' => null,
+            'ancestors' => '/',
+            'name' => '',
+            'sort' => 0,
+            'status' => 1,
+            'remark' => '',
+            'created_at' => '2026-12-06 08:00:00',
+            'updated_at' => '2026-12-06 08:00:00',
+        ], $row);
+        $record['id'] = $id;
+
+        $this->depts[$id] = $record;
+
+        return $id;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    public function seedMenu(array $row): int
+    {
+        $id = isset($row['id']) ? (int) $row['id'] : $this->menuAutoIncrement++;
+        if ($id >= $this->menuAutoIncrement) {
+            $this->menuAutoIncrement = $id + 1;
+        }
+
+        $record = array_merge([
+            'id' => $id,
+            'parent_id' => null,
+            'code' => '',
+            'type' => 1,
+            'title' => '',
+            'icon' => null,
+            'route_path' => null,
+            'permission_code' => null,
+            'sort' => 0,
+            'visible' => 1,
+            'status' => 1,
+            'created_at' => '2026-12-06 08:00:00',
+            'updated_at' => '2026-12-06 08:00:00',
+        ], $row);
+        $record['id'] = $id;
+
+        $this->menus[$id] = $record;
+
+        return $id;
+    }
+
+    /**
      * @template TReturn
      * @param \Closure(Connection): TReturn $callback
      * @param int $attempts
@@ -116,7 +193,11 @@ final class InMemoryUserConnection extends Connection
     {
         $this->txSnapshots[] = [
             'rows' => $this->rows,
+            'depts' => $this->depts,
+            'menus' => $this->menus,
             'autoIncrement' => $this->autoIncrement,
+            'deptAutoIncrement' => $this->deptAutoIncrement,
+            'menuAutoIncrement' => $this->menuAutoIncrement,
         ];
         $this->transactions++;
         $this->transactionsManager?->begin($this->getName() ?? 'mysql', $this->transactions);
@@ -125,9 +206,7 @@ final class InMemoryUserConnection extends Connection
     public function commit(): void
     {
         $levelBeingCommitted = $this->transactions;
-        if ($this->transactions === 1) {
-            array_pop($this->txSnapshots);
-        } elseif ($this->transactions > 1) {
+        if ($this->transactions >= 1) {
             array_pop($this->txSnapshots);
         }
 
@@ -141,7 +220,11 @@ final class InMemoryUserConnection extends Connection
         while ($this->transactions > $targetLevel && $this->txSnapshots !== []) {
             $snapshot = array_pop($this->txSnapshots);
             $this->rows = $snapshot['rows'];
+            $this->depts = $snapshot['depts'];
+            $this->menus = $snapshot['menus'];
             $this->autoIncrement = $snapshot['autoIncrement'];
+            $this->deptAutoIncrement = $snapshot['deptAutoIncrement'];
+            $this->menuAutoIncrement = $snapshot['menuAutoIncrement'];
             $this->transactions--;
         }
         $this->transactionsManager?->rollback($this->getName() ?? 'mysql', $this->transactions);
@@ -153,15 +236,37 @@ final class InMemoryUserConnection extends Connection
     public function insertAndReturnId(string $query, array $bindings): int
     {
         $this->executedSql[] = $query;
+        $table = $this->detectTableName($query);
         $record = $this->extractInsertColumns($query, $bindings);
+
+        if ($table === 'sys_dept') {
+            $parentKey = isset($record['parent_id']) ? (int) $record['parent_id'] : 0;
+            $name = mb_strtolower((string) ($record['name'] ?? ''));
+            foreach ($this->depts as $existing) {
+                $existingParentKey = isset($existing['parent_id']) ? (int) $existing['parent_id'] : 0;
+                if ($existingParentKey === $parentKey && mb_strtolower((string) $existing['name']) === $name) {
+                    $this->throwDuplicateKey($query, $bindings, "uk_sys_dept_parent_name:{$parentKey}:{$name}");
+                }
+            }
+
+            return $this->seedDept($record);
+        }
+
+        if ($table === 'sys_menu') {
+            $code = (string) ($record['code'] ?? '');
+            foreach ($this->menus as $existing) {
+                if ((string) $existing['code'] === $code) {
+                    $this->throwDuplicateKey($query, $bindings, "uk_sys_menu_code:{$code}");
+                }
+            }
+
+            return $this->seedMenu($record);
+        }
 
         $username = strtolower((string) ($record['username'] ?? ''));
         foreach ($this->rows as $existing) {
             if (strtolower((string) $existing['username']) === $username) {
-                $pdoEx = new PDOException("SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry '{$username}' for key 'uk_sys_user_username'", 23000);
-                $pdoEx->errorInfo = ['23000', 1062, "Duplicate entry '{$username}'"];
-
-                throw new QueryException($this->getName() ?? 'mysql', $query, $bindings, $pdoEx);
+                $this->throwDuplicateKey($query, $bindings, "uk_sys_user_username:{$username}");
             }
         }
 
@@ -186,7 +291,8 @@ final class InMemoryUserConnection extends Connection
     public function select($query, $bindings = [], $useReadPdo = true, array $fetchUsing = []): array
     {
         $this->executedSql[] = $query;
-        $filtered = $this->filterRows($query, $bindings);
+        $table = $this->detectTableName($query);
+        $filtered = $this->filterRows($table, $query, $bindings);
 
         if (preg_match('/select\s+exists\(/i', $query) === 1) {
             return [(object) ['exists' => $filtered !== [] ? 1 : 0]];
@@ -226,12 +332,13 @@ final class InMemoryUserConnection extends Connection
             ($this->beforeUpdateHook)($query, $bindings);
         }
 
-        if (preg_match('/^update\s+`?sys_user`?\s+set\s+(.*?)\s+where\s+(.*)$/i', $query, $matches) !== 1) {
+        if (preg_match('/^update\s+`?([a-z_]+)`?\s+set\s+(.*?)\s+where\s+(.*)$/i', $query, $matches) !== 1) {
             return 0;
         }
 
-        $setClause = $matches[1];
-        $whereClause = $matches[2];
+        $table = $matches[1];
+        $setClause = $matches[2];
+        $whereClause = $matches[3];
         $setParts = array_map('trim', explode(',', $setClause));
 
         $bindingIdx = 0;
@@ -250,11 +357,26 @@ final class InMemoryUserConnection extends Connection
         }
 
         $whereBindings = array_slice($bindings, $bindingIdx);
-        $matched = $this->filterRows('select * from `sys_user` where ' . $whereClause, $whereBindings);
+        $matched = $this->filterRows($table, sprintf('select * from `%s` where %s', $table, $whereClause), $whereBindings);
 
         $affected = 0;
         foreach ($matched as $row) {
             $id = (int) $row['id'];
+            if ($table === 'sys_dept') {
+                foreach ($assignments as $col => $val) {
+                    $this->depts[$id][$col] = $val;
+                }
+                $affected++;
+                continue;
+            }
+            if ($table === 'sys_menu') {
+                foreach ($assignments as $col => $val) {
+                    $this->menus[$id][$col] = $val;
+                }
+                $affected++;
+                continue;
+            }
+
             foreach ($increments as $col => $delta) {
                 $this->rows[$id][$col] = ((int) ($this->rows[$id][$col] ?? 0)) + $delta;
             }
@@ -273,15 +395,22 @@ final class InMemoryUserConnection extends Connection
     public function delete($query, $bindings = []): int
     {
         $this->executedSql[] = $query;
+        $table = $this->detectTableName($query);
         if (preg_match('/where\s+(.*)$/i', $query, $matches) !== 1) {
             return 0;
         }
 
-        $matched = $this->filterRows('select * from `sys_user` where ' . $matches[1], $bindings);
+        $matched = $this->filterRows($table, sprintf('select * from `%s` where %s', $table, $matches[1]), $bindings);
         $deleted = 0;
         foreach ($matched as $row) {
             $id = (int) $row['id'];
-            if (isset($this->rows[$id])) {
+            if ($table === 'sys_dept' && isset($this->depts[$id])) {
+                unset($this->depts[$id]);
+                $deleted++;
+            } elseif ($table === 'sys_menu' && isset($this->menus[$id])) {
+                unset($this->menus[$id]);
+                $deleted++;
+            } elseif ($table === 'sys_user' && isset($this->rows[$id])) {
                 unset($this->rows[$id]);
                 $deleted++;
             }
@@ -293,6 +422,41 @@ final class InMemoryUserConnection extends Connection
     public function getPdo(): PDO
     {
         throw new \LogicException('InMemoryUserConnection has no PDO');
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function tableRows(string $table): array
+    {
+        return match ($table) {
+            'sys_dept' => $this->depts,
+            'sys_menu' => $this->menus,
+            default => $this->rows,
+        };
+    }
+
+    private function detectTableName(string $query): string
+    {
+        if (preg_match('/(?:from|into|update)\s+`?(sys_dept|sys_menu|sys_user)`?/i', $query, $m) === 1) {
+            return strtolower($m[1]);
+        }
+
+        return 'sys_user';
+    }
+
+    /**
+     * @param array<int|string, mixed> $bindings
+     */
+    private function throwDuplicateKey(string $query, array $bindings, string $detail): never
+    {
+        $pdoEx = new PDOException(
+            "SQLSTATE[23000]: Integrity constraint violation: 1062 Duplicate entry '{$detail}'",
+            23000
+        );
+        $pdoEx->errorInfo = ['23000', 1062, "Duplicate entry '{$detail}'"];
+
+        throw new QueryException($this->getName() ?? 'mysql', $query, $bindings, $pdoEx);
     }
 
     /**
@@ -343,15 +507,16 @@ final class InMemoryUserConnection extends Connection
      * @param array<int|string, mixed> $bindings
      * @return list<array<string, mixed>>
      */
-    private function filterRows(string $query, array $bindings): array
+    private function filterRows(string $table, string $query, array $bindings): array
     {
+        $sourceRows = $this->tableRows($table);
         $whereSql = '';
-        if (preg_match('/where\s+(.*?)(?:\s+order\s+by|\s+limit|\s+for\s+update|\)\s+as\s+`?exists`?|$)/i', $query, $matches) === 1) {
+        if (preg_match('/where\s+(.*?)(?:\s+order\s+by|\s+limit|\s+for\s+update|\s+for\s+share|\s+lock\s+in\s+share\s+mode|\)\s+as\s+`?exists`?|$)/i', $query, $matches) === 1) {
             $whereSql = trim($matches[1]);
         }
 
         if ($whereSql === '') {
-            return array_values($this->rows);
+            return array_values($sourceRows);
         }
 
         $clauses = preg_split('/\s+and\s+/i', $whereSql) ?: [];
@@ -359,7 +524,10 @@ final class InMemoryUserConnection extends Connection
         $conditions = [];
 
         foreach ($clauses as $clause) {
-            $trimmed = trim($clause, ' ()');
+            $trimmed = trim($clause);
+            while (str_starts_with($trimmed, '(') && str_ends_with($trimmed, ')')) {
+                $trimmed = trim(substr($trimmed, 1, -1));
+            }
             if (preg_match('/`?([a-z_]+)`?\s+is\s+null$/i', $trimmed, $m) === 1) {
                 $conditions[] = ['type' => 'null', 'col' => $m[1], 'val' => null];
                 continue;
@@ -385,7 +553,7 @@ final class InMemoryUserConnection extends Connection
         }
 
         $result = [];
-        foreach ($this->rows as $row) {
+        foreach ($sourceRows as $row) {
             $ok = true;
             foreach ($conditions as $cond) {
                 $col = $cond['col'];
@@ -466,7 +634,7 @@ final class InMemoryUserConnection extends Connection
      */
     private function sortRows(string $query, array $rows): array
     {
-        if (preg_match('/order\s+by\s+(.*?)(?:\s+limit|\s+for\s+update|$)/i', $query, $matches) !== 1) {
+        if (preg_match('/order\s+by\s+(.*?)(?:\s+limit|\s+for\s+update|\s+for\s+share|\s+lock\s+in\s+share\s+mode|$)/i', $query, $matches) !== 1) {
             return $rows;
         }
 

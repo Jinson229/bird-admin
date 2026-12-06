@@ -10,7 +10,7 @@ use app\common\validation\PaginationValidator;
 use app\module\system\table\UserTable;
 
 /**
- * 管理员分页列表查询参数校验器，校验分页边界（1..100）、筛选条件及白名单排序字段。
+ * 管理员分页列表查询参数校验器，校验分页边界（1..100）、关键词/状态/部门子树筛选及白名单排序字段。
  */
 final class UserListValidator extends BaseValidator
 {
@@ -25,6 +25,8 @@ final class UserListValidator extends BaseValidator
      *     username: string|null,
      *     nickname: string|null,
      *     status: int|null,
+     *     dept_id: int|null,
+     *     include_children: bool,
      *     sort_by: string|null,
      *     sort_dir: 'asc'|'desc'
      * }
@@ -83,6 +85,31 @@ final class UserListValidator extends BaseValidator
             }
         }
 
+        $deptId = null;
+        if (array_key_exists('dept_id', $input) && $input['dept_id'] !== null && $input['dept_id'] !== '') {
+            $parsedDeptId = PaginationValidator::parseStrictInt($input['dept_id']);
+            if ($parsedDeptId === null || $parsedDeptId < 1) {
+                $errors['dept_id'][] = 'The dept_id filter must be a positive integer.';
+            } else {
+                $deptId = $parsedDeptId;
+            }
+        }
+
+        $includeChildren = true;
+        if (array_key_exists('include_children', $input) && $input['include_children'] !== null && $input['include_children'] !== '') {
+            $rawInclude = $input['include_children'];
+            if (is_bool($rawInclude)) {
+                $includeChildren = $rawInclude;
+            } else {
+                $parsedInclude = PaginationValidator::parseStrictInt($rawInclude);
+                if ($parsedInclude === null || ($parsedInclude !== 0 && $parsedInclude !== 1)) {
+                    $errors['include_children'][] = 'The include_children filter must be 0 or 1.';
+                } else {
+                    $includeChildren = $parsedInclude === 1;
+                }
+            }
+        }
+
         $sortBy = null;
         if (array_key_exists('sort_by', $input) && $input['sort_by'] !== null && $input['sort_by'] !== '') {
             if (!is_string($input['sort_by'])) {
@@ -123,6 +150,8 @@ final class UserListValidator extends BaseValidator
             'username' => $username,
             'nickname' => $nickname,
             'status' => $status,
+            'dept_id' => $deptId,
+            'include_children' => $includeChildren,
             'sort_by' => $sortBy,
             'sort_dir' => $sortDir,
         ];

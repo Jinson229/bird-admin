@@ -1,4 +1,5 @@
 import {
+  ChevronRight,
   ChevronsUpDown,
   FolderKanban,
   Laptop,
@@ -9,9 +10,10 @@ import {
   Sun,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
-import { useAuth } from '@/common/auth/AuthProvider';
+import { useAuth, type AuthMenuNode } from '@/common/auth/AuthProvider';
+import { MenuIcon } from '@/common/components/MenuIcon';
 import type { ModuleRegistry } from '@/common/module/types';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
@@ -24,6 +26,7 @@ import {
   BreadcrumbSeparator,
 } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -46,6 +49,9 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
   SidebarProvider,
   SidebarRail,
   SidebarTrigger,
@@ -63,11 +69,152 @@ function getAvatarInitials(name: string): string {
   return trimmed.slice(0, 2).toUpperCase();
 }
 
+/** 仅允许单斜杠开头的安全站内路径，阻止 // 或 /\ 等协议/主机跳转风险。 */
+function resolveSafeMenuPath(routePath: string | null): string {
+  if (
+    !routePath ||
+    !routePath.startsWith('/') ||
+    routePath.startsWith('//') ||
+    routePath.includes('\\')
+  ) {
+    return '/';
+  }
+  return routePath;
+}
+
+/** 判断指定菜单节点或其子孙是否命中当前路由路径，用于自动展开所属目录。 */
+function containsActivePath(node: AuthMenuNode, pathname: string): boolean {
+  if (node.type === 2 && node.routePath === pathname) {
+    return true;
+  }
+  for (const child of node.children) {
+    if (containsActivePath(child, pathname)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 在动态菜单树中溯源当前路由路径的完整祖先标题链路（用于多级 Breadcrumb）。 */
+export function findMenuBreadcrumbTrail(
+  nodes: readonly AuthMenuNode[],
+  pathname: string
+): readonly string[] {
+  for (const node of nodes) {
+    if (node.type === 2 && node.routePath === pathname) {
+      return [node.title];
+    }
+    if (node.children.length > 0) {
+      const subTrail = findMenuBreadcrumbTrail(node.children, pathname);
+      if (subTrail.length > 0) {
+        return [node.title, ...subTrail];
+      }
+    }
+  }
+  return [];
+}
+
+function DynamicMenuSubBranch({
+  node,
+  pathname,
+}: {
+  node: AuthMenuNode;
+  pathname: string;
+}) {
+  if (node.type === 1) {
+    const isActiveBranch = containsActivePath(node, pathname);
+    return (
+      <Collapsible defaultOpen={isActiveBranch} className="group/sub-collapsible">
+        <SidebarMenuSubItem>
+          <CollapsibleTrigger
+            render={
+              <SidebarMenuSubButton render={<button type="button" className="w-full text-left" />} />
+            }
+          >
+            <MenuIcon name={node.icon} className="size-4" />
+            <span>{node.title}</span>
+            <ChevronRight
+              className="ml-auto size-3.5 transition-transform duration-200 group-data-open/sub-collapsible:rotate-90"
+              aria-hidden="true"
+            />
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <SidebarMenuSub>
+              {node.children.map((child) => (
+                <DynamicMenuSubBranch key={child.code} node={child} pathname={pathname} />
+              ))}
+            </SidebarMenuSub>
+          </CollapsibleContent>
+        </SidebarMenuSubItem>
+      </Collapsible>
+    );
+  }
+
+  const targetPath = resolveSafeMenuPath(node.routePath);
+  return (
+    <SidebarMenuSubItem>
+      <SidebarMenuSubButton isActive={pathname === targetPath} render={<Link to={targetPath} />}>
+        <MenuIcon name={node.icon} className="size-4" />
+        <span>{node.title}</span>
+      </SidebarMenuSubButton>
+    </SidebarMenuSubItem>
+  );
+}
+
+function DynamicTopLevelMenuNode({
+  node,
+  pathname,
+}: {
+  node: AuthMenuNode;
+  pathname: string;
+}) {
+  if (node.type === 1) {
+    const isActiveBranch = containsActivePath(node, pathname);
+    return (
+      <Collapsible defaultOpen={isActiveBranch} className="group/collapsible">
+        <SidebarMenuItem>
+          <CollapsibleTrigger
+            render={<SidebarMenuButton tooltip={node.title} />}
+          >
+            <MenuIcon name={node.icon} />
+            <span>{node.title}</span>
+            <ChevronRight
+              className="ml-auto size-4 transition-transform duration-200 group-data-open/collapsible:rotate-90"
+              aria-hidden="true"
+            />
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <SidebarMenuSub>
+              {node.children.map((child) => (
+                <DynamicMenuSubBranch key={child.code} node={child} pathname={pathname} />
+              ))}
+            </SidebarMenuSub>
+          </CollapsibleContent>
+        </SidebarMenuItem>
+      </Collapsible>
+    );
+  }
+
+  const targetPath = resolveSafeMenuPath(node.routePath);
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton
+        isActive={pathname === targetPath}
+        tooltip={node.title}
+        render={<Link to={targetPath} />}
+      >
+        <MenuIcon name={node.icon} />
+        <span>{node.title}</span>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+}
+
 /**
  * 管理后台主布局壳层（shadcn/ui Dashboard 范式）：
- * - 左侧可折叠 Sidebar 按权限过滤模块菜单；
- * - 侧边栏底部 NavUser DropdownMenu 承载模块注册表聚合的账号操作（accountActions）与退出登录；
- * - 顶栏提供 SidebarTrigger、当前路径 Breadcrumb 与基于 next-themes 的三态主题切换菜单。
+ * - 优先消费认证载荷中的后端多级树形 menus（严格区分 menus: [] 与 undefined，仅在 undefined 时回退静态菜单）；
+ * - 顶栏提供 SidebarTrigger、多级 Breadcrumb 与基于 next-themes 的三态主题切换菜单；
+ * - 侧边栏底部 NavUser DropdownMenu 承载部门归属展示、模块注册表聚合账号操作与退出登录。
  */
 export function AdminLayout({ registry }: AdminLayoutProps) {
   const { hasPermission, user, logout } = useAuth();
@@ -77,8 +224,17 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
   const [openActionKey, setOpenActionKey] = useState<string | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
-  const menus = registry.getAccessibleMenus(hasPermission);
-  const activeMenu = menus.find((item) => item.path === location.pathname) ?? null;
+  const hasDynamicMenus = user?.menus !== undefined;
+  const dynamicMenus = user?.menus ?? [];
+  const staticMenus = hasDynamicMenus ? [] : registry.getAccessibleMenus(hasPermission);
+
+  const breadcrumbTrail: readonly string[] = hasDynamicMenus
+    ? findMenuBreadcrumbTrail(dynamicMenus, location.pathname)
+    : (() => {
+        const matched = staticMenus.find((item) => item.path === location.pathname);
+        return matched ? [matched.label] : [];
+      })();
+
   const displayName = user
     ? user.nickname && user.nickname !== ''
       ? user.nickname
@@ -135,18 +291,27 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                     <span>控制台</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
-                {menus.map((item) => (
-                  <SidebarMenuItem key={item.key}>
-                    <SidebarMenuButton
-                      isActive={location.pathname === item.path}
-                      tooltip={item.label}
-                      render={<Link to={item.path} />}
-                    >
-                      <FolderKanban aria-hidden="true" />
-                      <span>{item.label}</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
+
+                {hasDynamicMenus
+                  ? dynamicMenus.map((node) => (
+                      <DynamicTopLevelMenuNode
+                        key={node.code}
+                        node={node}
+                        pathname={location.pathname}
+                      />
+                    ))
+                  : staticMenus.map((item) => (
+                      <SidebarMenuItem key={item.key}>
+                        <SidebarMenuButton
+                          isActive={location.pathname === item.path}
+                          tooltip={item.label}
+                          render={<Link to={item.path} />}
+                        >
+                          <FolderKanban aria-hidden="true" />
+                          <span>{item.label}</span>
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    ))}
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
@@ -175,7 +340,7 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                       <span className="truncate font-medium">{displayName ?? '当前账号'}</span>
                       {user ? (
                         <span className="truncate text-xs text-muted-foreground">
-                          {user.username}
+                          {user.deptName ? `${user.username} · ${user.deptName}` : user.username}
                         </span>
                       ) : null}
                     </div>
@@ -195,6 +360,11 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                             <span className="font-medium text-foreground">{displayName}</span>
                             {user ? (
                               <span className="text-xs text-muted-foreground">{user.username}</span>
+                            ) : null}
+                            {user?.deptName ? (
+                              <span className="text-xs text-muted-foreground">
+                                部门：{user.deptName}
+                              </span>
                             ) : null}
                           </div>
                           {user?.isSuperAdmin ? <Badge variant="secondary">超管</Badge> : null}
@@ -248,15 +418,26 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
             <Separator orientation="vertical" className="mr-2 data-vertical:h-4" />
             <Breadcrumb>
               <BreadcrumbList>
-                {activeMenu ? (
+                {breadcrumbTrail.length > 0 ? (
                   <>
                     <BreadcrumbItem className="hidden md:block">
                       <BreadcrumbLink render={<Link to="/" />}>控制台</BreadcrumbLink>
                     </BreadcrumbItem>
-                    <BreadcrumbSeparator className="hidden md:block" />
-                    <BreadcrumbItem>
-                      <BreadcrumbPage>{activeMenu.label}</BreadcrumbPage>
-                    </BreadcrumbItem>
+                    {breadcrumbTrail.map((crumb, idx) => {
+                      const isLast = idx === breadcrumbTrail.length - 1;
+                      return (
+                        <Fragment key={`${crumb}-${String(idx)}`}>
+                          <BreadcrumbSeparator className="hidden md:block" />
+                          <BreadcrumbItem>
+                            {isLast ? (
+                              <BreadcrumbPage>{crumb}</BreadcrumbPage>
+                            ) : (
+                              <span className="text-muted-foreground">{crumb}</span>
+                            )}
+                          </BreadcrumbItem>
+                        </Fragment>
+                      );
+                    })}
                   </>
                 ) : (
                   <BreadcrumbItem>

@@ -12,7 +12,7 @@ use app\module\system\validator\ResetPasswordValidator;
 use app\module\system\validator\UserListValidator;
 use app\module\system\validator\UserValidator;
 
-test('system module manifest loads cleanly in ModuleRegistry with 7 permissions and UserTable declares zero static properties', function (): void {
+test('system module manifest loads cleanly in ModuleRegistry with 18 permissions, 3 commands, and 22 menus while UserTable declares zero static properties', function (): void {
     $registry = new ModuleRegistry();
     $registry->loadFromDirectory(dirname(__DIR__, 3) . '/app/module');
 
@@ -20,7 +20,9 @@ test('system module manifest loads cleanly in ModuleRegistry with 7 permissions 
     expect($system)->toBeArray()
         ->and($system['layer'])->toBe('core')
         ->and($system['requires'])->toBe([])
-        ->and($system['permissions'])->toHaveCount(7);
+        ->and($system['permissions'])->toHaveCount(18)
+        ->and($system['commands'])->toHaveCount(3)
+        ->and($system['menus'])->toHaveCount(22);
 
     $ref = new ReflectionClass(UserTable::class);
     expect($ref->getProperties(ReflectionProperty::IS_STATIC))->toBe([])
@@ -113,18 +115,20 @@ test('UserValidator (create/update scenes) and UserListValidator enforce strict 
         'username' => 'bob_admin',
         'password' => 'StrongPass99',
         'nickname' => 'Bob',
+        'dept_id' => null,
         'email' => null,
         'phone' => '+86 138-0000-0000',
         'remark' => 'created',
         'status' => 1,
     ]);
 
-    // email / phone 显式传空串 "" 必须拒绝返 422
+    // email / phone / dept_id 显式传空串 "" 必须拒绝返 422
     try {
         UserValidator::validateCreate([
             'username' => 'bob_2',
             'password' => 'StrongPass99',
             'nickname' => 'Bob',
+            'dept_id' => '',
             'email' => '',
             'phone' => '',
             'remark' => str_repeat('x', 256),
@@ -132,17 +136,20 @@ test('UserValidator (create/update scenes) and UserListValidator enforce strict 
         $this->fail('Expected ValidationException');
     } catch (ValidationException $e) {
         expect($e->httpStatus())->toBe(422)
-            ->and(array_keys($e->errors() ?? []))->toContain('email', 'phone', 'remark');
+            ->and(array_keys($e->errors() ?? []))->toContain('dept_id', 'email', 'phone', 'remark');
     }
 
     // update 场景要求 nickname 与 status 必填，区分未传与显式传 null
     $updated = UserValidator::validateUpdate([
         'nickname' => 'Bob New',
         'status' => 0,
+        'dept_id' => null,
         'email' => null,
     ]);
     expect($updated['nickname'])->toBe('Bob New')
         ->and($updated['status'])->toBe(0)
+        ->and($updated['has_dept_id'])->toBeTrue()
+        ->and($updated['dept_id'])->toBeNull()
         ->and($updated['has_email'])->toBeTrue()
         ->and($updated['email'])->toBeNull()
         ->and($updated['has_phone'])->toBeFalse();
@@ -150,12 +157,14 @@ test('UserValidator (create/update scenes) and UserListValidator enforce strict 
     expect(static fn() => UserValidator::validateUpdate(['nickname' => 'Bob']))
         ->toThrow(ValidationException::class);
 
-    // UserListValidator 分页与白名单排序校验
+    // UserListValidator 分页、部门筛选与白名单排序校验
     $list = UserListValidator::validateInput([
         'page' => '2',
         'page_size' => '50',
         'username' => 'AlI%ce',
         'status' => '1',
+        'dept_id' => '5',
+        'include_children' => '0',
         'sort_by' => 'created_at',
         'sort_dir' => 'ASC',
     ]);
@@ -165,10 +174,16 @@ test('UserValidator (create/update scenes) and UserListValidator enforce strict 
         'username' => 'ali%ce',
         'nickname' => null,
         'status' => 1,
+        'dept_id' => 5,
+        'include_children' => false,
         'sort_by' => 'created_at',
         'sort_dir' => 'asc',
     ]);
 
+    expect(static fn() => UserListValidator::validateInput(['dept_id' => 0]))
+        ->toThrow(ValidationException::class);
+    expect(static fn() => UserListValidator::validateInput(['include_children' => 2]))
+        ->toThrow(ValidationException::class);
     expect(static fn() => UserListValidator::validateInput(['page_size' => 101]))
         ->toThrow(ValidationException::class);
     expect(static fn() => UserListValidator::validateInput(['sort_by' => 'password_hash']))

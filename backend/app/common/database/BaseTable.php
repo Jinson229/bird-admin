@@ -8,6 +8,7 @@ use app\common\exception\ValidationException;
 use app\common\validation\PaginationValidator;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\QueryException;
 use InvalidArgumentException;
 use LogicException;
 use support\Db;
@@ -291,6 +292,17 @@ abstract class BaseTable
         }
 
         return static::TABLE;
+    }
+
+    /**
+     * 判断异常是否为 MySQL 唯一索引冲突（SQLSTATE 23000 / 驱动错误码 1062）。
+     */
+    public static function isDuplicateKeyException(QueryException $e): bool
+    {
+        $sqlState = (string) ($e->errorInfo[0] ?? '');
+        $driverCode = (int) ($e->errorInfo[1] ?? 0);
+
+        return $sqlState === '23000' && $driverCode === 1062;
     }
 
     /**

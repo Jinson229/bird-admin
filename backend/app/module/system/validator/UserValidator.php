@@ -10,7 +10,7 @@ use app\module\system\enum\UserStatus;
 
 /**
  * 管理员创建与编辑校验器：直接复用 webman/validation 原生 $rules 与 $scenes（create / update），
- * 并前置拦截 email/phone 显式空字符串 "" 以守住显式 null 语义。
+ * 并前置拦截 email/phone/dept_id 显式空字符串 "" 或非正整数以守住显式 null 语义。
  */
 final class UserValidator extends BaseValidator
 {
@@ -19,6 +19,7 @@ final class UserValidator extends BaseValidator
         'username' => ['required', 'string', 'regex:/^[A-Za-z0-9_-]{3,64}$/'],
         'password' => ['required', 'string', 'min:8', 'max:64'],
         'nickname' => ['required', 'string', 'min:1', 'max:64'],
+        'dept_id' => ['nullable', 'integer', 'min:1'],
         'email' => ['nullable', 'string', 'email', 'max:128'],
         'phone' => ['nullable', 'string', 'regex:/^[0-9+\-\s]{6,32}$/'],
         'remark' => ['nullable', 'string', 'max:255'],
@@ -27,18 +28,19 @@ final class UserValidator extends BaseValidator
 
     /** @var array<string, list<string>> */
     protected array $scenes = [
-        'create' => ['username', 'password', 'nickname', 'email', 'phone', 'remark', 'status'],
-        'update' => ['nickname', 'email', 'phone', 'remark', 'status'],
+        'create' => ['username', 'password', 'nickname', 'dept_id', 'email', 'phone', 'remark', 'status'],
+        'update' => ['nickname', 'dept_id', 'email', 'phone', 'remark', 'status'],
     ];
 
     /**
-     * 执行 create 场景校验并规范化输出（username 统一转小写、status 默认启用）。
+     * 执行 create 场景校验并规范化输出（username 统一转小写、status 默认启用、dept_id 可选可空）。
      *
      * @param array<string, mixed> $input
      * @return array{
      *     username: string,
      *     password: string,
      *     nickname: string,
+     *     dept_id: int|null,
      *     email: string|null,
      *     phone: string|null,
      *     remark: string,
@@ -54,6 +56,7 @@ final class UserValidator extends BaseValidator
             'username' => strtolower((string) $validated['username']),
             'password' => (string) $validated['password'],
             'nickname' => (string) $validated['nickname'],
+            'dept_id' => isset($validated['dept_id']) ? (int) $validated['dept_id'] : null,
             'email' => isset($validated['email']) ? (string) $validated['email'] : null,
             'phone' => isset($validated['phone']) ? (string) $validated['phone'] : null,
             'remark' => isset($validated['remark']) ? (string) $validated['remark'] : '',
@@ -68,6 +71,8 @@ final class UserValidator extends BaseValidator
      * @return array{
      *     nickname: string,
      *     status: int,
+     *     has_dept_id: bool,
+     *     dept_id: int|null,
      *     has_email: bool,
      *     email: string|null,
      *     has_phone: bool,
@@ -84,6 +89,8 @@ final class UserValidator extends BaseValidator
         return [
             'nickname' => (string) $validated['nickname'],
             'status' => (int) $validated['status'],
+            'has_dept_id' => array_key_exists('dept_id', $input),
+            'dept_id' => isset($validated['dept_id']) ? (int) $validated['dept_id'] : null,
             'has_email' => array_key_exists('email', $input),
             'email' => isset($validated['email']) ? (string) $validated['email'] : null,
             'has_phone' => array_key_exists('phone', $input),
@@ -115,7 +122,7 @@ final class UserValidator extends BaseValidator
     }
 
     /**
-     * 结合 webman/validation 场景校验与显式空串/布尔类型守卫，一次聚合返回全部字段级 422 明细。
+     * 结合 webman/validation 场景校验与显式空串/布尔/正整数类型守卫，一次聚合返回全部字段级 422 明细。
      *
      * @param array<string, mixed> $prepared
      * @return array<string, mixed>
@@ -125,13 +132,19 @@ final class UserValidator extends BaseValidator
         /** @var array<string, list<string>> $extraErrors */
         $extraErrors = [];
 
-        // Illuminate nullable 规则默认将空串 "" 视作 null，此处显式拦截以遵守项目“不混用空串与 null”约定
         foreach (['email', 'phone'] as $nullableField) {
             if (array_key_exists($nullableField, $prepared) && $prepared[$nullableField] === '') {
                 $extraErrors[$nullableField][] = sprintf(
                     'The %s field must be null instead of an empty string.',
                     $nullableField
                 );
+            }
+        }
+
+        if (array_key_exists('dept_id', $prepared) && $prepared['dept_id'] !== null) {
+            $rawDeptId = $prepared['dept_id'];
+            if (is_bool($rawDeptId) || $rawDeptId === '' || (!is_int($rawDeptId) && (!is_string($rawDeptId) || preg_match('/^[1-9]\d*$/', trim($rawDeptId)) !== 1))) {
+                $extraErrors['dept_id'][] = 'The dept_id field must be a positive integer or null.';
             }
         }
 

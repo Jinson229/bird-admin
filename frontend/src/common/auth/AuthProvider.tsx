@@ -14,6 +14,32 @@ import { ApiAuthError, ApiError } from '@/common/http/errors';
 
 export const AUTH_TOKEN_STORAGE_KEY = 'bird_admin_token';
 
+/** 后端登录与 /api/v1/auth/me 下发的动态导航菜单树节点（snake_case）。 */
+export interface BackendAuthMenuNode {
+  id: number | string;
+  code: string;
+  type: number;
+  title: string;
+  icon?: string | null;
+  route_path?: string | null;
+  permission_code?: string | null;
+  sort?: number;
+  children?: readonly BackendAuthMenuNode[];
+}
+
+/** 前端强类型递归导航菜单节点（camelCase）。 */
+export interface AuthMenuNode {
+  id: string;
+  code: string;
+  type: 1 | 2;
+  title: string;
+  icon: string | null;
+  routePath: string | null;
+  permissionCode: string | null;
+  sort: number;
+  children: readonly AuthMenuNode[];
+}
+
 /** 后端登录与 /api/v1/auth/me 统一返回的管理员载荷结构（snake_case）。 */
 export interface BackendAuthUser {
   id: number | string;
@@ -22,9 +48,11 @@ export interface BackendAuthUser {
   email?: string | null;
   phone?: string | null;
   dept_id?: number | string | null;
+  dept_name?: string | null;
   status?: number;
   is_super_admin: boolean | number;
   permissions: readonly string[];
+  menus?: readonly BackendAuthMenuNode[];
   last_login_at?: string | null;
 }
 
@@ -36,26 +64,64 @@ export interface AuthUser {
   email?: string | null;
   phone?: string | null;
   deptId?: string | null;
+  deptName?: string | null;
   status?: number;
   permissions: readonly string[];
+  /**
+   * 后端下发的可见多级导航菜单树：
+   * - `AuthMenuNode[]`（含空数组 `[]`）表示后端明确下发了动态菜单（空数组代表无可见动态菜单，不回退静态菜单）；
+   * - `undefined` 表示未提供该字段（仅向后兼容未构造 menus 的旧静态壳层测试）。
+   */
+  menus?: readonly AuthMenuNode[];
   isSuperAdmin?: boolean;
   lastLoginAt?: string | null;
 }
 
-/** 显式映射后端 snake_case 认证载荷至前端 AuthUser，确保 is_super_admin 精确转为布尔值。 */
+/** 递归映射后端导航菜单节点，过滤非法类型并保持 children 为只读数组。 */
+export function mapBackendAuthMenus(
+  rawMenus: readonly BackendAuthMenuNode[]
+): readonly AuthMenuNode[] {
+  const mapped: AuthMenuNode[] = [];
+  for (const node of rawMenus) {
+    if (node.type !== 1 && node.type !== 2) {
+      continue;
+    }
+    mapped.push({
+      id: String(node.id),
+      code: node.code,
+      type: node.type,
+      title: node.title,
+      icon: node.icon ?? null,
+      routePath: node.route_path ?? null,
+      permissionCode: node.permission_code ?? null,
+      sort: typeof node.sort === 'number' ? node.sort : 0,
+      children: Array.isArray(node.children) ? mapBackendAuthMenus(node.children) : [],
+    });
+  }
+  return mapped;
+}
+
+/** 显式映射后端 snake_case 认证载荷至前端 AuthUser，精确区分 menus: [] 与 menus: undefined。 */
 export function mapBackendAuthUser(raw: BackendAuthUser): AuthUser {
-  return {
+  const base: AuthUser = {
     id: String(raw.id),
     username: raw.username,
     nickname: raw.nickname ?? '',
     email: raw.email ?? null,
     phone: raw.phone ?? null,
     deptId: raw.dept_id !== undefined && raw.dept_id !== null ? String(raw.dept_id) : null,
+    deptName: raw.dept_name ?? null,
     status: raw.status ?? 1,
     isSuperAdmin: Boolean(raw.is_super_admin),
     permissions: Array.isArray(raw.permissions) ? [...raw.permissions] : [],
     lastLoginAt: raw.last_login_at ?? null,
   };
+
+  if (Array.isArray(raw.menus)) {
+    base.menus = mapBackendAuthMenus(raw.menus);
+  }
+
+  return base;
 }
 
 export type AuthStatus = 'hydrating' | 'authenticated' | 'unauthenticated' | 'error';
@@ -76,6 +142,8 @@ export interface AuthContextValue {
   clearSession: () => void;
   logout: () => Promise<void>;
   retryHydrate: () => void;
+  /** 重新拉取当前会话信息（含最新导航菜单树与部门名称），具备会话世代与序号双防乱序保护。 */
+  refreshUser: () => Promise<AuthUser>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -210,7 +278,7 @@ function resolveInitialState(props: AuthProviderProps): InitialAuthState {
 
 /**
  * 前端认证上下文提供者：维护 hydrating/authenticated/unauthenticated/error 四态状态机、
- * localStorage 持久化、网络/5xx 保留凭证重试与基于 sessionEpoch 的迟到旧响应竞态隔离。
+ * localStorage 持久化、网络/5xx 保留凭证重试、基于 sessionEpoch 与 refreshSeq 的双防乱序刷新保护。
  */
 export function AuthProvider(props: AuthProviderProps) {
   const {
@@ -229,6 +297,7 @@ export function AuthProvider(props: AuthProviderProps) {
 
   const tokenRef = useRef<string | null>(initial.token);
   const sessionEpochRef = useRef<number>(0);
+  const refreshSeqRef = useRef<number>(0);
   const hydrateControllerRef = useRef<AbortController | null>(null);
   const fetchCurrentUserRef = useRef(fetchCurrentUser);
   const performLogoutRef = useRef(performLogout);
@@ -253,6 +322,7 @@ export function AuthProvider(props: AuthProviderProps) {
 
   const clearSession = useCallback(() => {
     sessionEpochRef.current += 1;
+    refreshSeqRef.current += 1;
     abortHydration();
     removeStoredToken();
     tokenRef.current = null;
@@ -267,6 +337,7 @@ export function AuthProvider(props: AuthProviderProps) {
     (nextToken: string, nextUser: AuthUser) => {
       const prevToken = tokenRef.current;
       sessionEpochRef.current += 1;
+      refreshSeqRef.current += 1;
       abortHydration();
       writeStoredToken(nextToken);
       tokenRef.current = nextToken;
@@ -274,7 +345,6 @@ export function AuthProvider(props: AuthProviderProps) {
       setUser(nextUser);
       setHydrateError(null);
       setStatus('authenticated');
-      // 切换账号或覆盖旧会话时清理旧查询缓存，防跨账号数据残留
       if (prevToken !== nextToken) {
         onSessionChangeRef.current?.();
       }
@@ -297,8 +367,8 @@ export function AuthProvider(props: AuthProviderProps) {
 
   const logout = useCallback(async () => {
     const tokenToRevoke = tokenRef.current;
-    // 立即递增世代并断开本地令牌引用，防止退出期间迟到的旧请求 401 重复触发副作用
     sessionEpochRef.current += 1;
+    refreshSeqRef.current += 1;
     abortHydration();
     removeStoredToken();
     tokenRef.current = null;
@@ -316,6 +386,39 @@ export function AuthProvider(props: AuthProviderProps) {
       }
     }
   }, [abortHydration]);
+
+  const refreshUser = useCallback(async (): Promise<AuthUser> => {
+    const activeToken = tokenRef.current;
+    if (!activeToken) {
+      throw new ApiAuthError('Authentication required', 40100, null);
+    }
+
+    const epoch = sessionEpochRef.current;
+    const seq = ++refreshSeqRef.current;
+    const controller = new AbortController();
+
+    try {
+      const fetchedUser = await fetchCurrentUserRef.current(activeToken, controller.signal);
+      // 仅当会话世代与最新刷新序号均未变化时回写状态，丢弃同会话乱序旧响应与跨会话迟到响应
+      if (epoch === sessionEpochRef.current && seq === refreshSeqRef.current) {
+        setUser(fetchedUser);
+        setHydrateError(null);
+        setStatus('authenticated');
+      }
+      return fetchedUser;
+    } catch (err: unknown) {
+      if (
+        epoch === sessionEpochRef.current &&
+        seq === refreshSeqRef.current &&
+        err instanceof ApiAuthError
+      ) {
+        // 仅当触发 401 的是当前会话最新一次刷新请求时才清理凭证，防止旧刷新迟到 401 误踢已成功的新会话
+        clearSession();
+      }
+      // 网络故障或 5xx 保留当前已认证状态与本地令牌，原样向上抛出供调用方弹非阻塞告警
+      throw err;
+    }
+  }, [clearSession]);
 
   useEffect(() => {
     if (hydrateAttempt === 0) {
@@ -359,7 +462,6 @@ export function AuthProvider(props: AuthProviderProps) {
           return;
         }
 
-        // 网络中断或 5xx 故障：保留本地令牌并进入可重试错误态，避免误踢用户下线
         const message =
           err instanceof Error && err.message !== '' ? err.message : '恢复登录状态失败，请稍后重试。';
         const requestId = err instanceof ApiError ? err.requestId : null;
@@ -381,7 +483,6 @@ export function AuthProvider(props: AuthProviderProps) {
     const binding: HttpAuthBridgeBinding = {
       getToken: () => tokenRef.current,
       onUnauthorized: (_error, requestToken) => {
-        // 仅当触发 401 的请求令牌仍与当前活跃会话令牌一致时才清理，屏蔽旧会话迟到 401
         if (requestToken === null || tokenRef.current === null || requestToken !== tokenRef.current) {
           return;
         }
@@ -419,8 +520,20 @@ export function AuthProvider(props: AuthProviderProps) {
       clearSession,
       logout,
       retryHydrate,
+      refreshUser,
     }),
-    [status, token, user, hydrateError, hasPermission, setSession, clearSession, logout, retryHydrate]
+    [
+      status,
+      token,
+      user,
+      hydrateError,
+      hasPermission,
+      setSession,
+      clearSession,
+      logout,
+      retryHydrate,
+      refreshUser,
+    ]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
@@ -429,7 +542,7 @@ export function AuthProvider(props: AuthProviderProps) {
 export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);
   if (!ctx) {
-    throw new Error('useAuth must be used within AuthProvider.');
+    throw new Error('useAuth must be used inside AuthProvider');
   }
   return ctx;
 }

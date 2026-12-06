@@ -4,7 +4,9 @@ import type {
   MenuItemDefinition,
 } from '@/common/module/types';
 import { ChangePasswordDialog } from './components/ChangePasswordDialog';
+import { DeptsPage } from './pages/DeptsPage';
 import { LoginPage } from './pages/LoginPage';
+import { MenusPage } from './pages/MenusPage';
 import { UsersPage } from './pages/UsersPage';
 
 export const systemPermissions: readonly string[] = [
@@ -15,6 +17,17 @@ export const systemPermissions: readonly string[] = [
   'system:user:reset-password',
   'system:user:kick',
   'system:user:delete',
+  'system:dept:list',
+  'system:dept:view',
+  'system:dept:create',
+  'system:dept:update',
+  'system:dept:delete',
+  'system:menu:list',
+  'system:menu:view',
+  'system:menu:create',
+  'system:menu:update',
+  'system:menu:delete',
+  'system:menu:sync',
 ];
 
 export const systemPublicRoutes: readonly AppRouteDefinition[] = [
@@ -31,6 +44,16 @@ export const systemRoutes: readonly AppRouteDefinition[] = [
     permission: 'system:user:list',
     element: <UsersPage />,
   },
+  {
+    path: '/system/depts',
+    permission: 'system:dept:list',
+    element: <DeptsPage />,
+  },
+  {
+    path: '/system/menus',
+    permission: 'system:menu:list',
+    element: <MenusPage />,
+  },
 ];
 
 export const systemMenus: readonly MenuItemDefinition[] = [
@@ -40,6 +63,20 @@ export const systemMenus: readonly MenuItemDefinition[] = [
     path: '/system/users',
     permission: 'system:user:list',
     order: 10,
+  },
+  {
+    key: 'system-depts',
+    label: '部门管理',
+    path: '/system/depts',
+    permission: 'system:dept:list',
+    order: 20,
+  },
+  {
+    key: 'system-menus',
+    label: '菜单管理',
+    path: '/system/menus',
+    permission: 'system:menu:list',
+    order: 30,
   },
 ];
 

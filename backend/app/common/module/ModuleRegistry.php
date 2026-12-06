@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\common\module;
 
 use app\common\event\EventBus;
+use BackedEnum;
 use InvalidArgumentException;
 use ReflectionClass;
 use support\Container;
@@ -14,8 +15,21 @@ use Webman\Route;
 
 /**
  * 后端模块注册表：负责加载 app/module/<module>/module.php、执行分层与 DAG 无环拓扑排序、
- * 校验模块名/权限码/路由/监听器/CLI 命令完整性，并按拓扑序装配 EventBus、显式路由与模块命令。
+ * 校验模块名/权限码/路由/监听器/CLI 命令/菜单树声明的完整性与交叉一致性，
+ * 并按拓扑序装配 EventBus、显式路由、模块命令与只读菜单/权限元数据。
  *
+ * @phpstan-type ModuleMenuManifest array{
+ *     code: string,
+ *     parent_code: string|null,
+ *     type: 1|2|3,
+ *     title: string,
+ *     icon: string|null,
+ *     route_path: string|null,
+ *     permission_code: string|null,
+ *     sort: int,
+ *     visible: bool,
+ *     module: string
+ * }
  * @phpstan-type ModuleManifest array{
  *     name: string,
  *     layer: 'core'|'business',
@@ -24,6 +38,7 @@ use Webman\Route;
  *     permissions: list<string>,
  *     listeners: array<class-string, list<array{0: class-string, 1: string}>>,
  *     commands: list<class-string>,
+ *     menus: list<ModuleMenuManifest>,
  *     allow_same_layer_requires: list<string>,
  *     source: string
  * }
@@ -34,9 +49,37 @@ final class ModuleRegistry
 
     public const string LAYER_BUSINESS = 'business';
 
+    public const int MENU_TYPE_DIRECTORY = 1;
+
+    public const int MENU_TYPE_MENU = 2;
+
+    public const int MENU_TYPE_BUTTON = 3;
+
+    /** 前后端共享的白名单 Lucide 图标名称（与 frontend/src/common/module/iconMap.ts 一致）。 */
+    public const array MENU_ICON_WHITELIST = [
+        'LayoutDashboard',
+        'Settings',
+        'Users',
+        'Building2',
+        'Menu',
+        'Shield',
+        'FolderKanban',
+        'FileText',
+        'KeyRound',
+        'Lock',
+        'Layers',
+        'Database',
+        'Activity',
+        'Bell',
+        'ClipboardList',
+        'SlidersHorizontal',
+    ];
+
     private const string NAME_PATTERN = '/^[a-z][a-z0-9_-]*$/';
 
     private const string PERMISSION_PATTERN = '/^[a-z0-9_-]+:[a-z0-9_-]+:[a-z0-9_-]+$/';
+
+    private const string MENU_CODE_PATTERN = '/^[a-z0-9._-]{2,64}$/';
 
     /** @var array<string, ModuleManifest> */
     private array $modules = [];
@@ -49,6 +92,9 @@ final class ModuleRegistry
 
     /** @var array<string, string> commandName => moduleName */
     private array $commandOwners = [];
+
+    /** @var list<ModuleMenuManifest> 按模块拓扑序与菜单父子拓扑序排列的只读菜单清单 */
+    private array $orderedMenus = [];
 
     private bool $booted = false;
 
@@ -98,6 +144,7 @@ final class ModuleRegistry
         $this->orderedNames = [];
         $this->permissionOwners = [];
         $this->commandOwners = [];
+        $this->orderedMenus = [];
         $this->booted = false;
 
         foreach ($rawManifests as $item) {
@@ -131,6 +178,7 @@ final class ModuleRegistry
         $this->validateDependenciesAndSort();
         $this->validateListeners();
         $this->validateCommands();
+        $this->validateMenus();
         $this->booted = true;
     }
 
@@ -169,6 +217,44 @@ final class ModuleRegistry
     }
 
     /**
+     * 校验给定权限码是否已在任一已加载模块的 module.php 中显式声明。
+     */
+    public function hasPermissionCode(string $code): bool
+    {
+        return isset($this->permissionOwners[$code]);
+    }
+
+    /**
+     * 按模块拓扑顺序返回全部已注册权限码选项（供菜单权限下拉接口消费）。
+     *
+     * @return list<array{code: string, module: string}>
+     */
+    public function permissionOptions(): array
+    {
+        $options = [];
+        foreach ($this->orderedModules() as $module) {
+            foreach ($module['permissions'] as $permission) {
+                $options[] = [
+                    'code' => $permission,
+                    'module' => $module['name'],
+                ];
+            }
+        }
+
+        return $options;
+    }
+
+    /**
+     * 按模块拓扑与父子拓扑顺序返回全部模块显式声明的菜单清单（供 system:sync-menus 自动同步）。
+     *
+     * @return list<ModuleMenuManifest>
+     */
+    public function menus(): array
+    {
+        return $this->orderedMenus;
+    }
+
+    /**
      * 按模块拓扑顺序返回全部已校验的模块 CLI 命令类名，供 backend/webman 自动注册。
      *
      * @return list<class-string>
@@ -201,7 +287,66 @@ final class ModuleRegistry
     }
 
     /**
-     * @param (callable(string): list<array{method: string, path: string}>)|null $routeInspector
+     * 校验站内相对路由路径是否合法（单 `/` 开头，不含 `//`、反斜杠 `\`、空白与 `..`，长度 1..128）。
+     */
+    public static function isValidRelativeRoutePath(string $path): bool
+    {
+        if ($path === '' || strlen($path) > 128) {
+            return false;
+        }
+        if ($path[0] !== '/' || str_starts_with($path, '//') || str_contains($path, '\\')) {
+            return false;
+        }
+        if (str_contains($path, '..') || preg_match('/\s/', $path) === 1) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * 校验图标名是否位于共享白名单中。
+     */
+    public static function isAllowedMenuIcon(string $icon): bool
+    {
+        return in_array($icon, self::MENU_ICON_WHITELIST, true);
+    }
+
+    /**
+     * 校验权限码格式是否符合 `<module>:<resource>:<action>`。
+     */
+    public static function isValidPermissionFormat(string $permission): bool
+    {
+        return preg_match(self::PERMISSION_PATTERN, $permission) === 1;
+    }
+
+    /**
+     * 校验菜单稳定键 `code` 是否符合 `^[a-z0-9._-]{2,64}$`。
+     */
+    public static function isValidMenuCode(string $code): bool
+    {
+        return preg_match(self::MENU_CODE_PATTERN, $code) === 1;
+    }
+
+    /**
+     * 校验单个父子类型组合是否满足严格 3x3 嵌套矩阵：
+     * - DIRECTORY(1): 允许 parent=null 或 DIRECTORY(1)
+     * - MENU(2):      允许 parent=null 或 DIRECTORY(1)
+     * - BUTTON(3):    仅允许 parent=MENU(2)
+     */
+    public static function isValidMenuParentChildTypes(?int $parentType, int $childType): bool
+    {
+        return match ($childType) {
+            self::MENU_TYPE_DIRECTORY, self::MENU_TYPE_MENU => $parentType === null || $parentType === self::MENU_TYPE_DIRECTORY,
+            self::MENU_TYPE_BUTTON => $parentType === self::MENU_TYPE_MENU,
+            default => false,
+        };
+    }
+
+    /**
+     * 按模块拓扑顺序注册全部显式路由，同时校验重复路由与路由权限码必须归属本模块自身 permissions 清单。
+     *
+     * @param (callable(string): list<array{method: string, path: string, permission?: string|null}>)|null $routeInspector
      */
     public function registerRoutes(?callable $routeInspector = null): void
     {
@@ -236,6 +381,7 @@ final class ModuleRegistry
                             $seen[$key]
                         ));
                     }
+                    $this->assertRoutePermissionOwnedByModule($module['name'], $key, $entry['permission'] ?? null);
                     $seen[$key] = $module['name'];
                 }
                 continue;
@@ -248,6 +394,11 @@ final class ModuleRegistry
             for ($i = $beforeCount; $i < count($allRoutes); $i++) {
                 $route = $allRoutes[$i];
                 $path = self::normalizeRoutePath($route->getPath());
+                $routePermission = $route->param('permission');
+                $permissionString = is_string($routePermission) && trim($routePermission) !== ''
+                    ? trim($routePermission)
+                    : null;
+
                 foreach ($route->getMethods() as $method) {
                     $key = strtoupper((string) $method) . ' ' . $path;
                     if (isset($seen[$key])) {
@@ -258,9 +409,31 @@ final class ModuleRegistry
                             $seen[$key]
                         ));
                     }
+                    $this->assertRoutePermissionOwnedByModule($module['name'], $key, $permissionString);
                     $seen[$key] = $module['name'];
                 }
             }
+        }
+    }
+
+    /**
+     * 校验路由挂载的 permission 必须已在当前模块自身的 permissions 清单中声明，防止 routes.php 与 module.php 脱节。
+     */
+    private function assertRoutePermissionOwnedByModule(string $moduleName, string $routeKey, ?string $permission): void
+    {
+        if ($permission === null || $permission === '') {
+            return;
+        }
+
+        $owner = $this->permissionOwners[$permission] ?? null;
+        if ($owner !== $moduleName) {
+            throw new ModuleConfigException(sprintf(
+                'Route "%s" in module "%s" references permission "%s" which is not declared in module "%s" permissions.',
+                $routeKey,
+                $moduleName,
+                $permission,
+                $moduleName
+            ));
         }
     }
 
@@ -292,7 +465,7 @@ final class ModuleRegistry
 
         $permissions = $this->parseStringList($raw['permissions'] ?? [], 'permissions', $source);
         foreach ($permissions as $permission) {
-            if (preg_match(self::PERMISSION_PATTERN, $permission) !== 1) {
+            if (!self::isValidPermissionFormat($permission)) {
                 throw new ModuleConfigException(sprintf(
                     'Invalid permission code "%s" in %s (expected <module>:<resource>:<action>).',
                     $permission,
@@ -336,6 +509,8 @@ final class ModuleRegistry
             $commands[] = $typedCommand;
         }
 
+        $menus = $this->parseMenus($raw['menus'] ?? [], $name, $source);
+
         return [
             'name' => $name,
             'layer' => $layer,
@@ -344,9 +519,169 @@ final class ModuleRegistry
             'permissions' => $permissions,
             'listeners' => $listeners,
             'commands' => $commands,
+            'menus' => $menus,
             'allow_same_layer_requires' => array_values(array_unique($allowSameLayer)),
             'source' => $source,
         ];
+    }
+
+    /**
+     * 解析并校验单个模块清单中的可选 menus 字段语法与单节点字段约束。
+     *
+     * @return list<ModuleMenuManifest>
+     */
+    private function parseMenus(mixed $rawMenus, string $moduleName, string $source): array
+    {
+        if (!is_array($rawMenus)) {
+            throw new ModuleConfigException(sprintf('Field "menus" must be a list of menu definitions in %s.', $source));
+        }
+
+        $parsed = [];
+        foreach ($rawMenus as $index => $entry) {
+            if (!is_array($entry)) {
+                throw new ModuleConfigException(sprintf('Menu entry #%d in %s must be an array.', $index, $source));
+            }
+
+            $code = $entry['code'] ?? null;
+            if (!is_string($code) || !self::isValidMenuCode($code)) {
+                throw new ModuleConfigException(sprintf(
+                    'Invalid menu code "%s" in module "%s" (%s).',
+                    is_scalar($code) ? (string) $code : gettype($code),
+                    $moduleName,
+                    $source
+                ));
+            }
+
+            $rawParent = $entry['parent_code'] ?? null;
+            if ($rawParent !== null && (!is_string($rawParent) || !self::isValidMenuCode($rawParent))) {
+                throw new ModuleConfigException(sprintf(
+                    'Invalid parent_code on menu "%s" in module "%s" (%s).',
+                    $code,
+                    $moduleName,
+                    $source
+                ));
+            }
+
+            $rawType = $entry['type'] ?? null;
+            if ($rawType instanceof BackedEnum && is_int($rawType->value)) {
+                $rawType = $rawType->value;
+            }
+            if ($rawType !== self::MENU_TYPE_DIRECTORY && $rawType !== self::MENU_TYPE_MENU && $rawType !== self::MENU_TYPE_BUTTON) {
+                throw new ModuleConfigException(sprintf(
+                    'Invalid menu type on "%s" in module "%s" (expected 1, 2, or 3).',
+                    $code,
+                    $moduleName
+                ));
+            }
+
+            $title = $entry['title'] ?? null;
+            if (!is_string($title) || trim($title) === '' || mb_strlen(trim($title)) > 64) {
+                throw new ModuleConfigException(sprintf(
+                    'Invalid menu title on "%s" in module "%s" (1..64 characters required).',
+                    $code,
+                    $moduleName
+                ));
+            }
+            $title = trim($title);
+
+            $icon = $entry['icon'] ?? null;
+            if ($icon !== null) {
+                if (!is_string($icon) || $icon === '' || !self::isAllowedMenuIcon($icon)) {
+                    throw new ModuleConfigException(sprintf(
+                        'Invalid or disallowed icon "%s" on menu "%s" in module "%s".',
+                        is_scalar($icon) ? (string) $icon : gettype($icon),
+                        $code,
+                        $moduleName
+                    ));
+                }
+                if ($rawType === self::MENU_TYPE_BUTTON) {
+                    throw new ModuleConfigException(sprintf(
+                        'Button menu "%s" in module "%s" must not declare an icon.',
+                        $code,
+                        $moduleName
+                    ));
+                }
+            }
+
+            $routePath = $entry['route_path'] ?? null;
+            if ($rawType === self::MENU_TYPE_MENU) {
+                if (!is_string($routePath) || !self::isValidRelativeRoutePath($routePath)) {
+                    throw new ModuleConfigException(sprintf(
+                        'Page menu "%s" in module "%s" requires a valid relative route_path starting with "/".',
+                        $code,
+                        $moduleName
+                    ));
+                }
+            } elseif ($routePath !== null) {
+                throw new ModuleConfigException(sprintf(
+                    'Menu "%s" (type=%d) in module "%s" must have null route_path.',
+                    $code,
+                    $rawType,
+                    $moduleName
+                ));
+            }
+
+            $permissionCode = $entry['permission_code'] ?? null;
+            if ($rawType === self::MENU_TYPE_DIRECTORY) {
+                if ($permissionCode !== null) {
+                    throw new ModuleConfigException(sprintf(
+                        'Directory menu "%s" in module "%s" must not declare permission_code.',
+                        $code,
+                        $moduleName
+                    ));
+                }
+            } elseif ($rawType === self::MENU_TYPE_BUTTON) {
+                if (!is_string($permissionCode) || !self::isValidPermissionFormat($permissionCode)) {
+                    throw new ModuleConfigException(sprintf(
+                        'Button menu "%s" in module "%s" requires a valid permission_code.',
+                        $code,
+                        $moduleName
+                    ));
+                }
+            } elseif ($permissionCode !== null) {
+                if (!is_string($permissionCode) || !self::isValidPermissionFormat($permissionCode)) {
+                    throw new ModuleConfigException(sprintf(
+                        'Page menu "%s" in module "%s" has invalid permission_code format.',
+                        $code,
+                        $moduleName
+                    ));
+                }
+            }
+
+            $sort = $entry['sort'] ?? 0;
+            if (!is_int($sort) || $sort < 0 || $sort > 99999) {
+                throw new ModuleConfigException(sprintf(
+                    'Invalid sort value on menu "%s" in module "%s" (expected integer 0..99999).',
+                    $code,
+                    $moduleName
+                ));
+            }
+
+            $rawVisible = $entry['visible'] ?? true;
+            if (!is_bool($rawVisible)) {
+                throw new ModuleConfigException(sprintf(
+                    'Field "visible" on menu "%s" in module "%s" must be a boolean.',
+                    $code,
+                    $moduleName
+                ));
+            }
+            $visible = $rawType === self::MENU_TYPE_BUTTON ? false : $rawVisible;
+
+            $parsed[] = [
+                'code' => $code,
+                'parent_code' => $rawParent,
+                'type' => $rawType,
+                'title' => $title,
+                'icon' => $icon,
+                'route_path' => $routePath,
+                'permission_code' => $permissionCode,
+                'sort' => $sort,
+                'visible' => $visible,
+                'module' => $moduleName,
+            ];
+        }
+
+        return $parsed;
     }
 
     /**
@@ -531,6 +866,164 @@ final class ModuleRegistry
                 $this->commandOwners[$commandName] = $module['name'];
             }
         }
+    }
+
+    /**
+     * 全局校验跨模块菜单清单：
+     * 1. menu.code 全局唯一；
+     * 2. parent_code 存在、满足依赖可见性、满足严格 3x3 类型嵌套矩阵且森林无环；
+     * 3. permission_code 必须归属本模块自身或 requires 声明的依赖模块；
+     * 4. 输出父节点先于子节点的确定性拓扑序供命令行直接幂等落库。
+     */
+    private function validateMenus(): void
+    {
+        /** @var array<string, ModuleMenuManifest> $byCode */
+        $byCode = [];
+        /** @var array<string, int> $declarationOrder */
+        $declarationOrder = [];
+        $seq = 0;
+
+        foreach ($this->orderedModules() as $module) {
+            foreach ($module['menus'] as $menu) {
+                $code = $menu['code'];
+                if (isset($byCode[$code])) {
+                    throw new ModuleConfigException(sprintf(
+                        'Duplicate menu code "%s" declared by modules "%s" and "%s".',
+                        $code,
+                        $byCode[$code]['module'],
+                        $module['name']
+                    ));
+                }
+
+                $byCode[$code] = $menu;
+                $declarationOrder[$code] = $seq++;
+            }
+        }
+
+        if ($byCode === []) {
+            $this->orderedMenus = [];
+
+            return;
+        }
+
+        /** @var array<string, int> $inDegree */
+        $inDegree = [];
+        /** @var array<string, list<string>> $childrenByCode */
+        $childrenByCode = [];
+        foreach ($byCode as $code => $_) {
+            $inDegree[$code] = 0;
+            $childrenByCode[$code] = [];
+        }
+
+        foreach ($byCode as $code => $menu) {
+            $moduleName = $menu['module'];
+            $allowedModules = array_merge([$moduleName], $this->modules[$moduleName]['requires']);
+
+            // 校验权限码归属本模块或其显式依赖模块
+            $perm = $menu['permission_code'];
+            if ($perm !== null) {
+                $permOwner = $this->permissionOwners[$perm] ?? null;
+                if ($permOwner === null || !in_array($permOwner, $allowedModules, true)) {
+                    throw new ModuleConfigException(sprintf(
+                        'Menu "%s" in module "%s" references undeclared or out-of-scope permission "%s".',
+                        $code,
+                        $moduleName,
+                        $perm
+                    ));
+                }
+            }
+
+            $parentCode = $menu['parent_code'];
+            $parentType = null;
+            if ($parentCode !== null) {
+                if ($parentCode === $code) {
+                    throw new ModuleConfigException(sprintf(
+                        'Menu "%s" in module "%s" cannot reference itself as parent_code.',
+                        $code,
+                        $moduleName
+                    ));
+                }
+                if (!isset($byCode[$parentCode])) {
+                    throw new ModuleConfigException(sprintf(
+                        'Menu "%s" in module "%s" references missing parent_code "%s".',
+                        $code,
+                        $moduleName,
+                        $parentCode
+                    ));
+                }
+
+                $parentMenu = $byCode[$parentCode];
+                if (!in_array($parentMenu['module'], $allowedModules, true)) {
+                    throw new ModuleConfigException(sprintf(
+                        'Menu "%s" in module "%s" cannot attach to parent "%s" owned by non-required module "%s".',
+                        $code,
+                        $moduleName,
+                        $parentCode,
+                        $parentMenu['module']
+                    ));
+                }
+
+                $parentType = $parentMenu['type'];
+                $childrenByCode[$parentCode][] = $code;
+                $inDegree[$code]++;
+            }
+
+            if (!self::isValidMenuParentChildTypes($parentType, $menu['type'])) {
+                throw new ModuleConfigException(sprintf(
+                    'Menu "%s" (type=%d) in module "%s" violates parent-child type matrix (parent_code=%s, parent_type=%s).',
+                    $code,
+                    $menu['type'],
+                    $moduleName,
+                    $parentCode ?? 'null',
+                    $parentType !== null ? (string) $parentType : 'null'
+                ));
+            }
+        }
+
+        // 按 Kahn 拓扑排序检测森林环并保持模块与原声明先后顺序
+        $ready = [];
+        foreach ($inDegree as $code => $deg) {
+            if ($deg === 0) {
+                $ready[] = $code;
+            }
+        }
+        usort($ready, static fn(string $a, string $b): int => $declarationOrder[$a] <=> $declarationOrder[$b]);
+
+        $ordered = [];
+        while ($ready !== []) {
+            $current = array_shift($ready);
+            $ordered[] = $byCode[$current];
+
+            $unlocked = [];
+            foreach ($childrenByCode[$current] as $childCode) {
+                $inDegree[$childCode]--;
+                if ($inDegree[$childCode] === 0) {
+                    $unlocked[] = $childCode;
+                }
+            }
+
+            if ($unlocked !== []) {
+                $ready = array_merge($ready, $unlocked);
+                usort($ready, static fn(string $a, string $b): int => $declarationOrder[$a] <=> $declarationOrder[$b]);
+            }
+        }
+
+        if (count($ordered) !== count($byCode)) {
+            $cyclic = [];
+            foreach ($inDegree as $code => $deg) {
+                if ($deg > 0) {
+                    $cyclic[] = $code;
+                }
+            }
+            sort($cyclic);
+
+            throw new ModuleConfigException(sprintf(
+                'Circular menu parent_code detected involving: %s.',
+                implode(', ', $cyclic)
+            ));
+        }
+
+        $this->orderedMenus = $ordered;
     }
 
     /**

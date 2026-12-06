@@ -3,9 +3,13 @@
 declare(strict_types=1);
 
 use app\module\system\command\InitAdminCommand;
+use app\module\system\command\InitDefaultsCommand;
+use app\module\system\command\SyncMenusCommand;
+use app\module\system\enum\MenuType;
 
 /**
- * system 核心模块清单：承担管理员认证会话与账号管理，为后续部门/角色/菜单及 ops 运维模块提供底座。
+ * system 核心模块清单：承担管理员认证会话、账号管理、组织部门树、动态菜单树与初始化命令，
+ * 显式声明全部权限码与模块菜单权限树，供启动期交叉校验与 system:sync-menus 自动同步。
  */
 return [
     'name' => 'system',
@@ -13,6 +17,7 @@ return [
     'requires' => [],
     'routes' => __DIR__ . '/routes.php',
     'permissions' => [
+        // 管理员账号管理
         'system:user:list',
         'system:user:view',
         'system:user:create',
@@ -20,9 +25,217 @@ return [
         'system:user:reset-password',
         'system:user:kick',
         'system:user:delete',
+        // 组织部门树管理
+        'system:dept:list',
+        'system:dept:view',
+        'system:dept:create',
+        'system:dept:update',
+        'system:dept:delete',
+        // 动态菜单树管理
+        'system:menu:list',
+        'system:menu:view',
+        'system:menu:create',
+        'system:menu:update',
+        'system:menu:delete',
+        'system:menu:sync',
     ],
     'listeners' => [],
     'commands' => [
         InitAdminCommand::class,
+        SyncMenusCommand::class,
+        InitDefaultsCommand::class,
+    ],
+    'menus' => [
+        [
+            'code' => 'system',
+            'parent_code' => null,
+            'type' => MenuType::DIRECTORY->value,
+            'title' => '系统管理',
+            'icon' => 'Settings',
+            'route_path' => null,
+            'permission_code' => null,
+            'sort' => 10,
+            'visible' => true,
+        ],
+        // 管理员管理及操作按钮
+        [
+            'code' => 'system.users',
+            'parent_code' => 'system',
+            'type' => MenuType::MENU->value,
+            'title' => '管理员管理',
+            'icon' => 'Users',
+            'route_path' => '/system/users',
+            'permission_code' => 'system:user:list',
+            'sort' => 10,
+            'visible' => true,
+        ],
+        [
+            'code' => 'system.users.list',
+            'parent_code' => 'system.users',
+            'type' => MenuType::BUTTON->value,
+            'title' => '查询管理员列表',
+            'permission_code' => 'system:user:list',
+            'sort' => 10,
+        ],
+        [
+            'code' => 'system.users.view',
+            'parent_code' => 'system.users',
+            'type' => MenuType::BUTTON->value,
+            'title' => '查看管理员详情',
+            'permission_code' => 'system:user:view',
+            'sort' => 20,
+        ],
+        [
+            'code' => 'system.users.create',
+            'parent_code' => 'system.users',
+            'type' => MenuType::BUTTON->value,
+            'title' => '新建管理员',
+            'permission_code' => 'system:user:create',
+            'sort' => 30,
+        ],
+        [
+            'code' => 'system.users.update',
+            'parent_code' => 'system.users',
+            'type' => MenuType::BUTTON->value,
+            'title' => '编辑管理员',
+            'permission_code' => 'system:user:update',
+            'sort' => 40,
+        ],
+        [
+            'code' => 'system.users.reset-password',
+            'parent_code' => 'system.users',
+            'type' => MenuType::BUTTON->value,
+            'title' => '重置管理员密码',
+            'permission_code' => 'system:user:reset-password',
+            'sort' => 50,
+        ],
+        [
+            'code' => 'system.users.kick',
+            'parent_code' => 'system.users',
+            'type' => MenuType::BUTTON->value,
+            'title' => '强制管理员下线',
+            'permission_code' => 'system:user:kick',
+            'sort' => 60,
+        ],
+        [
+            'code' => 'system.users.delete',
+            'parent_code' => 'system.users',
+            'type' => MenuType::BUTTON->value,
+            'title' => '删除管理员',
+            'permission_code' => 'system:user:delete',
+            'sort' => 70,
+        ],
+        // 部门管理及操作按钮
+        [
+            'code' => 'system.depts',
+            'parent_code' => 'system',
+            'type' => MenuType::MENU->value,
+            'title' => '部门管理',
+            'icon' => 'Building2',
+            'route_path' => '/system/depts',
+            'permission_code' => 'system:dept:list',
+            'sort' => 20,
+            'visible' => true,
+        ],
+        [
+            'code' => 'system.depts.list',
+            'parent_code' => 'system.depts',
+            'type' => MenuType::BUTTON->value,
+            'title' => '查询部门树',
+            'permission_code' => 'system:dept:list',
+            'sort' => 10,
+        ],
+        [
+            'code' => 'system.depts.view',
+            'parent_code' => 'system.depts',
+            'type' => MenuType::BUTTON->value,
+            'title' => '查看部门详情',
+            'permission_code' => 'system:dept:view',
+            'sort' => 20,
+        ],
+        [
+            'code' => 'system.depts.create',
+            'parent_code' => 'system.depts',
+            'type' => MenuType::BUTTON->value,
+            'title' => '新建部门',
+            'permission_code' => 'system:dept:create',
+            'sort' => 30,
+        ],
+        [
+            'code' => 'system.depts.update',
+            'parent_code' => 'system.depts',
+            'type' => MenuType::BUTTON->value,
+            'title' => '编辑部门',
+            'permission_code' => 'system:dept:update',
+            'sort' => 40,
+        ],
+        [
+            'code' => 'system.depts.delete',
+            'parent_code' => 'system.depts',
+            'type' => MenuType::BUTTON->value,
+            'title' => '删除部门',
+            'permission_code' => 'system:dept:delete',
+            'sort' => 50,
+        ],
+        // 菜单管理及操作按钮
+        [
+            'code' => 'system.menus',
+            'parent_code' => 'system',
+            'type' => MenuType::MENU->value,
+            'title' => '菜单管理',
+            'icon' => 'Menu',
+            'route_path' => '/system/menus',
+            'permission_code' => 'system:menu:list',
+            'sort' => 30,
+            'visible' => true,
+        ],
+        [
+            'code' => 'system.menus.list',
+            'parent_code' => 'system.menus',
+            'type' => MenuType::BUTTON->value,
+            'title' => '查询菜单树',
+            'permission_code' => 'system:menu:list',
+            'sort' => 10,
+        ],
+        [
+            'code' => 'system.menus.view',
+            'parent_code' => 'system.menus',
+            'type' => MenuType::BUTTON->value,
+            'title' => '查看菜单详情',
+            'permission_code' => 'system:menu:view',
+            'sort' => 20,
+        ],
+        [
+            'code' => 'system.menus.create',
+            'parent_code' => 'system.menus',
+            'type' => MenuType::BUTTON->value,
+            'title' => '新建菜单',
+            'permission_code' => 'system:menu:create',
+            'sort' => 30,
+        ],
+        [
+            'code' => 'system.menus.update',
+            'parent_code' => 'system.menus',
+            'type' => MenuType::BUTTON->value,
+            'title' => '编辑菜单',
+            'permission_code' => 'system:menu:update',
+            'sort' => 40,
+        ],
+        [
+            'code' => 'system.menus.delete',
+            'parent_code' => 'system.menus',
+            'type' => MenuType::BUTTON->value,
+            'title' => '删除菜单',
+            'permission_code' => 'system:menu:delete',
+            'sort' => 50,
+        ],
+        [
+            'code' => 'system.menus.sync',
+            'parent_code' => 'system.menus',
+            'type' => MenuType::BUTTON->value,
+            'title' => '一键同步菜单',
+            'permission_code' => 'system:menu:sync',
+            'sort' => 60,
+        ],
     ],
 ];

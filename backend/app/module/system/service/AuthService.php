@@ -16,6 +16,7 @@ use app\module\system\enum\UserStatus;
 use app\module\system\event\AdminLoggedOutEvent;
 use app\module\system\event\AdminLoginFailedEvent;
 use app\module\system\event\AdminLoginSucceededEvent;
+use app\module\system\table\DeptTable;
 use app\module\system\table\UserTable;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -26,8 +27,8 @@ use Webman\Config;
 
 /**
  * 管理员认证与会话管理服务（无状态）。
- * 负责登录核验、行锁/版本双复核令牌签发、当前会话查询、单端登出、
- * 行锁保护的个人改密强一致全量吊销以及非阻断认证事件派发。
+ * 负责登录核验、行锁/版本双复核令牌签发、当前会话查询（含部门名称与可见动态导航菜单树）、
+ * 单端登出、行锁保护的个人改密强一致全量吊销以及非阻断认证事件派发。
  *
  * @phpstan-type AuthUserPayload array{
  *     id: int,
@@ -36,9 +37,11 @@ use Webman\Config;
  *     email: string|null,
  *     phone: string|null,
  *     dept_id: int|null,
+ *     dept_name: string|null,
  *     status: int,
  *     is_super_admin: bool,
  *     permissions: list<string>,
+ *     menus: list<array<string, mixed>>,
  *     last_login_at: string|null
  * }
  */
@@ -50,14 +53,18 @@ final class AuthService
 
     private ?EventBus $eventBus;
 
+    private ?MenuService $menuService;
+
     public function __construct(
         ?RedisSessionStore $sessionStore = null,
         ?LoginRateLimiter $rateLimiter = null,
         ?EventBus $eventBus = null,
+        ?MenuService $menuService = null,
     ) {
         $this->sessionStore = $sessionStore;
         $this->rateLimiter = $rateLimiter;
         $this->eventBus = $eventBus;
+        $this->menuService = $menuService;
     }
 
     /**
@@ -253,17 +260,24 @@ final class AuthService
         $row[UserTable::LAST_LOGIN_AT] = $nowDb;
         $row[UserTable::LAST_LOGIN_IP] = $clientIp;
         $normalized = UserTable::normalizeRow($row);
+        $loginAuthContext = new AuthContext(
+            $userId,
+            $permissions,
+            $isSuperAdmin ? ['all' => true] : [],
+            $isSuperAdmin,
+            $issued['token_hash']
+        );
 
         return [
             'access_token' => $issued['token'],
             'token_type' => 'Bearer',
             'expires_in' => $issued['expires_in'],
-            'user' => self::buildAuthUserPayload($normalized, $permissions),
+            'user' => $this->assembleAuthUserPayload($normalized, $loginAuthContext),
         ];
     }
 
     /**
-     * 获取当前登录管理员脱敏资料与权限集合（与登录响应 user 字段保持完全一致）。
+     * 获取当前登录管理员脱敏资料、归属部门名称、权限集合与可见动态导航菜单树（与登录响应 user 字段保持完全一致）。
      *
      * @return AuthUserPayload
      */
@@ -280,7 +294,7 @@ final class AuthService
             throw new AuthException('Account is disabled');
         }
 
-        return self::buildAuthUserPayload($normalized, $authContext->permissions());
+        return $this->assembleAuthUserPayload($normalized, $authContext);
     }
 
     /**
@@ -375,10 +389,15 @@ final class AuthService
      *     updated_at: string|null
      * } $normalizedRow
      * @param list<string> $permissions
+     * @param list<array<string, mixed>> $menus
      * @return AuthUserPayload
      */
-    public static function buildAuthUserPayload(array $normalizedRow, array $permissions): array
-    {
+    public static function buildAuthUserPayload(
+        array $normalizedRow,
+        array $permissions,
+        ?string $deptName = null,
+        array $menus = [],
+    ): array {
         return [
             'id' => $normalizedRow['id'],
             'username' => $normalizedRow['username'],
@@ -386,11 +405,62 @@ final class AuthService
             'email' => $normalizedRow['email'],
             'phone' => $normalizedRow['phone'],
             'dept_id' => $normalizedRow['dept_id'],
+            'dept_name' => $deptName,
             'status' => $normalizedRow['status'],
             'is_super_admin' => $normalizedRow['is_super_admin'],
             'permissions' => array_values(array_unique($permissions)),
+            'menus' => $menus,
             'last_login_at' => $normalizedRow['last_login_at'],
         ];
+    }
+
+    /**
+     * 结合归属部门名称与裁剪排序后的多级导航菜单树生成完整认证用户载荷。
+     *
+     * @param array{
+     *     id: int,
+     *     username: string,
+     *     nickname: string,
+     *     email: string|null,
+     *     phone: string|null,
+     *     dept_id: int|null,
+     *     status: int,
+     *     is_super_admin: bool,
+     *     remark: string,
+     *     last_login_at: string|null,
+     *     last_login_ip: string|null,
+     *     created_at: string|null,
+     *     updated_at: string|null
+     * } $normalizedRow
+     * @return AuthUserPayload
+     */
+    private function assembleAuthUserPayload(array $normalizedRow, AuthContext $authContext): array
+    {
+        $deptName = null;
+        if ($normalizedRow['dept_id'] !== null) {
+            $deptNames = DeptTable::findNamesByIds([$normalizedRow['dept_id']]);
+            $deptName = $deptNames[$normalizedRow['dept_id']] ?? null;
+        }
+
+        $menus = $this->resolveMenuService()->buildNavigationTree($authContext);
+
+        return self::buildAuthUserPayload(
+            $normalizedRow,
+            $authContext->permissions(),
+            $deptName,
+            $menus
+        );
+    }
+
+    private function resolveMenuService(): MenuService
+    {
+        if ($this->menuService !== null) {
+            return $this->menuService;
+        }
+
+        $resolved = Container::get(MenuService::class);
+
+        return $resolved instanceof MenuService ? $resolved : new MenuService();
     }
 
     private function isAuthoritativeVersionUnchanged(int $userId, int $expectedVersion): bool

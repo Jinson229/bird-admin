@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
@@ -31,9 +31,11 @@ import { createSystemUser, updateSystemUser } from '../api/users';
 import {
   createUserFormSchema,
   emptyStringToNull,
+  flattenDeptTreeOptions,
   updateUserFormSchema,
   type CreateUserFormValues,
   type CreateUserPayload,
+  type DeptOptionNode,
   type SystemUserRecord,
   type UpdateUserFormValues,
   type UpdateUserPayload,
@@ -41,6 +43,8 @@ import {
 
 const CREATE_USER_MUTATION_KEY = ['system', 'users', 'create'] as const;
 const UPDATE_USER_MUTATION_KEY = ['system', 'users', 'update'] as const;
+
+const NO_DEPT_VALUE = 'none';
 
 const USER_STATUS_ITEMS: Record<'1' | '0', string> = {
   '1': '启用',
@@ -50,22 +54,34 @@ const USER_STATUS_ITEMS: Record<'1' | '0', string> = {
 export interface UserFormDialogProps {
   open: boolean;
   editingUser: SystemUserRecord | null;
+  deptOptions?: readonly DeptOptionNode[];
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
 }
 
 function CreateUserForm({
+  deptOptions,
   isPending,
   onSubmitPayload,
   onClose,
   onSaved,
 }: {
+  deptOptions: readonly DeptOptionNode[];
   isPending: boolean;
   onSubmitPayload: (payload: CreateUserPayload) => Promise<SystemUserRecord | undefined>;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const [formError, setFormError] = useState<string | null>(null);
+
+  const flatDepts = useMemo(() => flattenDeptTreeOptions(deptOptions), [deptOptions]);
+  const deptItemsMap = useMemo(() => {
+    const map: Record<string, string> = { [NO_DEPT_VALUE]: '无所属部门' };
+    for (const opt of flatDepts) {
+      map[opt.id] = opt.label;
+    }
+    return map;
+  }, [flatDepts]);
 
   const {
     register,
@@ -79,6 +95,7 @@ function CreateUserForm({
       username: '',
       password: '',
       nickname: '',
+      dept_id: NO_DEPT_VALUE,
       email: '',
       phone: '',
       remark: '',
@@ -93,6 +110,7 @@ function CreateUserForm({
         username: values.username.trim(),
         password: values.password,
         nickname: values.nickname.trim(),
+        dept_id: values.dept_id === NO_DEPT_VALUE ? null : values.dept_id.trim(),
         email: emptyStringToNull(values.email),
         phone: emptyStringToNull(values.phone),
         remark: values.remark.trim(),
@@ -158,6 +176,39 @@ function CreateUserForm({
             {...register('nickname')}
           />
           <FieldError errors={[errors.nickname]} />
+        </Field>
+
+        <Field data-invalid={Boolean(errors.dept_id) || undefined}>
+          <FieldLabel htmlFor="user-create-dept">所属部门（可选）</FieldLabel>
+          <Controller
+            control={control}
+            name="dept_id"
+            render={({ field }) => (
+              <Select
+                items={deptItemsMap}
+                value={field.value}
+                onValueChange={(val) => {
+                  if (typeof val === 'string') {
+                    field.onChange(val);
+                  }
+                }}
+                disabled={isPending}
+              >
+                <SelectTrigger id="user-create-dept" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_DEPT_VALUE}>无所属部门</SelectItem>
+                  {flatDepts.map((opt) => (
+                    <SelectItem key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          />
+          <FieldError errors={[errors.dept_id]} />
         </Field>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -246,12 +297,14 @@ function CreateUserForm({
 
 function UpdateUserForm({
   editingUser,
+  deptOptions,
   isPending,
   onSubmitPayload,
   onClose,
   onSaved,
 }: {
   editingUser: SystemUserRecord;
+  deptOptions: readonly DeptOptionNode[];
   isPending: boolean;
   onSubmitPayload: (
     id: number | string,
@@ -261,6 +314,28 @@ function UpdateUserForm({
   onSaved: () => void;
 }) {
   const [formError, setFormError] = useState<string | null>(null);
+
+  const flatDepts = useMemo(() => flattenDeptTreeOptions(deptOptions), [deptOptions]);
+  const initialDeptId = editingUser.dept_id !== null ? String(editingUser.dept_id) : NO_DEPT_VALUE;
+  const hasDisabledOriginalDept = useMemo(() => {
+    if (initialDeptId === NO_DEPT_VALUE) {
+      return false;
+    }
+    return !flatDepts.some((opt) => opt.id === initialDeptId);
+  }, [flatDepts, initialDeptId]);
+
+  const disabledOriginalLabel = `${editingUser.dept_name ?? `部门 #${initialDeptId}`} (已禁用)`;
+
+  const deptItemsMap = useMemo(() => {
+    const map: Record<string, string> = { [NO_DEPT_VALUE]: '无所属部门' };
+    if (hasDisabledOriginalDept) {
+      map[initialDeptId] = disabledOriginalLabel;
+    }
+    for (const opt of flatDepts) {
+      map[opt.id] = opt.label;
+    }
+    return map;
+  }, [flatDepts, hasDisabledOriginalDept, initialDeptId, disabledOriginalLabel]);
 
   const {
     register,
@@ -272,6 +347,7 @@ function UpdateUserForm({
     resolver: zodResolver(updateUserFormSchema),
     defaultValues: {
       nickname: editingUser.nickname,
+      dept_id: initialDeptId,
       email: editingUser.email ?? '',
       phone: editingUser.phone ?? '',
       remark: editingUser.remark ?? '',
@@ -285,6 +361,7 @@ function UpdateUserForm({
       const updated = await onSubmitPayload(editingUser.id, {
         nickname: values.nickname.trim(),
         status: Number(values.status),
+        dept_id: values.dept_id === NO_DEPT_VALUE ? null : values.dept_id.trim(),
         email: emptyStringToNull(values.email),
         phone: emptyStringToNull(values.phone),
         remark: values.remark.trim(),
@@ -331,6 +408,42 @@ function UpdateUserForm({
             {...register('nickname')}
           />
           <FieldError errors={[errors.nickname]} />
+        </Field>
+
+        <Field data-invalid={Boolean(errors.dept_id) || undefined}>
+          <FieldLabel htmlFor="user-edit-dept">所属部门（可选）</FieldLabel>
+          <Controller
+            control={control}
+            name="dept_id"
+            render={({ field }) => (
+              <Select
+                items={deptItemsMap}
+                value={field.value}
+                onValueChange={(val) => {
+                  if (typeof val === 'string') {
+                    field.onChange(val);
+                  }
+                }}
+                disabled={isPending}
+              >
+                <SelectTrigger id="user-edit-dept" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_DEPT_VALUE}>无所属部门</SelectItem>
+                  {hasDisabledOriginalDept ? (
+                    <SelectItem value={initialDeptId}>{disabledOriginalLabel}</SelectItem>
+                  ) : null}
+                  {flatDepts.map((opt) => (
+                    <SelectItem key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          />
+          <FieldError errors={[errors.dept_id]} />
         </Field>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -419,10 +532,16 @@ function UpdateUserForm({
 
 /**
  * 管理员新建与编辑对话框：
- * 将 TanStack Query useMutation 提升至对话框外层并在提交期间锁定全部关闭入口
- * （ESC / 点击遮罩 / 关闭按钮），即使父组件强制关闭再重开也不会丢失在途提交状态。
+ * 将 TanStack Query useMutation 提升至对话框外层并在提交期间锁定全部关闭入口，
+ * 支持选择启用态部门、清空部门归属以及保留已禁用原部门保存其他资料。
  */
-export function UserFormDialog({ open, editingUser, onOpenChange, onSaved }: UserFormDialogProps) {
+export function UserFormDialog({
+  open,
+  editingUser,
+  deptOptions = [],
+  onOpenChange,
+  onSaved,
+}: UserFormDialogProps) {
   const queryClient = useQueryClient();
 
   const createMutation = useMutation({
@@ -439,20 +558,14 @@ export function UserFormDialog({ open, editingUser, onOpenChange, onSaved }: Use
   const isPending = createMutation.isPending || updateMutation.isPending;
 
   const handleCreate = async (payload: CreateUserPayload) => {
-    if (
-      isPending ||
-      queryClient.isMutating({ mutationKey: CREATE_USER_MUTATION_KEY }) > 0
-    ) {
+    if (isPending || queryClient.isMutating({ mutationKey: CREATE_USER_MUTATION_KEY }) > 0) {
       return undefined;
     }
     return createMutation.mutateAsync(payload);
   };
 
   const handleUpdate = async (id: number | string, payload: UpdateUserPayload) => {
-    if (
-      isPending ||
-      queryClient.isMutating({ mutationKey: UPDATE_USER_MUTATION_KEY }) > 0
-    ) {
+    if (isPending || queryClient.isMutating({ mutationKey: UPDATE_USER_MUTATION_KEY }) > 0) {
       return undefined;
     }
     return updateMutation.mutateAsync({ id, payload });
@@ -466,18 +579,14 @@ export function UserFormDialog({ open, editingUser, onOpenChange, onSaved }: Use
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={handleOpenChange}
-      disablePointerDismissal={isPending}
-    >
+    <Dialog open={open} onOpenChange={handleOpenChange} disablePointerDismissal={isPending}>
       <DialogContent showCloseButton={!isPending} className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{editingUser ? '编辑管理员' : '新建管理员'}</DialogTitle>
           <DialogDescription>
             {editingUser
-              ? '更新管理员基础信息或状态；切换为禁用后将立即吊销该账号全部在线会话。'
-              : '创建新的普通管理员账号，邮箱与电话留空将按 null 存储。'}
+              ? '更新管理员基础信息、归属部门或状态；切换为禁用后将立即吊销该账号全部在线会话。'
+              : '创建新的普通管理员账号，邮箱、电话与部门留空将按 null 存储。'}
           </DialogDescription>
         </DialogHeader>
 
@@ -486,6 +595,7 @@ export function UserFormDialog({ open, editingUser, onOpenChange, onSaved }: Use
             <UpdateUserForm
               key={`edit-${editingUser.id}`}
               editingUser={editingUser}
+              deptOptions={deptOptions}
               isPending={isPending}
               onSubmitPayload={handleUpdate}
               onClose={() => onOpenChange(false)}
@@ -493,7 +603,8 @@ export function UserFormDialog({ open, editingUser, onOpenChange, onSaved }: Use
             />
           ) : (
             <CreateUserForm
-              key="create"
+              key="create-user"
+              deptOptions={deptOptions}
               isPending={isPending}
               onSubmitPayload={handleCreate}
               onClose={() => onOpenChange(false)}

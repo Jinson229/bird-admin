@@ -40,6 +40,7 @@ cd backend
 cp .env.example .env
 composer install
 php webman db:migrate           # 执行数据库迁移（兼容 APP_ENV=local）
+php webman system:init-defaults # 幂等创建默认根部门并自动同步全模块路由权限菜单（可单独执行 system:sync-menus）
 php webman system:init-admin    # 交互式初始化首个超级管理员（隐藏输入密码）
 php start.php start
 ```

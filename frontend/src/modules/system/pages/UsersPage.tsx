@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { MoreHorizontal, Plus, RefreshCw, Search } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
@@ -46,6 +46,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { listSystemDeptOptions } from '../api/depts';
 import {
   deleteSystemUser,
   kickSystemUser,
@@ -55,11 +56,12 @@ import {
 import { ConfirmActionDialog } from '../components/ConfirmActionDialog';
 import { ResetPasswordDialog } from '../components/ResetPasswordDialog';
 import { UserFormDialog } from '../components/UserFormDialog';
-import type {
-  SortDirection,
-  SystemUserRecord,
-  UserListQuery,
-  UserSortField,
+import {
+  flattenDeptTreeOptions,
+  type SortDirection,
+  type SystemUserRecord,
+  type UserListQuery,
+  type UserSortField,
 } from '../types';
 
 type StatusFilterValue = 'all' | '1' | '0';
@@ -113,6 +115,7 @@ export function UsersPage() {
   const [usernameInput, setUsernameInput] = useState('');
   const [nicknameInput, setNicknameInput] = useState('');
   const [statusInput, setStatusInput] = useState<StatusFilterValue>('all');
+  const [deptFilterInput, setDeptFilterInput] = useState<string>('all');
 
   // 实际驱动服务端查询的参数状态
   const [query, setQuery] = useState<UserListQuery>({
@@ -121,6 +124,7 @@ export function UsersPage() {
     username: '',
     nickname: '',
     status: '',
+    dept_id: '',
     sort_by: 'id',
     sort_dir: 'desc',
   });
@@ -136,6 +140,26 @@ export function UsersPage() {
     queryFn: ({ signal }) => listSystemUsers(query, signal),
   });
 
+  // 消费仅需认证即可访问的启用态部门选项树（不依赖 system:dept:list 权限）
+  const deptOptionsQuery = useQuery({
+    queryKey: ['system', 'depts', 'options'] as const,
+    queryFn: ({ signal }) => listSystemDeptOptions(signal),
+    retry: false,
+  });
+
+  const deptOptions = useMemo(
+    () => (Array.isArray(deptOptionsQuery.data) ? deptOptionsQuery.data : []),
+    [deptOptionsQuery.data]
+  );
+  const flatDeptFilterOptions = useMemo(() => flattenDeptTreeOptions(deptOptions), [deptOptions]);
+  const deptFilterItemsMap = useMemo(() => {
+    const map: Record<string, string> = { all: '全部部门' };
+    for (const opt of flatDeptFilterOptions) {
+      map[opt.id] = opt.label;
+    }
+    return map;
+  }, [flatDeptFilterOptions]);
+
   const invalidateUsers = () => {
     void queryClient.invalidateQueries({ queryKey: ['system', 'users'] });
   };
@@ -147,6 +171,7 @@ export function UsersPage() {
       username: usernameInput.trim(),
       nickname: nicknameInput.trim(),
       status: statusInput === 'all' ? '' : statusInput,
+      dept_id: deptFilterInput === 'all' ? '' : deptFilterInput,
     }));
   };
 
@@ -154,12 +179,14 @@ export function UsersPage() {
     setUsernameInput('');
     setNicknameInput('');
     setStatusInput('all');
+    setDeptFilterInput('all');
     setQuery({
       page: 1,
       page_size: 20,
       username: '',
       nickname: '',
       status: '',
+      dept_id: '',
       sort_by: 'id',
       sort_dir: 'desc',
     });
@@ -277,7 +304,7 @@ export function UsersPage() {
 
         <CardContent className="space-y-4">
           <form
-            className="grid grid-cols-1 gap-3 md:grid-cols-6"
+            className="grid grid-cols-1 gap-3 md:grid-cols-7"
             onSubmit={(e) => {
               e.preventDefault();
               handleSearch();
@@ -295,6 +322,27 @@ export function UsersPage() {
               value={nicknameInput}
               onChange={(e) => setNicknameInput(e.target.value)}
             />
+            <Select
+              items={deptFilterItemsMap}
+              value={deptFilterInput}
+              onValueChange={(val) => {
+                if (typeof val === 'string') {
+                  setDeptFilterInput(val);
+                }
+              }}
+            >
+              <SelectTrigger aria-label="按部门筛选" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">全部部门</SelectItem>
+                {flatDeptFilterOptions.map((opt) => (
+                  <SelectItem key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <Select
               items={STATUS_FILTER_ITEMS}
               value={statusInput}
@@ -399,6 +447,7 @@ export function UsersPage() {
                       <TableHead>ID</TableHead>
                       <TableHead>用户名</TableHead>
                       <TableHead>昵称</TableHead>
+                      <TableHead>所属部门</TableHead>
                       <TableHead>联系方式</TableHead>
                       <TableHead>状态</TableHead>
                       <TableHead>最近登录</TableHead>
@@ -416,6 +465,9 @@ export function UsersPage() {
                           </div>
                         </TableCell>
                         <TableCell>{record.nickname}</TableCell>
+                        <TableCell className="text-sm text-muted-foreground">
+                          {record.dept_name ?? '—'}
+                        </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
                           <div>{record.email ?? '-'}</div>
                           <div>{record.phone ?? '-'}</div>
@@ -571,6 +623,7 @@ export function UsersPage() {
       <UserFormDialog
         open={formOpen}
         editingUser={editingUser}
+        deptOptions={deptOptions}
         onOpenChange={(nextOpen) => {
           setFormOpen(nextOpen);
           if (!nextOpen) {

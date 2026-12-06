@@ -272,6 +272,20 @@ final class UserTable extends BaseTable
     }
 
     /**
+     * 在部门删除事务（已持有 sys_dept 排他锁）内对归属该部门的管理员行加共享锁检查，
+     * 与用户绑定时的 sys_dept FOR SHARE -> sys_user 写锁协议协同杜绝悬空 dept_id。
+     */
+    public static function existsByDeptIdForShare(int $deptId): bool
+    {
+        $row = self::query([self::ID])
+            ->where(self::DEPT_ID, $deptId)
+            ->sharedLock()
+            ->first();
+
+        return $row !== null;
+    }
+
+    /**
      * 批量按 ID 查询管理员脱敏摘要，返回以 ID 为键的映射以防止跨模块 N+1 查询。
      *
      * @param list<int> $ids
@@ -324,13 +338,13 @@ final class UserTable extends BaseTable
 
     /**
      * 按主键升序排他锁定全部超级管理员行（无论当前启用还是禁用），
-     * 统一锁顺序防死锁，并在锁内返回权威最新状态供并发启用/禁用/删除保护判定。
+     * 统一锁顺序防死锁，并在锁内返回权威最新状态与当前 dept_id 供并发启用/禁用/编辑/删除保护判定。
      *
-     * @return array<int, array{id: int, status: int, is_super_admin: bool}>
+     * @return array<int, array{id: int, status: int, is_super_admin: bool, dept_id: int|null}>
      */
     public static function lockAllSuperAdminsForUpdate(): array
     {
-        $rows = self::query([self::ID, self::STATUS, self::IS_SUPER_ADMIN])
+        $rows = self::query([self::ID, self::STATUS, self::IS_SUPER_ADMIN, self::DEPT_ID])
             ->where(self::IS_SUPER_ADMIN, 1)
             ->orderBy(self::ID, 'asc')
             ->lockForUpdate()
@@ -347,6 +361,7 @@ final class UserTable extends BaseTable
                 'id' => $id,
                 'status' => (int) ($arr[self::STATUS] ?? UserStatus::DISABLED->value),
                 'is_super_admin' => (bool) ((int) ($arr[self::IS_SUPER_ADMIN] ?? 0)),
+                'dept_id' => isset($arr[self::DEPT_ID]) ? (int) $arr[self::DEPT_ID] : null,
             ];
         }
 

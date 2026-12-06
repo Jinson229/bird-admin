@@ -1,6 +1,7 @@
 import { QueryClient } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/app/providers/AppProviders';
@@ -339,3 +340,305 @@ describe('AuthProvider hydration, retry, epoch race protection, and RouteGuard r
     expect(window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull();
   });
 });
+
+describe('Dynamic multi-level navigation, empty menus semantics, multi-level breadcrumb, and refreshUser()', () => {
+  it('distinguishes explicit empty menus [] from omitted menus undefined in mapBackendAuthUser', () => {
+    const withEmpty = mapBackendAuthUser({
+      id: 1,
+      username: 'admin',
+      is_super_admin: true,
+      permissions: [],
+      dept_id: 2,
+      dept_name: '总公司',
+      menus: [],
+    });
+    expect(withEmpty.menus).toEqual([]);
+    expect(withEmpty.deptName).toBe('总公司');
+
+    const withOmitted = mapBackendAuthUser({
+      id: 1,
+      username: 'admin',
+      is_super_admin: true,
+      permissions: [],
+    });
+    expect(withOmitted.menus).toBeUndefined();
+  });
+
+  it('renders backend multi-level SidebarMenuSub with multi-level breadcrumb and never falls back to static menus on menus: []', async () => {
+    const multiRouteModule: ModuleDefinition = {
+      ...shellTestModule,
+      routes: [
+        ...shellTestModule.routes,
+        { path: '/system/depts', permission: 'system:dept:list', element: <div>Depts Protected Page</div> },
+      ],
+    };
+    const registry = createModuleRegistry([multiRouteModule]);
+
+    // 1. 显式返回多级树形 menus：自动展开所属目录并展示多级面包屑「控制台 > 系统管理 > 部门管理」
+    const { unmount } = render(
+      <AppProviders
+        initialSession={{
+          token: 'dyn-tok',
+          user: {
+            id: '1',
+            username: 'admin',
+            nickname: '总管理员',
+            deptId: '1',
+            deptName: '总公司',
+            permissions: [],
+            isSuperAdmin: true,
+            menus: [
+              {
+                id: '1',
+                code: 'system',
+                type: 1,
+                title: '系统管理',
+                icon: 'Settings',
+                routePath: null,
+                permissionCode: null,
+                sort: 10,
+                children: [
+                  {
+                    id: '2',
+                    code: 'system.depts',
+                    type: 2,
+                    title: '部门管理',
+                    icon: 'NonExistentIconFallback',
+                    routePath: '/system/depts',
+                    permissionCode: 'system:dept:list',
+                    sort: 20,
+                    children: [],
+                  },
+                ],
+              },
+            ],
+          },
+        }}
+      >
+        <MemoryRouter initialEntries={['/system/depts']}>
+          <AppRoutes registry={registry} />
+        </MemoryRouter>
+      </AppProviders>
+    );
+
+    expect(await screen.findByText('Depts Protected Page')).toBeInTheDocument();
+    // 侧边栏主导航包含目录与自动展开的子菜单链接（未知图标安全回退 FolderKanban）
+    const mainNav = screen.getByLabelText('主导航');
+    const deptLink = within(mainNav).getByRole('link', { name: '部门管理' });
+    expect(deptLink).toHaveAttribute('href', '/system/depts');
+    expect(deptLink.querySelector('svg.lucide-folder-kanban')).not.toBeNull();
+    // 顶栏多级面包屑展示 控制台 > 系统管理 > 部门管理
+    const breadcrumb = screen.getByRole('navigation', { name: 'breadcrumb' });
+    expect(breadcrumb).toHaveTextContent('控制台');
+    expect(breadcrumb).toHaveTextContent('系统管理');
+    expect(breadcrumb).toHaveTextContent('部门管理');
+    unmount();
+
+    // 2. 后端显式返回 menus: [] 时仅渲染「控制台」，绝不回退静态菜单「管理员管理」
+    render(
+      <AppProviders
+        initialSession={{
+          token: 'empty-menu-tok',
+          user: {
+            id: '1',
+            username: 'admin',
+            nickname: '总管理员',
+            permissions: ['system:user:list'],
+            isSuperAdmin: true,
+            menus: [],
+          },
+        }}
+      >
+        <MemoryRouter initialEntries={['/']}>
+          <AppRoutes registry={registry} />
+        </MemoryRouter>
+      </AppProviders>
+    );
+
+    const emptyMainNav = await screen.findByLabelText('主导航');
+    expect(within(emptyMainNav).getByRole('link', { name: '控制台' })).toBeInTheDocument();
+    expect(within(emptyMainNav).queryByRole('link', { name: '管理员管理' })).not.toBeInTheDocument();
+  });
+
+  it('protects refreshUser() against out-of-order concurrent responses, clears session on 401, and preserves session on 5xx/network error', async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'refresh-tok');
+
+    let resolveFirst!: (u: AuthUser) => void;
+    let resolveSecond!: (u: AuthUser) => void;
+    let callCount = 0;
+
+    const fetchCurrentUser = vi.fn(async (): Promise<AuthUser> => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise<AuthUser>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      if (callCount === 2) {
+        return new Promise<AuthUser>((resolve) => {
+          resolveSecond = resolve;
+        });
+      }
+      if (callCount === 3) {
+        throw new ApiError('Service Unavailable', 503, 50300, 'req-503');
+      }
+      throw new ApiAuthError('Session expired', 40100, 'req-401');
+    });
+
+    function RefreshProbe() {
+      const { user: activeUser, refreshUser, isAuthenticated } = useAuth();
+      const [lastErr, setLastErr] = useState<string>('');
+      return (
+        <div>
+          <span data-testid="probe-dept">{activeUser?.deptName ?? 'NONE'}</span>
+          <span data-testid="probe-auth">{String(isAuthenticated)}</span>
+          <span data-testid="probe-err">{lastErr}</span>
+          <button
+            type="button"
+            onClick={() => {
+              void refreshUser().catch((err: unknown) => {
+                setLastErr(err instanceof Error ? err.message : 'failed');
+              });
+            }}
+          >
+            Trigger Refresh
+          </button>
+        </div>
+      );
+    }
+
+    const probeModule: ModuleDefinition = {
+      ...shellTestModule,
+      routes: [{ path: '/probe', element: <RefreshProbe /> }],
+    };
+
+    render(
+      <AppProviders
+        initialSession={{
+          token: 'refresh-tok',
+          user: { id: '1', username: 'admin', deptName: '旧部门', permissions: [], isSuperAdmin: true, menus: [] },
+        }}
+        fetchCurrentUser={fetchCurrentUser}
+      >
+        <MemoryRouter initialEntries={['/probe']}>
+          <AppRoutes registry={createModuleRegistry([probeModule])} />
+        </MemoryRouter>
+      </AppProviders>
+    );
+
+    expect(await screen.findByTestId('probe-dept')).toHaveTextContent('旧部门');
+
+    // 连续触发 R1、R2：R2 先返回「最新部门」，R1 迟到返回「过时部门」不得覆盖 R2
+    const triggerBtn = screen.getByRole('button', { name: 'Trigger Refresh' });
+    await user.click(triggerBtn);
+    await user.click(triggerBtn);
+
+    resolveSecond({ id: '1', username: 'admin', deptName: '最新部门', permissions: [], isSuperAdmin: true, menus: [] });
+    await waitFor(() => {
+      expect(screen.getByTestId('probe-dept')).toHaveTextContent('最新部门');
+    });
+
+    resolveFirst({ id: '1', username: 'admin', deptName: '过时部门', permissions: [], isSuperAdmin: true, menus: [] });
+    await waitFor(() => {
+      expect(screen.getByTestId('probe-dept')).toHaveTextContent('最新部门');
+    });
+
+    // 第 3 次刷新遇 503：保留当前已认证状态与本地令牌，仅向上抛错
+    await user.click(triggerBtn);
+    await waitFor(() => {
+      expect(screen.getByTestId('probe-err')).toHaveTextContent('Service Unavailable');
+    });
+    expect(screen.getByTestId('probe-auth')).toHaveTextContent('true');
+    expect(window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBe('refresh-tok');
+
+    // 第 4 次刷新遇 401：自动清理本地令牌并跳回 /login
+    await user.click(triggerBtn);
+    expect(await screen.findByText('Login View')).toBeInTheDocument();
+    expect(window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBeNull();
+  });
+
+  it('ignores stale 401 from an older concurrent refreshUser() R1 after newer R2 already succeeded', async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(AUTH_TOKEN_STORAGE_KEY, 'fresh-tok');
+
+    let rejectFirst!: (err: unknown) => void;
+    let resolveSecond!: (u: AuthUser) => void;
+    let callCount = 0;
+
+    const fetchCurrentUser = vi.fn(async (): Promise<AuthUser> => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise<AuthUser>((_resolve, reject) => {
+          rejectFirst = reject;
+        });
+      }
+      return new Promise<AuthUser>((resolve) => {
+        resolveSecond = resolve;
+      });
+    });
+
+    function Stale401Probe() {
+      const { user: activeUser, refreshUser, isAuthenticated } = useAuth();
+      const [caughtCount, setCaughtCount] = useState(0);
+      return (
+        <div>
+          <span data-testid="stale401-dept">{activeUser?.deptName ?? 'NONE'}</span>
+          <span data-testid="stale401-auth">{String(isAuthenticated)}</span>
+          <span data-testid="stale401-caught">{String(caughtCount)}</span>
+          <button
+            type="button"
+            onClick={() => {
+              void refreshUser().catch(() => {
+                setCaughtCount((prev) => prev + 1);
+              });
+            }}
+          >
+            Refresh Now
+          </button>
+        </div>
+      );
+    }
+
+    const probeModule: ModuleDefinition = {
+      ...shellTestModule,
+      routes: [{ path: '/stale401', element: <Stale401Probe /> }],
+    };
+
+    render(
+      <AppProviders
+        initialSession={{
+          token: 'fresh-tok',
+          user: { id: '1', username: 'admin', deptName: '旧部门', permissions: [], isSuperAdmin: true, menus: [] },
+        }}
+        fetchCurrentUser={fetchCurrentUser}
+      >
+        <MemoryRouter initialEntries={['/stale401']}>
+          <AppRoutes registry={createModuleRegistry([probeModule])} />
+        </MemoryRouter>
+      </AppProviders>
+    );
+
+    const btn = await screen.findByRole('button', { name: 'Refresh Now' });
+    await user.click(btn); // R1 (seq=1)
+    await user.click(btn); // R2 (seq=2)
+
+    // R2 先返回成功
+    resolveSecond({ id: '1', username: 'admin', deptName: '最新部门', permissions: [], isSuperAdmin: true, menus: [] });
+    await waitFor(() => {
+      expect(screen.getByTestId('stale401-dept')).toHaveTextContent('最新部门');
+    });
+
+    // R1 迟到返回 401：绝不可清除当前有效会话或跳去登录页
+    rejectFirst(new ApiAuthError('Stale 401 from R1', 40100, 'req-stale-401'));
+    await waitFor(() => {
+      expect(screen.getByTestId('stale401-caught')).toHaveTextContent('1');
+    });
+
+    expect(screen.getByTestId('stale401-auth')).toHaveTextContent('true');
+    expect(screen.getByTestId('stale401-dept')).toHaveTextContent('最新部门');
+    expect(screen.queryByText('Login View')).not.toBeInTheDocument();
+    expect(window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBe('fresh-tok');
+  });
+});
+

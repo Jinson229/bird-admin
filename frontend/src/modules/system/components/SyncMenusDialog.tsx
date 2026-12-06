@@ -1,0 +1,142 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { AlertCircle } from 'lucide-react';
+import { useState } from 'react';
+import { toast } from 'sonner';
+import { ApiError } from '@/common/http/errors';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field';
+import { Spinner } from '@/components/ui/spinner';
+import { Switch } from '@/components/ui/switch';
+import { syncSystemMenus } from '../api/menus';
+import type { SyncMenusPayload, SyncMenusResult } from '../types';
+
+const SYNC_MENUS_MUTATION_KEY = ['system', 'menus', 'sync'] as const;
+
+export interface SyncMenusDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSynced: (result: SyncMenusResult) => void;
+}
+
+/**
+ * 后台一键生成/同步模块路由权限菜单确认弹窗：
+ * - 外层持有 useMutation 并锁定提交期间所有关闭入口，防止连点重复同步；
+ * - 默认仅增量创建缺失菜单并同步技术绑定字段，保留后台自定义标题/图标/排序/显隐；
+ * - 提供可选重置开关（对应 CLI --reset），按需将展示属性、层级与启用状态恢复为模块清单默认值。
+ */
+export function SyncMenusDialog({ open, onOpenChange, onSynced }: SyncMenusDialogProps) {
+  const queryClient = useQueryClient();
+  const [resetDisplayMeta, setResetDisplayMeta] = useState(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  const syncMutation = useMutation({
+    mutationKey: SYNC_MENUS_MUTATION_KEY,
+    mutationFn: (payload: SyncMenusPayload) => syncSystemMenus(payload),
+  });
+
+  const isPending = syncMutation.isPending;
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && isPending) {
+      return;
+    }
+    if (!nextOpen) {
+      setSyncError(null);
+      setResetDisplayMeta(false);
+    }
+    onOpenChange(nextOpen);
+  };
+
+  const handleConfirm = async () => {
+    if (isPending || queryClient.isMutating({ mutationKey: SYNC_MENUS_MUTATION_KEY }) > 0) {
+      return;
+    }
+
+    setSyncError(null);
+    try {
+      const result = await syncMutation.mutateAsync({ reset: resetDisplayMeta });
+      toast.success(
+        `菜单同步完成：新增 ${String(result.created)} 项，更新 ${String(result.updated)} 项，跳过 ${String(result.skipped)} 项`
+      );
+      setSyncError(null);
+      setResetDisplayMeta(false);
+      onSynced(result);
+      onOpenChange(false);
+    } catch (err: unknown) {
+      if (err instanceof ApiError) {
+        setSyncError(err.message || '菜单同步失败，请检查菜单树结构后重试。');
+        return;
+      }
+      setSyncError('网络异常，菜单同步失败，请稍后重试。');
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={handleOpenChange} disablePointerDismissal={isPending}>
+      <DialogContent showCloseButton={!isPending} className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>一键同步模块菜单</DialogTitle>
+          <DialogDescription>
+            从后端所有已注册模块的显式菜单与权限清单自动生成缺失节点并同步路由/权限绑定，无需手工录入。
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          {syncError ? (
+            <Alert variant="destructive">
+              <AlertCircle aria-hidden="true" />
+              <AlertDescription>{syncError}</AlertDescription>
+            </Alert>
+          ) : null}
+
+          <Field className="rounded-lg border p-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="space-y-1">
+                <FieldLabel htmlFor="sync-menus-reset-switch">同时重置自定义展示属性</FieldLabel>
+                <FieldDescription>
+                  默认关闭：保留后台已修改的标题、图标、排序、显隐与层级；开启后将一并恢复为模块清单默认值并重新启用。
+                </FieldDescription>
+              </div>
+              <Switch
+                id="sync-menus-reset-switch"
+                checked={resetDisplayMeta}
+                onCheckedChange={(checked) => setResetDisplayMeta(checked)}
+                disabled={isPending}
+              />
+            </div>
+          </Field>
+        </div>
+
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={isPending}
+            onClick={() => handleOpenChange(false)}
+          >
+            取消
+          </Button>
+          <Button type="button" disabled={isPending} onClick={() => void handleConfirm()}>
+            {isPending ? (
+              <>
+                <Spinner aria-hidden="true" />
+                同步中...
+              </>
+            ) : (
+              '开始同步'
+            )}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

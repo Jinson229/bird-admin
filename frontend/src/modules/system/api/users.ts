@@ -26,6 +26,12 @@ export async function listSystemUsers(
   if (query.status === '0' || query.status === '1') {
     params.set('status', query.status);
   }
+  if (query.dept_id && query.dept_id.trim() !== '' && query.dept_id !== 'all') {
+    params.set('dept_id', query.dept_id.trim());
+    if (query.include_children === false) {
+      params.set('include_children', '0');
+    }
+  }
   if (query.sort_by) {
     params.set('sort_by', query.sort_by);
   }

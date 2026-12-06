@@ -1,6 +1,7 @@
 import { Route, Routes } from 'react-router';
 import { RouteGuard } from '@/common/auth/RouteGuard';
 import { EmptyView } from '@/common/components/StateViews';
+import { ModuleRegistryProvider } from '@/common/module/ModuleRegistryContext';
 import type { ModuleRegistry } from '@/common/module/types';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { AdminLayout } from './layouts/AdminLayout';
@@ -31,39 +32,41 @@ function DashboardOverview({ moduleCount }: { moduleCount: number }) {
  */
 export function AppRoutes({ registry }: AppRoutesProps) {
   return (
-    <Routes>
-      {registry.publicRoutes.map((route) => (
-        <Route key={route.path} path={route.path} element={route.element} />
-      ))}
-
-      <Route
-        path="/"
-        element={
-          <RouteGuard requireAuth>
-            <AdminLayout registry={registry} />
-          </RouteGuard>
-        }
-      >
-        <Route index element={<DashboardOverview moduleCount={registry.modules.length} />} />
-        {registry.routes.map((route) => (
-          <Route
-            key={route.path}
-            path={route.path.replace(/^\/+/, '')}
-            element={
-              <RouteGuard
-                requireAuth={route.requireAuth ?? true}
-                permission={route.permission}
-              >
-                {route.element}
-              </RouteGuard>
-            }
-          />
+    <ModuleRegistryProvider registry={registry}>
+      <Routes>
+        {registry.publicRoutes.map((route) => (
+          <Route key={route.path} path={route.path} element={route.element} />
         ))}
+
         <Route
-          path="*"
-          element={<EmptyView title="404 页面不存在" description="请检查访问路径或从左侧菜单进入。" />}
-        />
-      </Route>
-    </Routes>
+          path="/"
+          element={
+            <RouteGuard requireAuth>
+              <AdminLayout registry={registry} />
+            </RouteGuard>
+          }
+        >
+          <Route index element={<DashboardOverview moduleCount={registry.modules.length} />} />
+          {registry.routes.map((route) => (
+            <Route
+              key={route.path}
+              path={route.path.replace(/^\/+/, '')}
+              element={
+                <RouteGuard
+                  requireAuth={route.requireAuth ?? true}
+                  permission={route.permission}
+                >
+                  {route.element}
+                </RouteGuard>
+              }
+            />
+          ))}
+          <Route
+            path="*"
+            element={<EmptyView title="404 页面不存在" description="请检查访问路径或从左侧菜单进入。" />}
+          />
+        </Route>
+      </Routes>
+    </ModuleRegistryProvider>
   );
 }

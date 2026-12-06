@@ -269,3 +269,326 @@ test('ModuleRegistry loads valid module commands in topological order and reject
         ]);
     })->toThrow(ModuleConfigException::class, 'Duplicate command name "demo:ping"');
 });
+
+test('ModuleRegistry validates menus in parent-child topological order and exposes permissionOptions', function (): void {
+    $registry = new ModuleRegistry();
+    $registry->loadRawManifests([
+        [
+            'source' => 'order/module.php',
+            'manifest' => [
+                'name' => 'order',
+                'layer' => 'business',
+                'requires' => ['system'],
+                'routes' => null,
+                'permissions' => ['order:item:list', 'order:item:create'],
+                'listeners' => [],
+                'menus' => [
+                    [
+                        'code' => 'order.items.create',
+                        'parent_code' => 'order.items',
+                        'type' => ModuleRegistry::MENU_TYPE_BUTTON,
+                        'title' => '新建订单',
+                        'permission_code' => 'order:item:create',
+                        'sort' => 10,
+                    ],
+                    [
+                        'code' => 'order.items',
+                        'parent_code' => 'system',
+                        'type' => ModuleRegistry::MENU_TYPE_MENU,
+                        'title' => '订单管理',
+                        'icon' => 'ClipboardList',
+                        'route_path' => '/order/items',
+                        'permission_code' => 'system:user:list',
+                        'sort' => 20,
+                    ],
+                ],
+            ],
+        ],
+        [
+            'source' => 'system/module.php',
+            'manifest' => [
+                'name' => 'system',
+                'layer' => 'core',
+                'requires' => [],
+                'routes' => null,
+                'permissions' => ['system:user:list'],
+                'listeners' => [],
+                'menus' => [
+                    [
+                        'code' => 'system',
+                        'parent_code' => null,
+                        'type' => ModuleRegistry::MENU_TYPE_DIRECTORY,
+                        'title' => '系统管理',
+                        'icon' => 'Settings',
+                        'sort' => 10,
+                    ],
+                ],
+            ],
+        ],
+    ]);
+
+    $codes = array_map(static fn(array $m): string => $m['code'], $registry->menus());
+    expect($codes)->toBe(['system', 'order.items', 'order.items.create'])
+        ->and($registry->menus()[2]['visible'])->toBeFalse()
+        ->and($registry->hasPermissionCode('system:user:list'))->toBeTrue()
+        ->and($registry->hasPermissionCode('unknown:res:act'))->toBeFalse()
+        ->and($registry->permissionOptions())->toBe([
+            ['code' => 'system:user:list', 'module' => 'system'],
+            ['code' => 'order:item:list', 'module' => 'order'],
+            ['code' => 'order:item:create', 'module' => 'order'],
+        ]);
+});
+
+test('ModuleRegistry rejects invalid menu declarations, type matrix violations, cycles, and out-of-scope permissions', function (): void {
+    // 1. 重复 menu code
+    expect(static function (): void {
+        $reg = new ModuleRegistry();
+        $reg->loadRawManifests([
+            [
+                'source' => 'a/module.php',
+                'manifest' => [
+                    'name' => 'alpha',
+                    'layer' => 'core',
+                    'requires' => [],
+                    'routes' => null,
+                    'permissions' => [],
+                    'listeners' => [],
+                    'menus' => [['code' => 'shared.dir', 'parent_code' => null, 'type' => 1, 'title' => 'A']],
+                ],
+            ],
+            [
+                'source' => 'b/module.php',
+                'manifest' => [
+                    'name' => 'beta',
+                    'layer' => 'core',
+                    'requires' => [],
+                    'routes' => null,
+                    'permissions' => [],
+                    'listeners' => [],
+                    'menus' => [['code' => 'shared.dir', 'parent_code' => null, 'type' => 1, 'title' => 'B']],
+                ],
+            ],
+        ]);
+    })->toThrow(ModuleConfigException::class, 'Duplicate menu code');
+
+    // 2. 目录声明 permission_code 被拒
+    expect(static function (): void {
+        $reg = new ModuleRegistry();
+        $reg->loadRawManifests([
+            [
+                'source' => 'a/module.php',
+                'manifest' => [
+                    'name' => 'alpha',
+                    'layer' => 'core',
+                    'requires' => [],
+                    'routes' => null,
+                    'permissions' => ['alpha:item:list'],
+                    'listeners' => [],
+                    'menus' => [['code' => 'alpha.dir', 'parent_code' => null, 'type' => 1, 'title' => '目录', 'permission_code' => 'alpha:item:list']],
+                ],
+            ],
+        ]);
+    })->toThrow(ModuleConfigException::class, 'must not declare permission_code');
+
+    // 3. 按钮作根节点、按钮挂目录下、页面菜单挂页面菜单下均被拒
+    expect(static function (): void {
+        $reg = new ModuleRegistry();
+        $reg->loadRawManifests([
+            [
+                'source' => 'a/module.php',
+                'manifest' => [
+                    'name' => 'alpha',
+                    'layer' => 'core',
+                    'requires' => [],
+                    'routes' => null,
+                    'permissions' => ['alpha:item:create'],
+                    'listeners' => [],
+                    'menus' => [['code' => 'alpha.btn', 'parent_code' => null, 'type' => 3, 'title' => '按钮', 'permission_code' => 'alpha:item:create']],
+                ],
+            ],
+        ]);
+    })->toThrow(ModuleConfigException::class, 'violates parent-child type matrix');
+
+    expect(static function (): void {
+        $reg = new ModuleRegistry();
+        $reg->loadRawManifests([
+            [
+                'source' => 'a/module.php',
+                'manifest' => [
+                    'name' => 'alpha',
+                    'layer' => 'core',
+                    'requires' => [],
+                    'routes' => null,
+                    'permissions' => ['alpha:item:create'],
+                    'listeners' => [],
+                    'menus' => [
+                        ['code' => 'alpha.dir', 'parent_code' => null, 'type' => 1, 'title' => '目录'],
+                        ['code' => 'alpha.btn', 'parent_code' => 'alpha.dir', 'type' => 3, 'title' => '按钮', 'permission_code' => 'alpha:item:create'],
+                    ],
+                ],
+            ],
+        ]);
+    })->toThrow(ModuleConfigException::class, 'violates parent-child type matrix');
+
+    expect(static function (): void {
+        $reg = new ModuleRegistry();
+        $reg->loadRawManifests([
+            [
+                'source' => 'a/module.php',
+                'manifest' => [
+                    'name' => 'alpha',
+                    'layer' => 'core',
+                    'requires' => [],
+                    'routes' => null,
+                    'permissions' => [],
+                    'listeners' => [],
+                    'menus' => [
+                        ['code' => 'alpha.page1', 'parent_code' => null, 'type' => 2, 'title' => '页面1', 'route_path' => '/a/1'],
+                        ['code' => 'alpha.page2', 'parent_code' => 'alpha.page1', 'type' => 2, 'title' => '页面2', 'route_path' => '/a/2'],
+                    ],
+                ],
+            ],
+        ]);
+    })->toThrow(ModuleConfigException::class, 'violates parent-child type matrix');
+
+    // 4. 目录 parent_code 成环被拒
+    expect(static function (): void {
+        $reg = new ModuleRegistry();
+        $reg->loadRawManifests([
+            [
+                'source' => 'a/module.php',
+                'manifest' => [
+                    'name' => 'alpha',
+                    'layer' => 'core',
+                    'requires' => [],
+                    'routes' => null,
+                    'permissions' => [],
+                    'listeners' => [],
+                    'menus' => [
+                        ['code' => 'dir.a', 'parent_code' => 'dir.b', 'type' => 1, 'title' => 'A'],
+                        ['code' => 'dir.b', 'parent_code' => 'dir.a', 'type' => 1, 'title' => 'B'],
+                    ],
+                ],
+            ],
+        ]);
+    })->toThrow(ModuleConfigException::class, 'Circular menu parent_code');
+
+    // 5. 菜单引用未声明权限码或非白名单图标被拒
+    expect(static function (): void {
+        $reg = new ModuleRegistry();
+        $reg->loadRawManifests([
+            [
+                'source' => 'a/module.php',
+                'manifest' => [
+                    'name' => 'alpha',
+                    'layer' => 'core',
+                    'requires' => [],
+                    'routes' => null,
+                    'permissions' => ['alpha:item:list'],
+                    'listeners' => [],
+                    'menus' => [
+                        ['code' => 'alpha.page', 'parent_code' => null, 'type' => 2, 'title' => '页', 'route_path' => '/a', 'permission_code' => 'alpha:item:missing'],
+                    ],
+                ],
+            ],
+        ]);
+    })->toThrow(ModuleConfigException::class, 'undeclared or out-of-scope permission');
+
+    expect(static function (): void {
+        $reg = new ModuleRegistry();
+        $reg->loadRawManifests([
+            [
+                'source' => 'a/module.php',
+                'manifest' => [
+                    'name' => 'alpha',
+                    'layer' => 'core',
+                    'requires' => [],
+                    'routes' => null,
+                    'permissions' => [],
+                    'listeners' => [],
+                    'menus' => [
+                        ['code' => 'alpha.dir', 'parent_code' => null, 'type' => 1, 'title' => '目录', 'icon' => 'UnknownIcon'],
+                    ],
+                ],
+            ],
+        ]);
+    })->toThrow(ModuleConfigException::class, 'disallowed icon');
+
+    // 6. 拒绝含反斜杠的伪站内路径（/\example.com 可被浏览器解析为站外地址）
+    expect(ModuleRegistry::isValidRelativeRoutePath('/\\example.com'))->toBeFalse()
+        ->and(ModuleRegistry::isValidRelativeRoutePath('/system\\users'))->toBeFalse()
+        ->and(static function (): void {
+            $reg = new ModuleRegistry();
+            $reg->loadRawManifests([
+                [
+                    'source' => 'a/module.php',
+                    'manifest' => [
+                        'name' => 'alpha',
+                        'layer' => 'core',
+                        'requires' => [],
+                        'routes' => null,
+                        'permissions' => [],
+                        'listeners' => [],
+                        'menus' => [
+                            ['code' => 'alpha.evil', 'parent_code' => null, 'type' => 2, 'title' => '反斜杠路径', 'route_path' => '/\\example.com'],
+                        ],
+                    ],
+                ],
+            ]);
+        })->toThrow(ModuleConfigException::class, 'valid relative route_path');
+});
+
+test('ModuleRegistry enforces route permission ownership strictly within declaring module', function (): void {
+    $routeFileA = __FILE__;
+    $routeFileB = dirname(__DIR__, 2) . '/Pest.php';
+
+    $registry = new ModuleRegistry();
+    $registry->loadRawManifests([
+        [
+            'source' => 'core/module.php',
+            'manifest' => [
+                'name' => 'core_mod',
+                'layer' => 'core',
+                'requires' => [],
+                'routes' => $routeFileA,
+                'permissions' => ['core:item:list'],
+                'listeners' => [],
+            ],
+        ],
+        [
+            'source' => 'biz/module.php',
+            'manifest' => [
+                'name' => 'biz_mod',
+                'layer' => 'business',
+                'requires' => ['core_mod'],
+                'routes' => $routeFileB,
+                'permissions' => ['biz:item:list'],
+                'listeners' => [],
+            ],
+        ],
+    ]);
+
+    // 路由引用其他模块（即使是依赖模块）的权限码必须被拒
+    expect(static function () use ($registry, $routeFileA): void {
+        $registry->registerRoutes(static function (string $file) use ($routeFileA): array {
+            if ($file === $routeFileA) {
+                return [['method' => 'GET', 'path' => '/api/v1/core/items', 'permission' => 'core:item:list']];
+            }
+
+            return [['method' => 'GET', 'path' => '/api/v1/biz/items', 'permission' => 'core:item:list']];
+        });
+    })->toThrow(ModuleConfigException::class, 'not declared in module "biz_mod" permissions');
+
+    // 路由引用本模块自身权限码及仅认证/公开路由通过
+    $registry->registerRoutes(static function (string $file) use ($routeFileA): array {
+        if ($file === $routeFileA) {
+            return [['method' => 'GET', 'path' => '/api/v1/core/items', 'permission' => 'core:item:list']];
+        }
+
+        return [
+            ['method' => 'GET', 'path' => '/api/v1/biz/items', 'permission' => 'biz:item:list'],
+            ['method' => 'GET', 'path' => '/api/v1/biz/options', 'permission' => null],
+        ];
+    });
+    expect(true)->toBeTrue();
+});

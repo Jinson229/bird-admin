@@ -9,6 +9,7 @@ export interface SystemUserRecord {
   email: string | null;
   phone: string | null;
   dept_id: number | string | null;
+  dept_name?: string | null;
   status: number;
   is_super_admin: boolean;
   remark: string;
@@ -40,6 +41,8 @@ export interface UserListQuery {
   username?: string;
   nickname?: string;
   status?: '' | '0' | '1';
+  dept_id?: string;
+  include_children?: boolean;
   sort_by?: UserSortField;
   sort_dir?: SortDirection;
 }
@@ -48,6 +51,7 @@ export interface CreateUserPayload {
   username: string;
   password: string;
   nickname: string;
+  dept_id: string | null;
   email: string | null;
   phone: string | null;
   remark: string;
@@ -57,6 +61,7 @@ export interface CreateUserPayload {
 export interface UpdateUserPayload {
   nickname: string;
   status: number;
+  dept_id?: string | null;
   email: string | null;
   phone: string | null;
   remark: string;
@@ -73,8 +78,113 @@ export interface ChangePasswordPayload {
   new_password_confirmation: string;
 }
 
+/** 组织部门树节点（对应 GET /api/v1/system/depts）。 */
+export interface DeptTreeNode {
+  id: number | string;
+  parent_id: number | string | null;
+  ancestors: string;
+  name: string;
+  sort: number;
+  status: number;
+  remark: string;
+  created_at: string | null;
+  updated_at: string | null;
+  children: readonly DeptTreeNode[];
+}
+
+/** 启用态部门最小选项树节点（对应 GET /api/v1/system/depts/options）。 */
+export interface DeptOptionNode {
+  id: number | string;
+  parent_id: number | string | null;
+  name: string;
+  sort: number;
+  children: readonly DeptOptionNode[];
+}
+
+export interface DeptListQuery {
+  name?: string;
+  status?: '' | '0' | '1';
+}
+
+export interface SaveDeptPayload {
+  name: string;
+  parent_id: string | null;
+  sort: number;
+  status: number;
+  remark: string;
+}
+
+export type MenuNodeType = 1 | 2 | 3;
+
+/** 动态菜单树节点（对应 GET /api/v1/system/menus）。 */
+export interface MenuTreeNode {
+  id: number | string;
+  parent_id: number | string | null;
+  code: string;
+  type: MenuNodeType;
+  title: string;
+  icon: string | null;
+  route_path: string | null;
+  permission_code: string | null;
+  sort: number;
+  visible: boolean;
+  status: number;
+  created_at: string | null;
+  updated_at: string | null;
+  children: readonly MenuTreeNode[];
+}
+
+export interface MenuPermissionOption {
+  code: string;
+  module: string;
+}
+
+export interface MenuListQuery {
+  title?: string;
+  status?: '' | '0' | '1';
+  type?: '' | '1' | '2' | '3';
+}
+
+export interface CreateMenuPayload {
+  code: string;
+  parent_id: string | null;
+  type: MenuNodeType;
+  title: string;
+  icon: string | null;
+  route_path: string | null;
+  permission_code: string | null;
+  sort: number;
+  visible: boolean;
+  status: number;
+}
+
+export interface UpdateMenuPayload {
+  parent_id: string | null;
+  type: MenuNodeType;
+  title: string;
+  icon: string | null;
+  route_path: string | null;
+  permission_code: string | null;
+  sort: number;
+  visible: boolean;
+  status: number;
+}
+
+export interface SyncMenusPayload {
+  reset?: boolean;
+}
+
+export interface SyncMenusResult {
+  created: number;
+  updated: number;
+  skipped: number;
+  reset: boolean;
+}
+
 export const USERNAME_PATTERN = /^[A-Za-z0-9_-]{3,64}$/;
 export const PHONE_PATTERN = /^[0-9+\-\s]{6,32}$/;
+export const MENU_CODE_PATTERN = /^[a-z0-9._-]{2,64}$/;
+export const PERMISSION_CODE_PATTERN = /^[a-z0-9_-]+:[a-z0-9_-]+:[a-z0-9_-]+$/;
 
 export const loginFormSchema = z.object({
   username: z.string().trim().min(1, '请输入用户名').max(64, '用户名不能超过 64 个字符'),
@@ -105,6 +215,7 @@ export const createUserFormSchema = z.object({
     .regex(USERNAME_PATTERN, '用户名需为 3-64 位字母、数字、下划线或短横线'),
   password: z.string().min(8, '密码至少 8 位').max(64, '密码不能超过 64 位'),
   nickname: z.string().trim().min(1, '请输入昵称').max(64, '昵称不能超过 64 个字符'),
+  dept_id: z.string(),
   email: z
     .string()
     .trim()
@@ -124,6 +235,7 @@ export type CreateUserFormValues = z.infer<typeof createUserFormSchema>;
 
 export const updateUserFormSchema = z.object({
   nickname: z.string().trim().min(1, '请输入昵称').max(64, '昵称不能超过 64 个字符'),
+  dept_id: z.string(),
   email: z
     .string()
     .trim()
@@ -152,8 +264,173 @@ export const resetPasswordFormSchema = z
   });
 export type ResetPasswordFormValues = z.infer<typeof resetPasswordFormSchema>;
 
+export const deptFormSchema = z.object({
+  name: z.string().trim().min(1, '请输入部门名称').max(64, '部门名称不能超过 64 个字符'),
+  parent_id: z.string(),
+  sort: z
+    .string()
+    .trim()
+    .refine((val) => /^\d+$/.test(val) && Number(val) >= 0 && Number(val) <= 99999, {
+      message: '排序号需为 0 至 99999 的整数',
+    }),
+  status: z.enum(['0', '1']),
+  remark: z.string().trim().max(255, '备注不能超过 255 个字符'),
+});
+export type DeptFormValues = z.infer<typeof deptFormSchema>;
+
+export const menuFormSchema = z
+  .object({
+    code: z
+      .string()
+      .trim()
+      .regex(MENU_CODE_PATTERN, '菜单编码需为 2-64 位小写字母、数字、点、下划线或短横线'),
+    parent_id: z.string(),
+    type: z.enum(['1', '2', '3']),
+    title: z.string().trim().min(1, '请输入菜单标题').max(64, '标题不能超过 64 个字符'),
+    icon: z.string(),
+    route_path: z.string().trim().max(128, '路由路径不能超过 128 个字符'),
+    permission_code: z.string().trim().max(128, '权限码不能超过 128 个字符'),
+    sort: z
+      .string()
+      .trim()
+      .refine((val) => /^\d+$/.test(val) && Number(val) >= 0 && Number(val) <= 99999, {
+        message: '排序号需为 0 至 99999 的整数',
+      }),
+    visible: z.boolean(),
+    status: z.enum(['0', '1']),
+  })
+  .superRefine((data, ctx) => {
+    if (data.type === '2') {
+      const path = data.route_path.trim();
+      if (
+        path === '' ||
+        !path.startsWith('/') ||
+        path.startsWith('//') ||
+        path.includes('\\') ||
+        path.includes('..') ||
+        /\s/.test(path)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['route_path'],
+          message: '页面菜单必须填写以单斜杠 "/" 开头的合法站内路径（不得含反斜杠或相对跳转）',
+        });
+      }
+      if (data.permission_code !== '' && !PERMISSION_CODE_PATTERN.test(data.permission_code)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['permission_code'],
+          message: '权限码格式需为 <module>:<resource>:<action>',
+        });
+      }
+    } else if (data.type === '3') {
+      if (data.parent_id === '' || data.parent_id === 'none') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['parent_id'],
+          message: '按钮节点必须挂载在页面菜单下',
+        });
+      }
+      if (!PERMISSION_CODE_PATTERN.test(data.permission_code)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['permission_code'],
+          message: '按钮节点必须绑定合法权限码（<module>:<resource>:<action>）',
+        });
+      }
+    }
+  });
+export type MenuFormValues = z.infer<typeof menuFormSchema>;
+
 /** 将表单空字符串显式转为 null，确保提交后端不混用空串与 null。 */
 export function emptyStringToNull(value: string): string | null {
   const trimmed = value.trim();
   return trimmed === '' ? null : trimmed;
+}
+
+export interface FlattenedTreeOption {
+  id: string;
+  label: string;
+  depth: number;
+  disabled?: boolean;
+}
+
+/** 收集树节点自身及全部子孙 ID 集合（用于编辑父节点时禁用自身与子孙防选成环）。 */
+export function collectSelfAndDescendantIds<
+  T extends { id: number | string; children: readonly T[] },
+>(nodes: readonly T[], targetId: string): Set<string> {
+  const result = new Set<string>();
+
+  function collectAll(node: T): void {
+    result.add(String(node.id));
+    for (const child of node.children) {
+      collectAll(child);
+    }
+  }
+
+  function search(list: readonly T[]): boolean {
+    for (const node of list) {
+      if (String(node.id) === targetId) {
+        collectAll(node);
+        return true;
+      }
+      if (search(node.children)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  search(nodes);
+  return result;
+}
+
+/** 扁平化部门树为带缩进前缀的下拉选项列表。 */
+export function flattenDeptTreeOptions<
+  T extends { id: number | string; name: string; status?: number; children: readonly T[] },
+>(nodes: readonly T[], disabledIds?: ReadonlySet<string>, depth = 0): FlattenedTreeOption[] {
+  if (!Array.isArray(nodes)) {
+    return [];
+  }
+  const result: FlattenedTreeOption[] = [];
+  for (const node of nodes) {
+    const id = String(node.id);
+    const prefix = depth > 0 ? `${'— '.repeat(depth)}` : '';
+    const suffix = node.status === 0 ? ' (已禁用)' : '';
+    result.push({
+      id,
+      label: `${prefix}${node.name}${suffix}`,
+      depth,
+      disabled: disabledIds?.has(id) ?? false,
+    });
+    result.push(...flattenDeptTreeOptions(node.children, disabledIds, depth + 1));
+  }
+  return result;
+}
+
+/** 扁平化菜单树为按目标节点类型过滤的父节点选项（目录/菜单仅可选目录，按钮仅可选页面菜单）。 */
+export function flattenMenuParentOptions(
+  nodes: readonly MenuTreeNode[],
+  targetType: '1' | '2' | '3',
+  disabledIds?: ReadonlySet<string>,
+  depth = 0
+): FlattenedTreeOption[] {
+  const result: FlattenedTreeOption[] = [];
+  const allowedParentType: MenuNodeType = targetType === '3' ? 2 : 1;
+
+  for (const node of nodes) {
+    const id = String(node.id);
+    if (node.type === allowedParentType) {
+      const prefix = depth > 0 ? `${'— '.repeat(depth)}` : '';
+      result.push({
+        id,
+        label: `${prefix}${node.title} (${node.code})`,
+        depth,
+        disabled: disabledIds?.has(id) ?? false,
+      });
+    }
+    result.push(...flattenMenuParentOptions(node.children, targetType, disabledIds, depth + 1));
+  }
+
+  return result;
 }
