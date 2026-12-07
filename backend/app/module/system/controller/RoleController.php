@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\module\system\controller;
 
+use app\common\audit\AuditLog;
 use app\common\auth\AuthContext;
 use app\common\exception\AuthException;
 use app\common\http\JsonResponder;
@@ -49,11 +50,12 @@ final class RoleController
         return JsonResponder::success($this->resolveService()->listGrantOptions(self::requireAuthContext()));
     }
 
-    public function show(Request $request, int|string $id): Response
+    public function show(Request $request, int $id): Response
     {
-        return JsonResponder::success($this->resolveService()->detail((int) $id));
+        return JsonResponder::success($this->resolveService()->detail($id));
     }
 
+    #[AuditLog('新建角色')]
     public function store(Request $request): Response
     {
         $actor = self::requireAuthContext();
@@ -64,20 +66,22 @@ final class RoleController
         return JsonResponder::success($this->resolveService()->create($actor, $body));
     }
 
-    public function update(Request $request, int|string $id): Response
+    #[AuditLog('编辑角色')]
+    public function update(Request $request, int $id): Response
     {
         $actor = self::requireAuthContext();
         $post = $request->post();
         /** @var array<string, mixed> $body */
         $body = is_array($post) ? $post : [];
 
-        return JsonResponder::success($this->resolveService()->update($actor, (int) $id, $body));
+        return JsonResponder::success($this->resolveService()->update($actor, $id, $body));
     }
 
-    public function destroy(Request $request, int|string $id): Response
+    #[AuditLog('删除角色')]
+    public function destroy(Request $request, int $id): Response
     {
         $actor = self::requireAuthContext();
-        $this->resolveService()->delete($actor, (int) $id);
+        $this->resolveService()->delete($actor, $id);
 
         return JsonResponder::success(null, 'Role deleted');
     }

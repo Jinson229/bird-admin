@@ -60,3 +60,31 @@ test('SensitiveDataProcessor redacts nested sensitive fields and injects X-Reque
             'request_id' => 'req-log-trace-001',
         ]);
 });
+
+test('SensitiveDataProcessor::redact masks nested personal sensitive fields and custom extra fields', function (): void {
+    $redacted = SensitiveDataProcessor::redact([
+        'username' => 'bob',
+        'email' => 'bob@example.com',
+        'phone' => '13800138000',
+        'profile' => [
+            'mobile' => '+86 13900001111',
+            'id_card' => '110101199001011234',
+            'bank_card' => '6222021234567890',
+            'custom_pin' => '9999',
+            'nickname' => 'Bob',
+        ],
+    ], ['custom_pin']);
+
+    expect($redacted)->toBe([
+        'username' => 'bob',
+        'email' => '***',
+        'phone' => '***',
+        'profile' => [
+            'mobile' => '***',
+            'id_card' => '***',
+            'bank_card' => '***',
+            'custom_pin' => '***',
+            'nickname' => 'Bob',
+        ],
+    ]);
+});

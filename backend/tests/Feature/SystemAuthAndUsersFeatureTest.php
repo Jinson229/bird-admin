@@ -382,7 +382,7 @@ test('all 11 system auth and user management routes register explicitly and sati
         buildSystemRequest('GET', '/api/v1/system/users/' . $createdId, null, ['Authorization' => 'Bearer ' . $superToken]),
         $routes['system.users.show'],
         $middlewares,
-        static fn(Request $r): Response => $userController->show($r, (string) $createdId)
+        static fn(Request $r): Response => $userController->show($r, $createdId)
     );
     expect($resShow['status'])->toBe(200)
         ->and($resShow['body']['data']['id'])->toBe($createdId);
@@ -392,7 +392,7 @@ test('all 11 system auth and user management routes register explicitly and sati
         buildSystemRequest('GET', '/api/v1/system/users/99999', null, ['Authorization' => 'Bearer ' . $superToken]),
         $routes['system.users.show'],
         $middlewares,
-        static fn(Request $r): Response => $userController->show($r, '99999')
+        static fn(Request $r): Response => $userController->show($r, 99999)
     );
     expect($res404['status'])->toBe(404);
 
@@ -406,7 +406,7 @@ test('all 11 system auth and user management routes register explicitly and sati
         ], ['Authorization' => 'Bearer ' . $superToken]),
         $routes['system.users.update'],
         $middlewares,
-        static fn(Request $r): Response => $userController->update($r, (string) $memberId)
+        static fn(Request $r): Response => $userController->update($r, $memberId)
     );
     expect($resDisable['status'])->toBe(200)
         ->and($resDisable['body']['data']['status'])->toBe(0);
@@ -429,7 +429,7 @@ test('all 11 system auth and user management routes register explicitly and sati
         ], ['Authorization' => 'Bearer ' . $superToken]),
         $routes['system.users.reset-password'],
         $middlewares,
-        static fn(Request $r): Response => $userController->resetPassword($r, (string) $createdId)
+        static fn(Request $r): Response => $userController->resetPassword($r, $createdId)
     );
     expect($resReset['status'])->toBe(200);
 
@@ -438,7 +438,7 @@ test('all 11 system auth and user management routes register explicitly and sati
         buildSystemRequest('POST', '/api/v1/system/users/' . $createdId . '/kick', null, ['Authorization' => 'Bearer ' . $superToken]),
         $routes['system.users.kick'],
         $middlewares,
-        static fn(Request $r): Response => $userController->kick($r, (string) $createdId)
+        static fn(Request $r): Response => $userController->kick($r, $createdId)
     );
     expect($resKick['status'])->toBe(200);
 
@@ -447,7 +447,7 @@ test('all 11 system auth and user management routes register explicitly and sati
         buildSystemRequest('DELETE', '/api/v1/system/users/' . $superId, null, ['Authorization' => 'Bearer ' . $superToken]),
         $routes['system.users.destroy'],
         $middlewares,
-        static fn(Request $r): Response => $userController->destroy($r, (string) $superId)
+        static fn(Request $r): Response => $userController->destroy($r, $superId)
     );
     expect($resSelfDel['status'])->toBe(409);
 
@@ -456,7 +456,7 @@ test('all 11 system auth and user management routes register explicitly and sati
         buildSystemRequest('DELETE', '/api/v1/system/users/' . $createdId, null, ['Authorization' => 'Bearer ' . $superToken]),
         $routes['system.users.destroy'],
         $middlewares,
-        static fn(Request $r): Response => $userController->destroy($r, (string) $createdId)
+        static fn(Request $r): Response => $userController->destroy($r, $createdId)
     );
     expect($resDel['status'])->toBe(200);
 

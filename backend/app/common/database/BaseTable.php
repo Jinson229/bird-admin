@@ -179,6 +179,22 @@ abstract class BaseTable
     }
 
     /**
+     * 按主键列表执行受控分块批量删除（空列表直接短路返回 0），供子类分块清理过期数据复用。
+     *
+     * @param list<int|string> $ids
+     */
+    protected static function deleteByIds(array $ids): int
+    {
+        if ($ids === []) {
+            return 0;
+        }
+
+        return self::rawTableQuery()
+            ->whereIn(static::PK, $ids)
+            ->delete();
+    }
+
+    /**
      * @param array<string, mixed> $conditions
      */
     public static function deleteWhere(array $conditions): int

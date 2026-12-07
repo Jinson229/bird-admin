@@ -120,7 +120,7 @@ test('real MySQL + Redis verifies sys_dept generated unique key, 512-byte limit,
     $prefix = $redisEnv['prefix'];
     $redisConn = $redisEnv['connection'];
 
-    $conn->statement('DROP TABLE IF EXISTS `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
+    $conn->statement('DROP TABLE IF EXISTS `ops_operation_log`, `ops_login_log`, `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
     $conn->statement('DROP TABLE IF EXISTS `_bird_org_phinxlog`');
 
     /** @var array<string, mixed> $configArray */
@@ -140,16 +140,18 @@ test('real MySQL + Redis verifies sys_dept generated unique key, 512-byte limit,
         $registry->loadFromDirectory(dirname(__DIR__, 2) . '/app/module');
         $initializer = new SystemDefaultsInitializer($registry);
 
-        // 1. system:init-defaults 建默认根部门 + 28 个模块菜单，重复执行完全幂等
+        // 1. system:init-defaults 建默认根部门 + 全部模块菜单（system 28 + ops 9 = 37），重复执行完全幂等
+        $expectedMenus = count($registry->menus());
+        expect($expectedMenus)->toBe(37);
         $initCmd = new InitDefaultsCommand($initializer);
         $initTester = new CommandTester($initCmd);
         expect($initTester->execute([]))->toBe(Command::SUCCESS)
             ->and($initTester->getDisplay())->toContain('Root department created')
-            ->and($initTester->getDisplay())->toContain('created=28, updated=0, skipped=0');
+            ->and($initTester->getDisplay())->toContain("created={$expectedMenus}, updated=0, skipped=0");
 
         expect($initTester->execute([]))->toBe(Command::SUCCESS)
             ->and($initTester->getDisplay())->toContain('Root department skipped')
-            ->and($initTester->getDisplay())->toContain('created=0, updated=0, skipped=28');
+            ->and($initTester->getDisplay())->toContain("created=0, updated=0, skipped={$expectedMenus}");
 
         // 2. 真实 MySQL parent_id_key 生成列 + uk_sys_dept_parent_name 拒绝同名根部门（即使 parent_id IS NULL）
         $now = date('Y-m-d H:i:s');
@@ -286,18 +288,23 @@ test('real MySQL + Redis verifies sys_dept generated unique key, 512-byte limit,
         $authService = new AuthService($store, new LoginRateLimiter($redisConn, null, null, null, $prefix), new EventBus(), $menuService);
         $mePayload = $authService->me(new AuthContext($superId, [], ['all' => true], true));
         expect($mePayload['dept_name'])->toBe('总公司')
-            ->and($mePayload['menus'])->toBe([]);
+            // system 目录被禁用后整棵 system 子树截断，仅保留启用的 ops 目录
+            ->and($mePayload['menus'])->toHaveCount(1)
+            ->and($mePayload['menus'][0]['code'])->toBe('ops');
 
-        // --reset 恢复 system 目录可见性与启用状态后，/me 立即恢复 3 个子页面菜单
+        // --reset 恢复 system 目录可见性与启用状态后，/me 立即恢复 system（4 子页）与 ops（3 子页）
         $syncResetTester = new CommandTester(new SyncMenusCommand($initializer));
         expect($syncResetTester->execute(['--reset' => true]))->toBe(Command::SUCCESS);
         $meRestored = $authService->me(new AuthContext($superId, [], ['all' => true], true));
-        expect($meRestored['menus'])->toHaveCount(1)
-            ->and($meRestored['menus'][0]['children'])->toHaveCount(4);
+        expect($meRestored['menus'])->toHaveCount(2)
+            ->and($meRestored['menus'][0]['code'])->toBe('system')
+            ->and($meRestored['menus'][0]['children'])->toHaveCount(4)
+            ->and($meRestored['menus'][1]['code'])->toBe('ops')
+            ->and($meRestored['menus'][1]['children'])->toHaveCount(3);
     } finally {
         Context::destroy();
         purgeRedisTestPrefix($rawRedis, $prefix);
-        $conn->statement('DROP TABLE IF EXISTS `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
+        $conn->statement('DROP TABLE IF EXISTS `ops_operation_log`, `ops_login_log`, `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
         $conn->statement('DROP TABLE IF EXISTS `_bird_org_phinxlog`');
     }
 })->group('integration');
@@ -308,7 +315,7 @@ test('real dual-connection InnoDB lock-overlap concurrency verifies both lock or
         $this->markTestSkipped('Set TEST_DB_ENABLED=1 to run dual-connection MySQL concurrency tests.');
     }
 
-    $conn->statement('DROP TABLE IF EXISTS `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
+    $conn->statement('DROP TABLE IF EXISTS `ops_operation_log`, `ops_login_log`, `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
     $conn->statement('DROP TABLE IF EXISTS `_bird_conc_phinxlog`');
 
     /** @var array<string, mixed> $configArray */
@@ -458,7 +465,7 @@ PHP;
             $conn->rollBack();
         }
         Context::destroy();
-        $conn->statement('DROP TABLE IF EXISTS `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
+        $conn->statement('DROP TABLE IF EXISTS `ops_operation_log`, `ops_login_log`, `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
         $conn->statement('DROP TABLE IF EXISTS `_bird_conc_phinxlog`');
     }
 })->group('integration');

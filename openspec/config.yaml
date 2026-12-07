@@ -50,6 +50,7 @@ context: |
     - 每张业务表对应一个 `XxxTable extends BaseTable`（静态无状态调用），集中声明表名、主键、列常量、默认查询列、可写字段白名单与可排序字段白名单；禁止 `SELECT *`。
     - 写入安全与并发一致性：严禁将原始请求数组整包写入 DB，写入必须走可写字段白名单或校验器显式映射；动态排序与筛选必须走白名单映射；原始 SQL（`Db::raw` / `whereRaw` / `selectRaw`）必须使用参数绑定；关键唯一性必须由数据库唯一索引兜底；涉及重复提交或并发更新的写接口须明确幂等键、乐观锁或条件更新策略。
     - `BaseTable` 保持极薄与无状态：每次 `query()` 返回全新 `Query\Builder`，严禁自造 ORM 特性（ActiveRecord 写回、脏检查、隐式关联懒加载、模型事件）。
+    - 数据表时间列命名统一：常规可编辑业务表统一使用 `created_at` 与 `updated_at`；只追加、不可修改的审计日志/流水表统一使用 `created_at`（禁止另造 `occurred_at`、`create_time`、`gmt_create` 等变体）。
   - Workerman 常驻内存安全（适用请求路径与业务/基座代码 `app/module/`、`app/common/`；CLI 命令、框架进程适配器如 `Monitor.php` 与测试回调除外）：
     - 严禁使用 `exit`、`die`、`dd`、`dump`、`var_dump`、`print_r`、`echo`。
     - 严禁使用静态属性或全局变量存储请求级状态；`XxxTable` 仅允许 `const` 与纯无状态静态方法，严禁声明任何 `static` 属性；DI 单例 Service/Listener 不得持有请求级可变属性；保持 `controller_reuse => false`。

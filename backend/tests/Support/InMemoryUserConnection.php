@@ -45,6 +45,12 @@ final class InMemoryUserConnection extends Connection
         1 => ['id' => 1, 'rbac_version' => 1, 'updated_at' => '2026-12-06 08:00:00'],
     ];
 
+    /** @var array<int, array<string, mixed>> ops_login_log 内存表行集 */
+    public array $loginLogs = [];
+
+    /** @var array<int, array<string, mixed>> ops_operation_log 内存表行集 */
+    public array $operationLogs = [];
+
     public int $autoIncrement = 1;
 
     public int $deptAutoIncrement = 1;
@@ -52,6 +58,10 @@ final class InMemoryUserConnection extends Connection
     public int $menuAutoIncrement = 1;
 
     public int $roleAutoIncrement = 1;
+
+    public int $loginLogAutoIncrement = 1;
+
+    public int $operationLogAutoIncrement = 1;
 
     /**
      * @var list<array{
@@ -63,10 +73,14 @@ final class InMemoryUserConnection extends Connection
      *     roleMenus: list<array{role_id: int, menu_id: int}>,
      *     roleDepts: list<array{role_id: int, dept_id: int}>,
      *     rbacMeta: array<int, array<string, mixed>>,
+     *     loginLogs: array<int, array<string, mixed>>,
+     *     operationLogs: array<int, array<string, mixed>>,
      *     autoIncrement: int,
      *     deptAutoIncrement: int,
      *     menuAutoIncrement: int,
-     *     roleAutoIncrement: int
+     *     roleAutoIncrement: int,
+     *     loginLogAutoIncrement: int,
+     *     operationLogAutoIncrement: int
      * }>
      */
     private array $txSnapshots = [];
@@ -225,6 +239,72 @@ final class InMemoryUserConnection extends Connection
     }
 
     /**
+     * @param array<string, mixed> $row
+     */
+    public function seedLoginLog(array $row): int
+    {
+        $id = isset($row['id']) ? (int) $row['id'] : $this->loginLogAutoIncrement++;
+        if ($id >= $this->loginLogAutoIncrement) {
+            $this->loginLogAutoIncrement = $id + 1;
+        }
+
+        $record = array_merge([
+            'id' => $id,
+            'user_id' => null,
+            'username' => '',
+            'action' => 'login',
+            'status' => 1,
+            'reason' => '',
+            'client_ip' => '127.0.0.1',
+            'user_agent' => '',
+            'request_id' => null,
+            'created_at' => '2026-12-07 08:00:00',
+        ], $row);
+        $record['id'] = $id;
+
+        $this->loginLogs[$id] = $record;
+
+        return $id;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     */
+    public function seedOperationLog(array $row): int
+    {
+        $id = isset($row['id']) ? (int) $row['id'] : $this->operationLogAutoIncrement++;
+        if ($id >= $this->operationLogAutoIncrement) {
+            $this->operationLogAutoIncrement = $id + 1;
+        }
+
+        $record = array_merge([
+            'id' => $id,
+            'user_id' => null,
+            'username' => '',
+            'method' => 'POST',
+            'path' => '/',
+            'route_name' => null,
+            'permission_code' => null,
+            'action_label' => '',
+            'request_query' => null,
+            'request_body' => null,
+            'http_status' => 200,
+            'response_code' => 0,
+            'error_message' => '',
+            'duration_ms' => 0,
+            'client_ip' => '127.0.0.1',
+            'user_agent' => '',
+            'request_id' => null,
+            'created_at' => '2026-12-07 08:00:00',
+        ], $row);
+        $record['id'] = $id;
+
+        $this->operationLogs[$id] = $record;
+
+        return $id;
+    }
+
+    /**
      * @template TReturn
      * @param \Closure(Connection): TReturn $callback
      * @param int $attempts
@@ -257,10 +337,14 @@ final class InMemoryUserConnection extends Connection
             'roleMenus' => $this->roleMenus,
             'roleDepts' => $this->roleDepts,
             'rbacMeta' => $this->rbacMeta,
+            'loginLogs' => $this->loginLogs,
+            'operationLogs' => $this->operationLogs,
             'autoIncrement' => $this->autoIncrement,
             'deptAutoIncrement' => $this->deptAutoIncrement,
             'menuAutoIncrement' => $this->menuAutoIncrement,
             'roleAutoIncrement' => $this->roleAutoIncrement,
+            'loginLogAutoIncrement' => $this->loginLogAutoIncrement,
+            'operationLogAutoIncrement' => $this->operationLogAutoIncrement,
         ];
         $this->transactions++;
         $this->transactionsManager?->begin($this->getName() ?? 'mysql', $this->transactions);
@@ -290,10 +374,14 @@ final class InMemoryUserConnection extends Connection
             $this->roleMenus = $snapshot['roleMenus'];
             $this->roleDepts = $snapshot['roleDepts'];
             $this->rbacMeta = $snapshot['rbacMeta'];
+            $this->loginLogs = $snapshot['loginLogs'];
+            $this->operationLogs = $snapshot['operationLogs'];
             $this->autoIncrement = $snapshot['autoIncrement'];
             $this->deptAutoIncrement = $snapshot['deptAutoIncrement'];
             $this->menuAutoIncrement = $snapshot['menuAutoIncrement'];
             $this->roleAutoIncrement = $snapshot['roleAutoIncrement'];
+            $this->loginLogAutoIncrement = $snapshot['loginLogAutoIncrement'];
+            $this->operationLogAutoIncrement = $snapshot['operationLogAutoIncrement'];
             $this->transactions--;
         }
         $this->transactionsManager?->rollback($this->getName() ?? 'mysql', $this->transactions);
@@ -391,6 +479,14 @@ final class InMemoryUserConnection extends Connection
             ];
 
             return $id;
+        }
+
+        if ($table === 'ops_login_log') {
+            return $this->seedLoginLog($record);
+        }
+
+        if ($table === 'ops_operation_log') {
+            return $this->seedOperationLog($record);
         }
 
         $username = strtolower((string) ($record['username'] ?? ''));
@@ -627,6 +723,12 @@ final class InMemoryUserConnection extends Connection
             } elseif ($table === 'sys_role' && isset($this->roles[$id])) {
                 unset($this->roles[$id]);
                 $deleted++;
+            } elseif ($table === 'ops_login_log' && isset($this->loginLogs[$id])) {
+                unset($this->loginLogs[$id]);
+                $deleted++;
+            } elseif ($table === 'ops_operation_log' && isset($this->operationLogs[$id])) {
+                unset($this->operationLogs[$id]);
+                $deleted++;
             } elseif ($table === 'sys_user' && isset($this->rows[$id])) {
                 unset($this->rows[$id]);
                 $deleted++;
@@ -654,13 +756,15 @@ final class InMemoryUserConnection extends Connection
             'sys_role_menu' => $this->roleMenus,
             'sys_role_dept' => $this->roleDepts,
             'sys_rbac_meta' => array_values($this->rbacMeta),
+            'ops_login_log' => array_values($this->loginLogs),
+            'ops_operation_log' => array_values($this->operationLogs),
             default => array_values($this->rows),
         };
     }
 
     private function detectTableName(string $query): string
     {
-        if (preg_match('/(?:from|into|update)\s+`?(sys_user_role|sys_role_menu|sys_role_dept|sys_rbac_meta|sys_role|sys_dept|sys_menu|sys_user)`?/i', $query, $m) === 1) {
+        if (preg_match('/(?:from|into|update)\s+`?(ops_operation_log|ops_login_log|sys_user_role|sys_role_menu|sys_role_dept|sys_rbac_meta|sys_role|sys_dept|sys_menu|sys_user)`?/i', $query, $m) === 1) {
             return strtolower($m[1]);
         }
 
@@ -887,6 +991,12 @@ final class InMemoryUserConnection extends Connection
 
             return ['type' => 'like', 'col' => $m[1], 'val' => $val];
         }
+        if (preg_match('/(?:`?[a-z_]+`?\.)?`?([a-z_]+)`?\s*(>=|<=|>|<)\s*\?/i', $trimmed, $m) === 1) {
+            $val = $bindings[$bindingIdx] ?? null;
+            $bindingIdx++;
+
+            return ['type' => $m[2], 'col' => $m[1], 'val' => $val];
+        }
         if (preg_match('/(?:`?[a-z_]+`?\.)?`?([a-z_]+)`?\s*=\s*\?/i', $trimmed, $m) === 1) {
             $val = $bindings[$bindingIdx] ?? null;
             $bindingIdx++;
@@ -927,6 +1037,18 @@ final class InMemoryUserConnection extends Connection
         }
         if ($cond['type'] === 'eq') {
             return $rowVal !== null && (string) $rowVal === (string) $cond['val'];
+        }
+        if ($cond['type'] === '>=') {
+            return $rowVal !== null && (string) $rowVal >= (string) $cond['val'];
+        }
+        if ($cond['type'] === '<=') {
+            return $rowVal !== null && (string) $rowVal <= (string) $cond['val'];
+        }
+        if ($cond['type'] === '>') {
+            return $rowVal !== null && (string) $rowVal > (string) $cond['val'];
+        }
+        if ($cond['type'] === '<') {
+            return $rowVal !== null && (string) $rowVal < (string) $cond['val'];
         }
 
         return true;

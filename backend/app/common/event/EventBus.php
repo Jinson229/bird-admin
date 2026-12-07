@@ -43,6 +43,11 @@ final class EventBus
         $this->resolver = $resolver;
     }
 
+    public function isFrozen(): bool
+    {
+        return $this->frozen;
+    }
+
     public static function instance(): self
     {
         $resolved = Container::get(self::class);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\module\system\controller;
 
+use app\common\audit\AuditLog;
 use app\common\http\JsonResponder;
 use app\module\system\service\DeptService;
 use app\module\system\validator\DeptValidator;
@@ -42,11 +43,12 @@ final class DeptController
         return JsonResponder::success($this->resolveService()->listEnabledOptions());
     }
 
-    public function show(Request $request, int|string $id): Response
+    public function show(Request $request, int $id): Response
     {
-        return JsonResponder::success($this->resolveService()->detail((int) $id));
+        return JsonResponder::success($this->resolveService()->detail($id));
     }
 
+    #[AuditLog('新建部门')]
     public function store(Request $request): Response
     {
         $post = $request->post();
@@ -57,19 +59,21 @@ final class DeptController
         return JsonResponder::success($this->resolveService()->create($validated));
     }
 
-    public function update(Request $request, int|string $id): Response
+    #[AuditLog('编辑部门')]
+    public function update(Request $request, int $id): Response
     {
         $post = $request->post();
         /** @var array<string, mixed> $body */
         $body = is_array($post) ? $post : [];
         $validated = DeptValidator::validateUpdate($body);
 
-        return JsonResponder::success($this->resolveService()->update((int) $id, $validated));
+        return JsonResponder::success($this->resolveService()->update($id, $validated));
     }
 
-    public function destroy(Request $request, int|string $id): Response
+    #[AuditLog('删除部门')]
+    public function destroy(Request $request, int $id): Response
     {
-        $this->resolveService()->delete((int) $id);
+        $this->resolveService()->delete($id);
 
         return JsonResponder::success(null, 'Department deleted');
     }

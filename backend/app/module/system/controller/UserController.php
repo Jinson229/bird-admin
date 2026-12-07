@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\module\system\controller;
 
+use app\common\audit\AuditLog;
 use app\common\auth\AuthContext;
 use app\common\exception\AuthException;
 use app\common\http\JsonResponder;
@@ -39,13 +40,14 @@ final class UserController
         return JsonResponder::success($this->resolveService()->list($filters, $actor));
     }
 
-    public function show(Request $request, int|string $id): Response
+    public function show(Request $request, int $id): Response
     {
         $actor = self::requireAuthContext();
 
-        return JsonResponder::success($this->resolveService()->detail((int) $id, $actor));
+        return JsonResponder::success($this->resolveService()->detail($id, $actor));
     }
 
+    #[AuditLog('新建管理员')]
     public function store(Request $request): Response
     {
         $actor = self::requireAuthContext();
@@ -57,7 +59,8 @@ final class UserController
         return JsonResponder::success($this->resolveService()->create($validated, $actor));
     }
 
-    public function update(Request $request, int|string $id): Response
+    #[AuditLog('编辑管理员')]
+    public function update(Request $request, int $id): Response
     {
         $actor = self::requireAuthContext();
         $post = $request->post();
@@ -65,10 +68,11 @@ final class UserController
         $body = is_array($post) ? $post : [];
         $validated = UserValidator::validateUpdate($body);
 
-        return JsonResponder::success($this->resolveService()->update($actor, (int) $id, $validated));
+        return JsonResponder::success($this->resolveService()->update($actor, $id, $validated));
     }
 
-    public function resetPassword(Request $request, int|string $id): Response
+    #[AuditLog('重置管理员密码', recordBody: false)]
+    public function resetPassword(Request $request, int $id): Response
     {
         $actor = self::requireAuthContext();
         $post = $request->post();
@@ -76,23 +80,25 @@ final class UserController
         $body = is_array($post) ? $post : [];
         $validated = ResetPasswordValidator::validateInput($body);
 
-        $this->resolveService()->resetPassword($actor, (int) $id, $validated['new_password']);
+        $this->resolveService()->resetPassword($actor, $id, $validated['new_password']);
 
         return JsonResponder::success(null, 'Password reset');
     }
 
-    public function kick(Request $request, int|string $id): Response
+    #[AuditLog('强制管理员下线')]
+    public function kick(Request $request, int $id): Response
     {
         $actor = self::requireAuthContext();
-        $this->resolveService()->kick($actor, (int) $id);
+        $this->resolveService()->kick($actor, $id);
 
         return JsonResponder::success(null, 'User sessions revoked');
     }
 
-    public function destroy(Request $request, int|string $id): Response
+    #[AuditLog('删除管理员')]
+    public function destroy(Request $request, int $id): Response
     {
         $actor = self::requireAuthContext();
-        $this->resolveService()->delete($actor, (int) $id);
+        $this->resolveService()->delete($actor, $id);
 
         return JsonResponder::success(null, 'User deleted');
     }

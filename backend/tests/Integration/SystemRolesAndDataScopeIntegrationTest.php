@@ -45,7 +45,7 @@ test('real MySQL + Redis verifies live rbac_version cache invalidation, all 5 Da
     $prefix = $redisEnv['prefix'];
     $redisConn = $redisEnv['connection'];
 
-    $conn->statement('DROP TABLE IF EXISTS `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
+    $conn->statement('DROP TABLE IF EXISTS `ops_operation_log`, `ops_login_log`, `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
     $conn->statement('DROP TABLE IF EXISTS `_bird_rbac_phinxlog`');
 
     /** @var array<string, mixed> $configArray */
@@ -293,7 +293,7 @@ test('real MySQL + Redis verifies live rbac_version cache invalidation, all 5 Da
     } finally {
         Context::destroy();
         purgeRedisTestPrefix($rawRedis, $prefix);
-        $conn->statement('DROP TABLE IF EXISTS `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
+        $conn->statement('DROP TABLE IF EXISTS `ops_operation_log`, `ops_login_log`, `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
         $conn->statement('DROP TABLE IF EXISTS `_bird_rbac_phinxlog`');
     }
 })->group('integration');
@@ -304,7 +304,7 @@ test('real dual-connection InnoDB lock-overlap concurrency guarantees zero dangl
         $this->markTestSkipped('Set TEST_DB_ENABLED=1 to run dual-connection RBAC concurrency tests.');
     }
 
-    $conn->statement('DROP TABLE IF EXISTS `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
+    $conn->statement('DROP TABLE IF EXISTS `ops_operation_log`, `ops_login_log`, `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
     $conn->statement('DROP TABLE IF EXISTS `_bird_rbac_conc_phinxlog`');
 
     /** @var array<string, mixed> $configArray */
@@ -579,7 +579,7 @@ PHP;
             $conn->rollBack();
         }
         Context::destroy();
-        $conn->statement('DROP TABLE IF EXISTS `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
+        $conn->statement('DROP TABLE IF EXISTS `ops_operation_log`, `ops_login_log`, `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
         $conn->statement('DROP TABLE IF EXISTS `_bird_rbac_conc_phinxlog`');
     }
 })->group('integration');

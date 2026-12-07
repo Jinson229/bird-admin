@@ -114,9 +114,11 @@ test('all 23 system routes register cleanly with module permission cross-check a
         );
         expect($loginRes['status'])->toBe(200)
             ->and($loginRes['body']['data']['user']['dept_name'])->toBe('总公司')
-            ->and($loginRes['body']['data']['user']['menus'])->toHaveCount(1)
+            ->and($loginRes['body']['data']['user']['menus'])->toHaveCount(2)
             ->and($loginRes['body']['data']['user']['menus'][0]['code'])->toBe('system')
-            ->and($loginRes['body']['data']['user']['menus'][0]['children'])->toHaveCount(4);
+            ->and($loginRes['body']['data']['user']['menus'][0]['children'])->toHaveCount(4)
+            ->and($loginRes['body']['data']['user']['menus'][1]['code'])->toBe('ops')
+            ->and($loginRes['body']['data']['user']['menus'][1]['children'])->toHaveCount(3);
 
         $superToken = (string) $loginRes['body']['data']['access_token'];
         $superHeaders = ['Authorization' => 'Bearer ' . $superToken];
@@ -311,7 +313,7 @@ test('all 23 system routes register cleanly with module permission cross-check a
             static fn(Request $req) => $menuController->permissionOptions($req)
         );
         expect($permOpts['status'])->toBe(200)
-            ->and($permOpts['body']['data'])->toHaveCount(23);
+            ->and($permOpts['body']['data'])->toHaveCount(28);
 
         // 一键同步菜单：无权限 403、非布尔 reset 422、超管幂等 200 与删后自动重建
         $forbiddenSync = dispatchSystemRoute(
@@ -352,7 +354,7 @@ test('all 23 system routes register cleanly with module permission cross-check a
             ->and($okSync['body']['data'])->toBe([
                 'created' => 1,
                 'updated' => 0,
-                'skipped' => 27,
+                'skipped' => 36,
                 'reset' => false,
             ]);
 
@@ -363,7 +365,7 @@ test('all 23 system routes register cleanly with module permission cross-check a
             static fn(Request $req) => $menuController->index($req)
         );
         expect($menuList['status'])->toBe(200)
-            ->and($menuList['body']['data'])->toHaveCount(1);
+            ->and($menuList['body']['data'])->toHaveCount(2);
         $sysDirId = (int) $menuList['body']['data'][0]['id'];
 
         $delDirBlocked = dispatchSystemRoute(

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\module\system\controller;
 
+use app\common\audit\AuditLog;
 use app\common\auth\AuthContext;
 use app\common\exception\AuthException;
 use app\common\http\JsonResponder;
@@ -27,6 +28,7 @@ final class AuthController
         $this->authService = $authService;
     }
 
+    #[AuditLog('管理员登录', enabled: false)]
     public function login(Request $request): Response
     {
         $post = $request->post();
@@ -54,6 +56,7 @@ final class AuthController
         return JsonResponder::success($data);
     }
 
+    #[AuditLog('退出登录', enabled: false)]
     public function logout(Request $request): Response
     {
         $auth = self::requireAuthContext();
@@ -65,6 +68,7 @@ final class AuthController
         return JsonResponder::success(null, 'Logged out');
     }
 
+    #[AuditLog('修改个人密码', recordBody: false)]
     public function changePassword(Request $request): Response
     {
         $auth = self::requireAuthContext();

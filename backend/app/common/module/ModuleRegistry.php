@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\common\module;
 
+use app\common\audit\AuditLog;
 use app\common\event\EventBus;
 use BackedEnum;
 use InvalidArgumentException;
@@ -96,6 +97,9 @@ final class ModuleRegistry
     /** @var list<ModuleMenuManifest> 按模块拓扑序与菜单父子拓扑序排列的只读菜单清单 */
     private array $orderedMenus = [];
 
+    /** @var array<string, AuditLog|null> 启动期预解析的 Controller::action => #[AuditLog] 只读映射 */
+    private array $auditLogMap = [];
+
     private bool $booted = false;
 
     public static function instance(): self
@@ -145,6 +149,7 @@ final class ModuleRegistry
         $this->permissionOwners = [];
         $this->commandOwners = [];
         $this->orderedMenus = [];
+        $this->auditLogMap = [];
         $this->booted = false;
 
         foreach ($rawManifests as $item) {
@@ -344,7 +349,35 @@ final class ModuleRegistry
     }
 
     /**
-     * 按模块拓扑顺序注册全部显式路由，同时校验重复路由与路由权限码必须归属本模块自身 permissions 清单。
+     * O(1) 查询启动期预解析的控制器方法 #[AuditLog] 注解元数据，零请求期重复反射。
+     */
+    public function auditLogFor(string $controllerClass, string $actionMethod): ?AuditLog
+    {
+        $key = $controllerClass . '::' . $actionMethod;
+
+        return $this->auditLogMap[$key] ?? null;
+    }
+
+    /**
+     * 对当前 Webman Route 表中已注册的全部路由回调一次性预解析 #[AuditLog] 注解（幂等）。
+     */
+    public function preloadRegisteredRoutesAuditLogs(): void
+    {
+        foreach (Route::getRoutes() as $existingRoute) {
+            $this->preloadAuditLogForCallback($existingRoute->getCallback());
+        }
+    }
+
+    /**
+     * 判断给定控制器方法是否已在启动期完成 #[AuditLog] 预解析（用于区分“已预解析确认无注解”与“测试直调未预解析”）。
+     */
+    public function hasPreloadedAuditLog(string $controllerClass, string $actionMethod): bool
+    {
+        return array_key_exists($controllerClass . '::' . $actionMethod, $this->auditLogMap);
+    }
+
+    /**
+     * 按模块拓扑顺序注册全部显式路由，同时校验重复路由、路由权限码归属本模块并预解析 #[AuditLog] 注解。
      *
      * @param (callable(string): list<array{method: string, path: string, permission?: string|null}>)|null $routeInspector
      */
@@ -360,6 +393,7 @@ final class ModuleRegistry
                     $key = strtoupper((string) $method) . ' ' . $path;
                     $seen[$key] = 'base';
                 }
+                $this->preloadAuditLogForCallback($existingRoute->getCallback());
             }
         }
 
@@ -412,8 +446,26 @@ final class ModuleRegistry
                     $this->assertRoutePermissionOwnedByModule($module['name'], $key, $permissionString);
                     $seen[$key] = $module['name'];
                 }
+                $this->preloadAuditLogForCallback($route->getCallback());
             }
         }
+    }
+
+    /**
+     * 在启动期对 [Controller::class, 'method'] 路由回调一次性反射读取 #[AuditLog] 并冻结缓存。
+     */
+    private function preloadAuditLogForCallback(mixed $callback): void
+    {
+        if (!is_array($callback) || count($callback) !== 2 || !is_string($callback[0]) || !is_string($callback[1])) {
+            return;
+        }
+
+        $key = $callback[0] . '::' . $callback[1];
+        if (array_key_exists($key, $this->auditLogMap)) {
+            return;
+        }
+
+        $this->auditLogMap[$key] = AuditLog::resolveFromReflection($callback[0], $callback[1]);
     }
 
     /**

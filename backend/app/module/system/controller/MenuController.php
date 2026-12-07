@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace app\module\system\controller;
 
+use app\common\audit\AuditLog;
 use app\common\auth\AuthContext;
 use app\common\exception\AuthException;
 use app\common\http\JsonResponder;
@@ -47,6 +48,7 @@ final class MenuController
     /**
      * 后台一键从已注册模块清单自动生成/幂等同步路由权限菜单树（复用 CLI 同源服务）。
      */
+    #[AuditLog('一键同步模块菜单')]
     public function sync(Request $request): Response
     {
         $post = $request->post();
@@ -60,11 +62,12 @@ final class MenuController
         );
     }
 
-    public function show(Request $request, int|string $id): Response
+    public function show(Request $request, int $id): Response
     {
-        return JsonResponder::success($this->resolveService()->detail((int) $id));
+        return JsonResponder::success($this->resolveService()->detail($id));
     }
 
+    #[AuditLog('新建菜单')]
     public function store(Request $request): Response
     {
         $post = $request->post();
@@ -74,18 +77,20 @@ final class MenuController
         return JsonResponder::success($this->resolveService()->create(self::requireAuthContext(), $body));
     }
 
-    public function update(Request $request, int|string $id): Response
+    #[AuditLog('编辑菜单')]
+    public function update(Request $request, int $id): Response
     {
         $post = $request->post();
         /** @var array<string, mixed> $body */
         $body = is_array($post) ? $post : [];
 
-        return JsonResponder::success($this->resolveService()->update(self::requireAuthContext(), (int) $id, $body));
+        return JsonResponder::success($this->resolveService()->update(self::requireAuthContext(), $id, $body));
     }
 
-    public function destroy(Request $request, int|string $id): Response
+    #[AuditLog('删除菜单')]
+    public function destroy(Request $request, int $id): Response
     {
-        $this->resolveService()->delete(self::requireAuthContext(), (int) $id);
+        $this->resolveService()->delete(self::requireAuthContext(), $id);
 
         return JsonResponder::success(null, 'Menu deleted');
     }
