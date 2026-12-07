@@ -32,6 +32,9 @@ export async function listSystemUsers(
       params.set('include_children', '0');
     }
   }
+  if (query.role_id && query.role_id.trim() !== '' && query.role_id !== 'all') {
+    params.set('role_id', query.role_id.trim());
+  }
   if (query.sort_by) {
     params.set('sort_by', query.sort_by);
   }

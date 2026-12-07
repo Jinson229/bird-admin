@@ -11,6 +11,8 @@ use app\common\exception\NotFoundException;
 use app\common\exception\ValidationException;
 use app\module\system\enum\UserStatus;
 use app\module\system\table\DeptTable;
+use app\module\system\table\RbacMetaTable;
+use app\module\system\table\RoleDeptTable;
 use app\module\system\table\UserTable;
 use Illuminate\Database\QueryException;
 
@@ -133,8 +135,7 @@ final class DeptService
                 self::assertSiblingNameUnique($locked, $parentId, $data['name'], null);
 
                 $now = date('Y-m-d H:i:s');
-
-                return (int) DeptTable::insertGetId([
+                $deptId = (int) DeptTable::insertGetId([
                     DeptTable::PARENT_ID => $parentId,
                     DeptTable::ANCESTORS => $ancestors,
                     DeptTable::NAME => $data['name'],
@@ -144,6 +145,9 @@ final class DeptService
                     DeptTable::CREATED_AT => $now,
                     DeptTable::UPDATED_AT => $now,
                 ]);
+                RbacMetaTable::bumpVersion();
+
+                return $deptId;
             });
         } catch (QueryException $e) {
             if (BaseTable::isDuplicateKeyException($e)) {
@@ -273,6 +277,8 @@ final class DeptService
                         DeptTable::UPDATED_AT => $now,
                     ]);
                 }
+
+                RbacMetaTable::bumpVersion();
             });
         } catch (QueryException $e) {
             if (BaseTable::isDuplicateKeyException($e)) {
@@ -306,11 +312,16 @@ final class DeptService
                 }
             }
 
+            if (RoleDeptTable::existsByDeptIdForShare($id)) {
+                throw new ConflictException('Cannot delete a department that is referenced by role custom data scope');
+            }
+
             if (UserTable::existsByDeptIdForShare($id)) {
                 throw new ConflictException('Cannot delete a department that still has assigned administrators');
             }
 
             DeptTable::deleteById($id);
+            RbacMetaTable::bumpVersion();
         });
     }
 

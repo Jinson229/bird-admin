@@ -55,18 +55,18 @@ test('system:init-defaults and system:sync-menus perform idempotent creation, pr
         $app->addCommand($initCmd);
         $app->addCommand($syncCmd);
 
-        // 1. 首次执行 system:init-defaults：创建默认根部门 + 22 个系统菜单节点
+        // 1. 首次执行 system:init-defaults：创建默认根部门 + 28 个系统菜单节点
         $initTester = new CommandTester($initCmd);
         expect($initTester->execute(['--root-dept' => '示例总部']))->toBe(Command::SUCCESS)
             ->and($initTester->getDisplay())->toContain('Root department created')
-            ->and($initTester->getDisplay())->toContain('created=22, updated=0, skipped=0')
+            ->and($initTester->getDisplay())->toContain('created=28, updated=0, skipped=0')
             ->and($conn->depts)->toHaveCount(1)
-            ->and($conn->menus)->toHaveCount(22);
+            ->and($conn->menus)->toHaveCount(28);
 
         // 2. 再次执行 system:init-defaults 幂等跳过根部门与菜单
         expect($initTester->execute([]))->toBe(Command::SUCCESS)
             ->and($initTester->getDisplay())->toContain('Root department skipped')
-            ->and($initTester->getDisplay())->toContain('created=0, updated=0, skipped=22');
+            ->and($initTester->getDisplay())->toContain('created=0, updated=0, skipped=28');
 
         // 3. 模拟运维修改标题/图标/排序/显隐/禁用状态，并删除一个叶子按钮；同时模拟代码升级调整 route_path
         $usersPageId = null;
@@ -95,14 +95,14 @@ test('system:init-defaults and system:sync-menus perform idempotent creation, pr
         // 4. 默认运行 system:sync-menus：重建已删按钮、仅修回技术字段 route_path、保留全部定制展示属性
         $syncTester = new CommandTester($syncCmd);
         expect($syncTester->execute([]))->toBe(Command::SUCCESS)
-            ->and($syncTester->getDisplay())->toContain('created=1, updated=1, skipped=20')
+            ->and($syncTester->getDisplay())->toContain('created=1, updated=1, skipped=26')
             ->and($conn->menus[$usersPageId]['title'])->toBe('员工账号定制名')
             ->and($conn->menus[$usersPageId]['icon'])->toBe('Shield')
             ->and($conn->menus[$usersPageId]['sort'])->toBe(99)
             ->and($conn->menus[$usersPageId]['visible'])->toBe(0)
             ->and($conn->menus[$usersPageId]['status'])->toBe(0)
             ->and($conn->menus[$usersPageId]['route_path'])->toBe('/system/users')
-            ->and($conn->menus)->toHaveCount(22);
+            ->and($conn->menus)->toHaveCount(28);
 
         // 5. 执行 system:sync-menus --reset：重置展示属性、层级及 status = 1 回模块清单默认值
         expect($syncTester->execute(['--reset' => true]))->toBe(Command::SUCCESS)

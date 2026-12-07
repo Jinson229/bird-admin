@@ -10,6 +10,7 @@ use app\module\system\enum\MenuType;
 use app\module\system\enum\UserStatus;
 use app\module\system\table\DeptTable;
 use app\module\system\table\MenuTable;
+use app\module\system\table\RbacMetaTable;
 
 /**
  * 系统默认组织与全模块菜单的无状态初始化/同步服务。
@@ -186,6 +187,10 @@ final class SystemDefaultsInitializer
 
             // 提交前对完整菜单树（含同步节点与运维手工节点）执行严格结构不变量校验，违规整批回滚
             MenuService::assertTreeInvariants($rowsById);
+
+            if ($created > 0 || $updated > 0) {
+                RbacMetaTable::bumpVersion();
+            }
 
             return [
                 'created' => $created,

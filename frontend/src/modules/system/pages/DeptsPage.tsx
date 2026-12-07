@@ -15,14 +15,7 @@ import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateView
 import { ApiError } from '@/common/http/errors';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -214,29 +207,14 @@ export function DeptsPage() {
     deptsQuery.error instanceof Error ? deptsQuery.error.message : '加载部门树失败，请稍后重试。';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <Card>
-        <CardHeader>
-          <CardTitle className="text-xl">部门管理</CardTitle>
-          <CardDescription>
-            维护企业多级组织架构部门树，支持并发防成环移动、父子启停保护与受保护硬删除。
-          </CardDescription>
-          <CardAction>
-            <PermissionGuard code="system:dept:create">
-              <Button type="button" onClick={openCreateRoot}>
-                <Plus aria-hidden="true" />
-                新建部门
-              </Button>
-            </PermissionGuard>
-          </CardAction>
-        </CardHeader>
-
         <CardContent className="space-y-4">
-          <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-3">
+          <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
             <Input
               aria-label="按部门名称筛选"
-              placeholder="按部门名称搜索"
-              className="w-56"
+              placeholder="部门名称"
+              className="w-48"
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
             />
@@ -249,7 +227,7 @@ export function DeptsPage() {
                 }
               }}
             >
-              <SelectTrigger aria-label="按状态筛选" className="w-36">
+              <SelectTrigger aria-label="按状态筛选" className="w-28">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -272,18 +250,27 @@ export function DeptsPage() {
             <Button type="button" variant="ghost" size="sm" onClick={handleCollapseAll}>
               全部收起
             </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label="刷新部门树"
-              onClick={() => void deptsQuery.refetch()}
-            >
-              <RefreshCw
-                className={deptsQuery.isFetching ? 'size-4 animate-spin' : 'size-4'}
-                aria-hidden="true"
-              />
-            </Button>
+
+            <div className="ml-auto flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="刷新部门树"
+                onClick={() => void deptsQuery.refetch()}
+              >
+                <RefreshCw
+                  className={deptsQuery.isFetching ? 'size-4 animate-spin' : 'size-4'}
+                  aria-hidden="true"
+                />
+              </Button>
+              <PermissionGuard code="system:dept:create">
+                <Button type="button" onClick={openCreateRoot}>
+                  <Plus aria-hidden="true" />
+                  新建部门
+                </Button>
+              </PermissionGuard>
+            </div>
           </form>
 
           {deptsQuery.isPending ? (

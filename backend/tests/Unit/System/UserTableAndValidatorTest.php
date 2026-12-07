@@ -12,7 +12,7 @@ use app\module\system\validator\ResetPasswordValidator;
 use app\module\system\validator\UserListValidator;
 use app\module\system\validator\UserValidator;
 
-test('system module manifest loads cleanly in ModuleRegistry with 18 permissions, 3 commands, and 22 menus while UserTable declares zero static properties', function (): void {
+test('system module manifest loads cleanly in ModuleRegistry with 23 permissions, 3 commands, and 28 menus while UserTable declares zero static properties', function (): void {
     $registry = new ModuleRegistry();
     $registry->loadFromDirectory(dirname(__DIR__, 3) . '/app/module');
 
@@ -20,9 +20,9 @@ test('system module manifest loads cleanly in ModuleRegistry with 18 permissions
     expect($system)->toBeArray()
         ->and($system['layer'])->toBe('core')
         ->and($system['requires'])->toBe([])
-        ->and($system['permissions'])->toHaveCount(18)
+        ->and($system['permissions'])->toHaveCount(23)
         ->and($system['commands'])->toHaveCount(3)
-        ->and($system['menus'])->toHaveCount(22);
+        ->and($system['menus'])->toHaveCount(28);
 
     $ref = new ReflectionClass(UserTable::class);
     expect($ref->getProperties(ReflectionProperty::IS_STATIC))->toBe([])
@@ -116,6 +116,7 @@ test('UserValidator (create/update scenes) and UserListValidator enforce strict 
         'password' => 'StrongPass99',
         'nickname' => 'Bob',
         'dept_id' => null,
+        'role_ids' => [],
         'email' => null,
         'phone' => '+86 138-0000-0000',
         'remark' => 'created',
@@ -176,6 +177,7 @@ test('UserValidator (create/update scenes) and UserListValidator enforce strict 
         'status' => 1,
         'dept_id' => 5,
         'include_children' => false,
+        'role_id' => null,
         'sort_by' => 'created_at',
         'sort_dir' => 'asc',
     ]);

@@ -86,7 +86,7 @@ export function SyncMenusDialog({ open, onOpenChange, onSynced }: SyncMenusDialo
         <DialogHeader>
           <DialogTitle>一键同步模块菜单</DialogTitle>
           <DialogDescription>
-            从后端所有已注册模块的显式菜单与权限清单自动生成缺失节点并同步路由/权限绑定，无需手工录入。
+            自动补齐系统内置菜单并更新路由与权限绑定。
           </DialogDescription>
         </DialogHeader>
 

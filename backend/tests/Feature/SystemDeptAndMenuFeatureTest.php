@@ -116,7 +116,7 @@ test('all 23 system routes register cleanly with module permission cross-check a
             ->and($loginRes['body']['data']['user']['dept_name'])->toBe('总公司')
             ->and($loginRes['body']['data']['user']['menus'])->toHaveCount(1)
             ->and($loginRes['body']['data']['user']['menus'][0]['code'])->toBe('system')
-            ->and($loginRes['body']['data']['user']['menus'][0]['children'])->toHaveCount(3);
+            ->and($loginRes['body']['data']['user']['menus'][0]['children'])->toHaveCount(4);
 
         $superToken = (string) $loginRes['body']['data']['access_token'];
         $superHeaders = ['Authorization' => 'Bearer ' . $superToken];
@@ -311,7 +311,7 @@ test('all 23 system routes register cleanly with module permission cross-check a
             static fn(Request $req) => $menuController->permissionOptions($req)
         );
         expect($permOpts['status'])->toBe(200)
-            ->and($permOpts['body']['data'])->toHaveCount(18);
+            ->and($permOpts['body']['data'])->toHaveCount(23);
 
         // 一键同步菜单：无权限 403、非布尔 reset 422、超管幂等 200 与删后自动重建
         $forbiddenSync = dispatchSystemRoute(
@@ -352,7 +352,7 @@ test('all 23 system routes register cleanly with module permission cross-check a
             ->and($okSync['body']['data'])->toBe([
                 'created' => 1,
                 'updated' => 0,
-                'skipped' => 21,
+                'skipped' => 27,
                 'reset' => false,
             ]);
 
@@ -447,7 +447,7 @@ test('backend system/module.php page menus stay strictly aligned with frontend s
         $registry->menus(),
         static fn(array $menu): bool => $menu['module'] === 'system' && $menu['type'] === MenuType::MENU->value
     ));
-    expect($pageMenus)->toHaveCount(3);
+    expect($pageMenus)->toHaveCount(4);
 
     foreach ($pageMenus as $menu) {
         $routePath = (string) $menu['route_path'];

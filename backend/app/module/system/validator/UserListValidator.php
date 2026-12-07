@@ -27,6 +27,7 @@ final class UserListValidator extends BaseValidator
      *     status: int|null,
      *     dept_id: int|null,
      *     include_children: bool,
+     *     role_id: int|null,
      *     sort_by: string|null,
      *     sort_dir: 'asc'|'desc'
      * }
@@ -110,6 +111,16 @@ final class UserListValidator extends BaseValidator
             }
         }
 
+        $roleId = null;
+        if (array_key_exists('role_id', $input) && $input['role_id'] !== null && $input['role_id'] !== '') {
+            $parsedRoleId = PaginationValidator::parseStrictInt($input['role_id']);
+            if ($parsedRoleId === null || $parsedRoleId < 1) {
+                $errors['role_id'][] = 'The role_id filter must be a positive integer.';
+            } else {
+                $roleId = $parsedRoleId;
+            }
+        }
+
         $sortBy = null;
         if (array_key_exists('sort_by', $input) && $input['sort_by'] !== null && $input['sort_by'] !== '') {
             if (!is_string($input['sort_by'])) {
@@ -152,6 +163,7 @@ final class UserListValidator extends BaseValidator
             'status' => $status,
             'dept_id' => $deptId,
             'include_children' => $includeChildren,
+            'role_id' => $roleId,
             'sort_by' => $sortBy,
             'sort_dir' => $sortDir,
         ];

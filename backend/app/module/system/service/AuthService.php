@@ -27,9 +27,10 @@ use Webman\Config;
 
 /**
  * 管理员认证与会话管理服务（无状态）。
- * 负责登录核验、行锁/版本双复核令牌签发、当前会话查询（含部门名称与可见动态导航菜单树）、
+ * 负责登录核验、行锁/版本双复核令牌签发、当前会话查询（含部门名称、真实权限、5 档数据范围与可见导航树）、
  * 单端登出、行锁保护的个人改密强一致全量吊销以及非阻断认证事件派发。
  *
+ * @phpstan-import-type NormalizedDataScope from RbacResolver
  * @phpstan-type AuthUserPayload array{
  *     id: int,
  *     username: string,
@@ -41,6 +42,7 @@ use Webman\Config;
  *     status: int,
  *     is_super_admin: bool,
  *     permissions: list<string>,
+ *     data_scope: NormalizedDataScope,
  *     menus: list<array<string, mixed>>,
  *     last_login_at: string|null
  * }
@@ -55,16 +57,20 @@ final class AuthService
 
     private ?MenuService $menuService;
 
+    private ?RbacResolver $rbacResolver;
+
     public function __construct(
         ?RedisSessionStore $sessionStore = null,
         ?LoginRateLimiter $rateLimiter = null,
         ?EventBus $eventBus = null,
         ?MenuService $menuService = null,
+        ?RbacResolver $rbacResolver = null,
     ) {
         $this->sessionStore = $sessionStore;
         $this->rateLimiter = $rateLimiter;
         $this->eventBus = $eventBus;
         $this->menuService = $menuService;
+        $this->rbacResolver = $rbacResolver;
     }
 
     /**
@@ -211,39 +217,30 @@ final class AuthService
 
         $issued = $store->issueToken($userId, $expectedVersion, $clientIp, $userAgent);
 
-        // 签发后再次复核：若签发窗口内并发发生改密/禁用/强退/删除，立即撤销刚签出令牌且绝不回写旧版本 ctx
-        $latestAuthRow = UserTable::findForAuthContext($userId);
-        if (
-            $latestAuthRow === null
-            || (int) ($latestAuthRow[UserTable::STATUS] ?? 0) !== UserStatus::ENABLED->value
-            || (int) ($latestAuthRow[UserTable::SESSION_VERSION] ?? 0) !== $expectedVersion
-        ) {
+        try {
+            $userPayload = $this->resolveRbacResolver()->withStableUserContext(
+                $userId,
+                function (array $latestRow, array $context) use ($userId, $issued): array {
+                    $auth = new AuthContext($userId, $context['permissions'], $context['data_scope'], $context['is_super_admin'], $issued['token_hash']);
+
+                    return $this->assembleAuthUserPayload(UserTable::normalizeRow($latestRow), $auth);
+                },
+                $store,
+                $expectedVersion
+            );
+        } catch (Throwable $e) {
             $store->revokeSingleToken($issued['token_hash'], $userId);
             $this->dispatchNonBlockingEvent(new AdminLoginFailedEvent(
                 $normalizedUsername,
-                'session_version_conflict',
+                'authorization_conflict',
                 $clientIp,
                 $userAgent,
                 $requestId,
                 $nowIso
             ));
-
-            throw new AuthException('Invalid username or password');
+            throw $e;
         }
-
         $limiter->clear($normalizedUsername, $clientIp);
-
-        $isSuperAdmin = (bool) ((int) ($latestAuthRow[UserTable::IS_SUPER_ADMIN] ?? 0));
-        $deptId = isset($latestAuthRow[UserTable::DEPT_ID]) ? (int) $latestAuthRow[UserTable::DEPT_ID] : null;
-        $permissions = [];
-        $store->putUserContext($userId, [
-            'status' => UserStatus::ENABLED->value,
-            'is_super_admin' => $isSuperAdmin,
-            'session_version' => $expectedVersion,
-            'dept_id' => $deptId,
-            'permissions' => $permissions,
-            'data_scope' => $isSuperAdmin ? ['all' => true] : [],
-        ]);
 
         // 数据库提交、令牌签发与二次版本复核全部通过后再非阻断派发登录成功事件，避免并发拒签产生冗余成功事件
         $this->dispatchNonBlockingEvent(new AdminLoginSucceededEvent(
@@ -255,24 +252,11 @@ final class AuthService
             $nowIso
         ));
 
-        $row[UserTable::IS_SUPER_ADMIN] = $isSuperAdmin ? 1 : 0;
-        $row[UserTable::DEPT_ID] = $deptId;
-        $row[UserTable::LAST_LOGIN_AT] = $nowDb;
-        $row[UserTable::LAST_LOGIN_IP] = $clientIp;
-        $normalized = UserTable::normalizeRow($row);
-        $loginAuthContext = new AuthContext(
-            $userId,
-            $permissions,
-            $isSuperAdmin ? ['all' => true] : [],
-            $isSuperAdmin,
-            $issued['token_hash']
-        );
-
         return [
             'access_token' => $issued['token'],
             'token_type' => 'Bearer',
             'expires_in' => $issued['expires_in'],
-            'user' => $this->assembleAuthUserPayload($normalized, $loginAuthContext),
+            'user' => $userPayload,
         ];
     }
 
@@ -284,17 +268,27 @@ final class AuthService
     public function me(AuthContext $authContext): array
     {
         $userId = (int) $authContext->userId();
-        $row = UserTable::find($userId);
-        if ($row === null) {
-            throw new AuthException('Account does not exist');
+        $store = null;
+        $expectedVersion = null;
+        if ($authContext->tokenHash() !== null) {
+            $store = $this->resolveSessionStore();
+            $token = $store->getTokenPayload($authContext->tokenHash());
+            if ($token === null || $token['user_id'] !== $userId) {
+                throw new AuthException('Invalid or expired access token');
+            }
+            $expectedVersion = $token['session_version'];
         }
 
-        $normalized = UserTable::normalizeRow($row);
-        if ($normalized['status'] !== UserStatus::ENABLED->value) {
-            throw new AuthException('Account is disabled');
-        }
+        return $this->resolveRbacResolver()->withStableUserContext(
+            $userId,
+            function (array $row, array $context) use ($userId, $authContext): array {
+                $auth = new AuthContext($userId, $context['permissions'], $context['data_scope'], $context['is_super_admin'], $authContext->tokenHash());
 
-        return $this->assembleAuthUserPayload($normalized, $authContext);
+                return $this->assembleAuthUserPayload(UserTable::normalizeRow($row), $auth);
+            },
+            $store,
+            $expectedVersion
+        );
     }
 
     /**
@@ -390,6 +384,7 @@ final class AuthService
      * } $normalizedRow
      * @param list<string> $permissions
      * @param list<array<string, mixed>> $menus
+     * @param NormalizedDataScope|null $dataScope
      * @return AuthUserPayload
      */
     public static function buildAuthUserPayload(
@@ -397,7 +392,10 @@ final class AuthService
         array $permissions,
         ?string $deptName = null,
         array $menus = [],
+        ?array $dataScope = null,
     ): array {
+        $resolvedScope = $dataScope ?? RbacResolver::normalizeDataScope([], $normalizedRow['is_super_admin']);
+
         return [
             'id' => $normalizedRow['id'],
             'username' => $normalizedRow['username'],
@@ -409,13 +407,14 @@ final class AuthService
             'status' => $normalizedRow['status'],
             'is_super_admin' => $normalizedRow['is_super_admin'],
             'permissions' => array_values(array_unique($permissions)),
+            'data_scope' => $resolvedScope,
             'menus' => $menus,
             'last_login_at' => $normalizedRow['last_login_at'],
         ];
     }
 
     /**
-     * 结合归属部门名称与裁剪排序后的多级导航菜单树生成完整认证用户载荷。
+     * 结合归属部门名称、真实数据范围与裁剪排序后的多级导航菜单树生成完整认证用户载荷。
      *
      * @param array{
      *     id: int,
@@ -443,12 +442,14 @@ final class AuthService
         }
 
         $menus = $this->resolveMenuService()->buildNavigationTree($authContext);
+        $dataScope = RbacResolver::normalizeDataScope($authContext->dataScope(), $normalizedRow['is_super_admin']);
 
         return self::buildAuthUserPayload(
             $normalizedRow,
             $authContext->permissions(),
             $deptName,
-            $menus
+            $menus,
+            $dataScope
         );
     }
 
@@ -461,6 +462,17 @@ final class AuthService
         $resolved = Container::get(MenuService::class);
 
         return $resolved instanceof MenuService ? $resolved : new MenuService();
+    }
+
+    private function resolveRbacResolver(): RbacResolver
+    {
+        if ($this->rbacResolver !== null) {
+            return $this->rbacResolver;
+        }
+
+        $resolved = Container::get(RbacResolver::class);
+
+        return $resolved instanceof RbacResolver ? $resolved : new RbacResolver();
     }
 
     private function isAuthoritativeVersionUnchanged(int $userId, int $expectedVersion): bool

@@ -174,6 +174,30 @@ final class MenuTable extends BaseTable
     }
 
     /**
+     * 按主键升序对全部菜单行加共享锁（FOR SHARE），用于角色授权核验菜单存在性及计算祖先链生效权限码，
+     * 与菜单删除排他锁互斥以防并发删除造成悬空 menu_id。
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function lockAllForShare(): array
+    {
+        $rows = self::query()
+            ->orderBy(self::ID, 'asc')
+            ->sharedLock()
+            ->get();
+
+        $indexed = [];
+        foreach ($rows as $row) {
+            $arr = self::rowToArray($row);
+            if ($arr !== null) {
+                $indexed[(int) $arr[self::ID]] = $arr;
+            }
+        }
+
+        return $indexed;
+    }
+
+    /**
      * @return array<string, mixed>|null
      */
     public static function findByCode(string $code): ?array

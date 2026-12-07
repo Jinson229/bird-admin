@@ -269,16 +269,49 @@ test('FallbackHandler follows real FastRoute constraints, optional parameters, a
     }
 });
 
-test('DataScopeGuard enforces owner, department scope, and super admin boundaries', function (): void {
-    $member = new AuthContext(10, ['system:user:read'], ['dept_ids' => [3, 4]]);
+test('DataScopeGuard enforces owner, department scope, super admin, applyToQuery, and assertDeptAllowed boundaries', function (): void {
+    $member = new AuthContext(10, ['system:user:list'], ['all' => false, 'self_only' => false, 'dept_ids' => [3, 4]]);
+    $selfOnly = new AuthContext(10, ['system:user:list'], ['all' => false, 'self_only' => true, 'dept_ids' => []]);
+    $allScope = new AuthContext(20, ['system:user:list'], ['all' => true, 'self_only' => false, 'dept_ids' => []]);
     $superAdmin = new AuthContext(1, [], [], true);
 
+    // 1. assertOwnerOrScope 单条资源校验
     DataScopeGuard::assertOwnerOrScope($member, 10);
     DataScopeGuard::assertOwnerOrScope($member, 99, 4);
+    DataScopeGuard::assertOwnerOrScope($allScope, 99, 999);
     DataScopeGuard::assertOwnerOrScope($superAdmin, 99, 999);
-
     expect(static fn() => DataScopeGuard::assertOwnerOrScope($member, 99, 5))
         ->toThrow(ForbiddenException::class);
+    expect(static fn() => DataScopeGuard::assertOwnerOrScope($selfOnly, 99, 3))
+        ->toThrow(ForbiddenException::class);
+
+    // 2. assertDeptAllowed 写入目标部门校验
+    DataScopeGuard::assertDeptAllowed($superAdmin, null);
+    DataScopeGuard::assertDeptAllowed($allScope, null);
+    DataScopeGuard::assertDeptAllowed($member, 3);
+    expect(static fn() => DataScopeGuard::assertDeptAllowed($member, 5))
+        ->toThrow(ForbiddenException::class);
+    expect(static fn() => DataScopeGuard::assertDeptAllowed($member, null))
+        ->toThrow(ForbiddenException::class);
+    expect(static fn() => DataScopeGuard::assertDeptAllowed($selfOnly, 3))
+        ->toThrow(ForbiddenException::class);
+
+    // 3. applyToQuery SQL 条件生成验证（覆盖 ALL / 部门并集+本人分组 / 仅本人）
+    $conn = new Tests\Support\InMemoryUserConnection();
+
+    $qAll = $conn->table('sys_user')->select(['id']);
+    DataScopeGuard::applyToQuery($qAll, $allScope);
+    expect($qAll->toSql())->not->toContain('where');
+
+    $qDept = $conn->table('sys_user')->select(['id']);
+    DataScopeGuard::applyToQuery($qDept, $member, 'dept_id', 'id');
+    expect($qDept->toSql())->toContain('(`dept_id` in (?, ?) or `id` = ?)')
+        ->and($qDept->getBindings())->toBe([3, 4, 10]);
+
+    $qSelf = $conn->table('sys_user')->select(['id']);
+    DataScopeGuard::applyToQuery($qSelf, $selfOnly, 'dept_id', 'id');
+    expect($qSelf->toSql())->toContain('where `id` = ?')
+        ->and($qSelf->getBindings())->toBe([10]);
 });
 
 test('CorsMiddleware remains silent by default and exposes X-Request-Id when origin is allowlisted', function (): void {

@@ -342,7 +342,7 @@ describe('MenusPage: type-linked form, immutable code, permission-options, and r
     expect(capturedMenuUpdate.body?.code).toBeUndefined();
     expect(fetchCurrentUser).toHaveBeenCalledTimes(1);
     // 仍停留在菜单管理页，未被误踢至登录页
-    expect(screen.getByText('菜单管理')).toBeInTheDocument();
+    expect(screen.getByLabelText('按菜单标题筛选')).toBeInTheDocument();
   });
 
   it('links form fields by node type, pre-fills permission from registered route, warns on unregistered path, enforces double-submit lock, and hides controls when read-only', async () => {
@@ -623,7 +623,7 @@ describe('UsersPage department integration without system:dept:list permission',
     // 选择部门下拉「总公司」并搜索，验证真实发出带 dept_id=1 的查询请求
     await user.click(screen.getByLabelText('按部门筛选'));
     await user.click(await screen.findByRole('option', { name: '总公司' }));
-    await user.click(screen.getByRole('button', { name: /搜索/ }));
+    await user.click(screen.getByRole('button', { name: /查询/ }));
     await waitFor(() => {
       expect(requestedUserUrls.some((u) => u.includes('dept_id=1'))).toBe(true);
     });
@@ -1079,7 +1079,7 @@ describe('DeptsPage & MenusPage: loading/error/retry/empty states, race-safe fil
       id: '1',
       username: 'admin',
       permissions: ['system:menu:list', 'system:menu:sync'],
-      isSuperAdmin: false,
+      isSuperAdmin: true,
       menus: [],
     }));
 
@@ -1093,7 +1093,7 @@ describe('DeptsPage & MenusPage: loading/error/retry/empty states, race-safe fil
             id: '1',
             username: 'admin',
             permissions: ['system:menu:list', 'system:menu:sync'],
-            isSuperAdmin: false,
+            isSuperAdmin: true,
             menus: [],
           },
         }}

@@ -7,14 +7,7 @@ import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateView
 import { ApiError } from '@/common/http/errors';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -47,6 +40,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { listSystemDeptOptions } from '../api/depts';
+import { listSystemRoleOptions } from '../api/roles';
 import {
   deleteSystemUser,
   kickSystemUser,
@@ -116,6 +110,7 @@ export function UsersPage() {
   const [nicknameInput, setNicknameInput] = useState('');
   const [statusInput, setStatusInput] = useState<StatusFilterValue>('all');
   const [deptFilterInput, setDeptFilterInput] = useState<string>('all');
+  const [roleFilterInput, setRoleFilterInput] = useState<string>('all');
 
   // 实际驱动服务端查询的参数状态
   const [query, setQuery] = useState<UserListQuery>({
@@ -125,6 +120,7 @@ export function UsersPage() {
     nickname: '',
     status: '',
     dept_id: '',
+    role_id: '',
     sort_by: 'id',
     sort_dir: 'desc',
   });
@@ -147,9 +143,20 @@ export function UsersPage() {
     retry: false,
   });
 
+  // 消费仅需认证即可访问的启用态角色选项（不依赖 system:role:list 权限）
+  const roleOptionsQuery = useQuery({
+    queryKey: ['system', 'roles', 'options'] as const,
+    queryFn: ({ signal }) => listSystemRoleOptions(signal),
+    retry: false,
+  });
+
   const deptOptions = useMemo(
     () => (Array.isArray(deptOptionsQuery.data) ? deptOptionsQuery.data : []),
     [deptOptionsQuery.data]
+  );
+  const roleOptions = useMemo(
+    () => (Array.isArray(roleOptionsQuery.data) ? roleOptionsQuery.data : []),
+    [roleOptionsQuery.data]
   );
   const flatDeptFilterOptions = useMemo(() => flattenDeptTreeOptions(deptOptions), [deptOptions]);
   const deptFilterItemsMap = useMemo(() => {
@@ -159,6 +166,14 @@ export function UsersPage() {
     }
     return map;
   }, [flatDeptFilterOptions]);
+
+  const roleFilterItemsMap = useMemo(() => {
+    const map: Record<string, string> = { all: '全部角色' };
+    for (const opt of roleOptions) {
+      map[String(opt.id)] = opt.name;
+    }
+    return map;
+  }, [roleOptions]);
 
   const invalidateUsers = () => {
     void queryClient.invalidateQueries({ queryKey: ['system', 'users'] });
@@ -172,6 +187,7 @@ export function UsersPage() {
       nickname: nicknameInput.trim(),
       status: statusInput === 'all' ? '' : statusInput,
       dept_id: deptFilterInput === 'all' ? '' : deptFilterInput,
+      role_id: roleFilterInput === 'all' ? '' : roleFilterInput,
     }));
   };
 
@@ -180,6 +196,7 @@ export function UsersPage() {
     setNicknameInput('');
     setStatusInput('all');
     setDeptFilterInput('all');
+    setRoleFilterInput('all');
     setQuery({
       page: 1,
       page_size: 20,
@@ -187,6 +204,7 @@ export function UsersPage() {
       nickname: '',
       status: '',
       dept_id: '',
+      role_id: '',
       sort_by: 'id',
       sort_dir: 'desc',
     });
@@ -272,39 +290,9 @@ export function UsersPage() {
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader>
-          <CardTitle>管理员管理</CardTitle>
-          <CardDescription>管理系统管理员账号、启用状态与在线会话安全。</CardDescription>
-          <CardAction className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void usersQuery.refetch()}
-              disabled={usersQuery.isFetching}
-            >
-              <RefreshCw aria-hidden="true" />
-              刷新
-            </Button>
-            <PermissionGuard code="system:user:create">
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  setEditingUser(null);
-                  setFormOpen(true);
-                }}
-              >
-                <Plus aria-hidden="true" />
-                新建管理员
-              </Button>
-            </PermissionGuard>
-          </CardAction>
-        </CardHeader>
-
         <CardContent className="space-y-4">
           <form
-            className="grid grid-cols-1 gap-3 md:grid-cols-7"
+            className="flex flex-wrap items-center gap-2"
             onSubmit={(e) => {
               e.preventDefault();
               handleSearch();
@@ -313,12 +301,14 @@ export function UsersPage() {
             <Input
               aria-label="按用户名筛选"
               placeholder="用户名"
+              className="w-36"
               value={usernameInput}
               onChange={(e) => setUsernameInput(e.target.value)}
             />
             <Input
               aria-label="按昵称筛选"
               placeholder="昵称"
+              className="w-36"
               value={nicknameInput}
               onChange={(e) => setNicknameInput(e.target.value)}
             />
@@ -331,7 +321,7 @@ export function UsersPage() {
                 }
               }}
             >
-              <SelectTrigger aria-label="按部门筛选" className="w-full">
+              <SelectTrigger aria-label="按部门筛选" className="w-40">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -339,6 +329,27 @@ export function UsersPage() {
                 {flatDeptFilterOptions.map((opt) => (
                   <SelectItem key={opt.id} value={opt.id}>
                     {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              items={roleFilterItemsMap}
+              value={roleFilterInput}
+              onValueChange={(val) => {
+                if (typeof val === 'string') {
+                  setRoleFilterInput(val);
+                }
+              }}
+            >
+              <SelectTrigger aria-label="按角色筛选" className="w-36">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">全部角色</SelectItem>
+                {roleOptions.map((opt) => (
+                  <SelectItem key={String(opt.id)} value={String(opt.id)}>
+                    {opt.name}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -352,7 +363,7 @@ export function UsersPage() {
                 }
               }}
             >
-              <SelectTrigger aria-label="按状态筛选" className="w-full">
+              <SelectTrigger aria-label="按状态筛选" className="w-28">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -380,7 +391,7 @@ export function UsersPage() {
                 }
               }}
             >
-              <SelectTrigger aria-label="排序字段" className="w-full">
+              <SelectTrigger aria-label="排序字段" className="w-36">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -404,7 +415,7 @@ export function UsersPage() {
                 }
               }}
             >
-              <SelectTrigger aria-label="排序方向" className="w-full">
+              <SelectTrigger aria-label="排序方向" className="w-24">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -412,14 +423,41 @@ export function UsersPage() {
                 <SelectItem value="asc">升序</SelectItem>
               </SelectContent>
             </Select>
-            <div className="flex gap-2">
-              <Button type="submit" size="sm" className="flex-1">
-                <Search aria-hidden="true" />
-                搜索
+
+            <Button type="submit" variant="secondary">
+              <Search aria-hidden="true" />
+              查询
+            </Button>
+            <Button type="button" variant="outline" onClick={handleResetFilters}>
+              重置
+            </Button>
+
+            <div className="ml-auto flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="刷新"
+                onClick={() => void usersQuery.refetch()}
+                disabled={usersQuery.isFetching}
+              >
+                <RefreshCw
+                  className={usersQuery.isFetching ? 'size-4 animate-spin' : 'size-4'}
+                  aria-hidden="true"
+                />
               </Button>
-              <Button type="button" variant="outline" size="sm" onClick={handleResetFilters}>
-                重置
-              </Button>
+              <PermissionGuard code="system:user:create">
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setEditingUser(null);
+                    setFormOpen(true);
+                  }}
+                >
+                  <Plus aria-hidden="true" />
+                  新建管理员
+                </Button>
+              </PermissionGuard>
             </div>
           </form>
 
@@ -448,6 +486,7 @@ export function UsersPage() {
                       <TableHead>用户名</TableHead>
                       <TableHead>昵称</TableHead>
                       <TableHead>所属部门</TableHead>
+                      <TableHead>绑定角色</TableHead>
                       <TableHead>联系方式</TableHead>
                       <TableHead>状态</TableHead>
                       <TableHead>最近登录</TableHead>
@@ -467,6 +506,22 @@ export function UsersPage() {
                         <TableCell>{record.nickname}</TableCell>
                         <TableCell className="text-sm text-muted-foreground">
                           {record.dept_name ?? '—'}
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex flex-wrap gap-1">
+                            {Array.isArray(record.roles) && record.roles.length > 0 ? (
+                              record.roles.map((r) => (
+                                <Badge
+                                  key={String(r.id)}
+                                  variant={r.status === 1 ? 'outline' : 'secondary'}
+                                >
+                                  {r.name}
+                                </Badge>
+                              ))
+                            ) : (
+                              <span className="text-xs text-muted-foreground">—</span>
+                            )}
+                          </div>
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
                           <div>{record.email ?? '-'}</div>
@@ -624,6 +679,7 @@ export function UsersPage() {
         open={formOpen}
         editingUser={editingUser}
         deptOptions={deptOptions}
+        roleOptions={roleOptions}
         onOpenChange={(nextOpen) => {
           setFormOpen(nextOpen);
           if (!nextOpen) {

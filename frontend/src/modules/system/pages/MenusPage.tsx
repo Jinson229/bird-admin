@@ -17,14 +17,7 @@ import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateView
 import { ApiError } from '@/common/http/errors';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -125,7 +118,7 @@ function getTypeLabel(type: number): string {
  * - 写操作成功后自动刷新菜单树并调用 refreshUser() 同步侧边栏，刷新失败时保留已保存态并弹非阻塞告警。
  */
 export function MenusPage() {
-  const { hasPermission, refreshUser } = useAuth();
+  const { user, hasPermission, refreshUser } = useAuth();
   const queryClient = useQueryClient();
 
   const [titleInput, setTitleInput] = useState('');
@@ -173,9 +166,9 @@ export function MenusPage() {
     [menuNodes, collapsedIds]
   );
 
-  const canCreate = hasPermission('system:menu:create');
+  const canCreate = Boolean(user?.isSuperAdmin) && hasPermission('system:menu:create');
   const canUpdate = hasPermission('system:menu:update');
-  const canDelete = hasPermission('system:menu:delete');
+  const canDelete = Boolean(user?.isSuperAdmin) && hasPermission('system:menu:delete');
   const hasAnyRowAction = canCreate || canUpdate || canDelete;
 
   const syncNavigationAfterMenuMutation = () => {
@@ -236,35 +229,14 @@ export function MenusPage() {
     menusQuery.error instanceof Error ? menusQuery.error.message : '加载菜单树失败，请稍后重试。';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <Card>
-        <CardHeader>
-          <CardTitle className="text-xl">菜单管理</CardTitle>
-          <CardDescription>
-            管理动态侧边栏导航树与按钮权限节点；模块内置菜单支持通过 php webman system:sync-menus 一键自动同步。
-          </CardDescription>
-          <CardAction className="flex items-center gap-2">
-            <PermissionGuard code="system:menu:sync">
-              <Button type="button" variant="outline" onClick={() => setSyncDialogOpen(true)}>
-                <WandSparkles aria-hidden="true" />
-                一键同步菜单
-              </Button>
-            </PermissionGuard>
-            <PermissionGuard code="system:menu:create">
-              <Button type="button" onClick={openCreateRoot}>
-                <Plus aria-hidden="true" />
-                新建菜单
-              </Button>
-            </PermissionGuard>
-          </CardAction>
-        </CardHeader>
-
         <CardContent className="space-y-4">
-          <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-3">
+          <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
             <Input
               aria-label="按菜单标题筛选"
-              placeholder="按标题搜索"
-              className="w-52"
+              placeholder="菜单标题"
+              className="w-44"
               value={titleInput}
               onChange={(e) => setTitleInput(e.target.value)}
             />
@@ -277,7 +249,7 @@ export function MenusPage() {
                 }
               }}
             >
-              <SelectTrigger aria-label="按类型筛选" className="w-36">
+              <SelectTrigger aria-label="按类型筛选" className="w-32">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -296,7 +268,7 @@ export function MenusPage() {
                 }
               }}
             >
-              <SelectTrigger aria-label="按状态筛选" className="w-36">
+              <SelectTrigger aria-label="按状态筛选" className="w-28">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -329,18 +301,33 @@ export function MenusPage() {
             >
               全部收起
             </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              aria-label="刷新菜单树"
-              onClick={() => void menusQuery.refetch()}
-            >
-              <RefreshCw
-                className={menusQuery.isFetching ? 'size-4 animate-spin' : 'size-4'}
-                aria-hidden="true"
-              />
-            </Button>
+
+            <div className="ml-auto flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="刷新菜单树"
+                onClick={() => void menusQuery.refetch()}
+              >
+                <RefreshCw
+                  className={menusQuery.isFetching ? 'size-4 animate-spin' : 'size-4'}
+                  aria-hidden="true"
+                />
+              </Button>
+              {user?.isSuperAdmin ? <PermissionGuard code="system:menu:sync">
+                <Button type="button" variant="outline" onClick={() => setSyncDialogOpen(true)}>
+                  <WandSparkles aria-hidden="true" />
+                  一键同步菜单
+                </Button>
+              </PermissionGuard> : null}
+              {canCreate ? <PermissionGuard code="system:menu:create">
+                <Button type="button" onClick={openCreateRoot}>
+                  <Plus aria-hidden="true" />
+                  新建菜单
+                </Button>
+              </PermissionGuard> : null}
+            </div>
           </form>
 
           {menusQuery.isPending ? (
@@ -355,7 +342,7 @@ export function MenusPage() {
           ) : visibleRows.length === 0 ? (
             <EmptyView
               title="暂无匹配的菜单节点"
-              description="请调整筛选条件，或运行 php webman system:sync-menus 同步模块菜单。"
+              description="请调整筛选条件，或点击「一键同步菜单」生成默认菜单。"
             />
           ) : (
             <div className="rounded-md border">
@@ -502,6 +489,7 @@ export function MenusPage() {
         defaultParent={defaultParent}
         menuTree={fullTree}
         permissionOptions={permissionOptions}
+        canManageAuthorization={Boolean(user?.isSuperAdmin)}
         onOpenChange={setFormOpen}
         onSaved={syncNavigationAfterMenuMutation}
       />

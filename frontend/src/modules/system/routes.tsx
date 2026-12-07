@@ -7,6 +7,7 @@ import { ChangePasswordDialog } from './components/ChangePasswordDialog';
 import { DeptsPage } from './pages/DeptsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MenusPage } from './pages/MenusPage';
+import { RolesPage } from './pages/RolesPage';
 import { UsersPage } from './pages/UsersPage';
 
 export const systemPermissions: readonly string[] = [
@@ -28,6 +29,11 @@ export const systemPermissions: readonly string[] = [
   'system:menu:update',
   'system:menu:delete',
   'system:menu:sync',
+  'system:role:list',
+  'system:role:view',
+  'system:role:create',
+  'system:role:update',
+  'system:role:delete',
 ];
 
 export const systemPublicRoutes: readonly AppRouteDefinition[] = [
@@ -43,6 +49,11 @@ export const systemRoutes: readonly AppRouteDefinition[] = [
     path: '/system/users',
     permission: 'system:user:list',
     element: <UsersPage />,
+  },
+  {
+    path: '/system/roles',
+    permission: 'system:role:list',
+    element: <RolesPage />,
   },
   {
     path: '/system/depts',
@@ -63,6 +74,13 @@ export const systemMenus: readonly MenuItemDefinition[] = [
     path: '/system/users',
     permission: 'system:user:list',
     order: 10,
+  },
+  {
+    key: 'system-roles',
+    label: '角色管理',
+    path: '/system/roles',
+    permission: 'system:role:list',
+    order: 15,
   },
   {
     key: 'system-depts',

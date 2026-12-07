@@ -31,6 +31,7 @@ use Webman\Config;
  *     status: int,
  *     is_super_admin: bool,
  *     session_version: int,
+ *     rbac_version?: int,
  *     dept_id: int|null,
  *     permissions: list<string>,
  *     data_scope: array<string, mixed>
@@ -273,6 +274,7 @@ final class RedisSessionStore
             'status' => (int) $decoded['status'],
             'is_super_admin' => (bool) ($decoded['is_super_admin'] ?? false),
             'session_version' => (int) $decoded['session_version'],
+            'rbac_version' => isset($decoded['rbac_version']) ? (int) $decoded['rbac_version'] : 0,
             'dept_id' => isset($decoded['dept_id']) ? (int) $decoded['dept_id'] : null,
             'permissions' => $permissions,
             'data_scope' => $dataScope,

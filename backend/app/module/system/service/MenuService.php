@@ -8,12 +8,15 @@ use app\common\auth\AuthContext;
 use app\common\database\BaseTable;
 use app\common\database\TransactionManager;
 use app\common\exception\ConflictException;
+use app\common\exception\ForbiddenException;
 use app\common\exception\NotFoundException;
 use app\common\exception\ValidationException;
 use app\common\module\ModuleRegistry;
 use app\module\system\enum\MenuType;
 use app\module\system\enum\UserStatus;
 use app\module\system\table\MenuTable;
+use app\module\system\table\RbacMetaTable;
+use app\module\system\table\RoleMenuTable;
 use app\module\system\validator\MenuValidator;
 use Illuminate\Database\QueryException;
 
@@ -103,8 +106,9 @@ final class MenuService
      *
      * @return array{created: int, updated: int, skipped: int, reset: bool}
      */
-    public function syncModuleMenus(bool $resetDisplayMeta = false): array
+    public function syncModuleMenus(AuthContext $actor, bool $resetDisplayMeta = false): array
     {
+        self::assertSuperAdmin($actor);
         $initializer = new SystemDefaultsInitializer($this->resolveRegistry());
         $stats = $initializer->syncModuleMenus($resetDisplayMeta);
 
@@ -135,8 +139,9 @@ final class MenuService
      * @param array<string, mixed> $rawInput
      * @return NormalizedMenuRow
      */
-    public function create(array $rawInput): array
+    public function create(AuthContext $actor, array $rawInput): array
     {
+        self::assertSuperAdmin($actor);
         $data = MenuValidator::validateCreate($rawInput, $this->resolveRegistry());
 
         try {
@@ -160,7 +165,7 @@ final class MenuService
                 ];
                 self::assertTreeInvariants($provisional);
 
-                return (int) MenuTable::insertGetId([
+                $menuId = (int) MenuTable::insertGetId([
                     MenuTable::PARENT_ID => $data['parent_id'],
                     MenuTable::CODE => $data['code'],
                     MenuTable::TYPE => $data['type'],
@@ -174,6 +179,9 @@ final class MenuService
                     MenuTable::CREATED_AT => $now,
                     MenuTable::UPDATED_AT => $now,
                 ]);
+                RbacMetaTable::bumpVersion();
+
+                return $menuId;
             });
         } catch (QueryException $e) {
             if (BaseTable::isDuplicateKeyException($e)) {
@@ -193,11 +201,11 @@ final class MenuService
      * @param array<string, mixed> $rawInput
      * @return NormalizedMenuRow
      */
-    public function update(int $id, array $rawInput): array
+    public function update(AuthContext $actor, int $id, array $rawInput): array
     {
         $registry = $this->resolveRegistry();
 
-        TransactionManager::run(static function () use ($id, $rawInput, $registry): void {
+        TransactionManager::run(static function () use ($actor, $id, $rawInput, $registry): void {
             $locked = MenuTable::lockAllForUpdate();
             if (!isset($locked[$id])) {
                 throw new NotFoundException('Menu not found');
@@ -206,6 +214,14 @@ final class MenuService
             $existing = $locked[$id];
             $existingCode = (string) $existing[MenuTable::CODE];
             $data = MenuValidator::validateUpdate($rawInput, $existingCode, $registry);
+            if (!$actor->isSuperAdmin()) {
+                $normalizedExisting = MenuTable::normalizeRow($existing);
+                foreach (['parent_id', 'type', 'route_path', 'permission_code', 'status'] as $field) {
+                    if ($data[$field] !== $normalizedExisting[$field]) {
+                        throw new ForbiddenException('Only a super admin can change menu authorization fields');
+                    }
+                }
+            }
 
             $provisional = $locked;
             $provisional[$id][MenuTable::PARENT_ID] = $data['parent_id'];
@@ -225,6 +241,7 @@ final class MenuService
                 MenuTable::STATUS => $data['status'],
                 MenuTable::UPDATED_AT => date('Y-m-d H:i:s'),
             ]);
+            RbacMetaTable::bumpVersion();
         });
 
         return $this->detail($id);
@@ -233,8 +250,9 @@ final class MenuService
     /**
      * 受保护硬删除菜单：事务排他锁内存在子菜单时拒绝删除并返回 HTTP 409。
      */
-    public function delete(int $id): void
+    public function delete(AuthContext $actor, int $id): void
     {
+        self::assertSuperAdmin($actor);
         TransactionManager::run(static function () use ($id): void {
             $locked = MenuTable::lockAllForUpdate();
             if (!isset($locked[$id])) {
@@ -250,8 +268,20 @@ final class MenuService
                 }
             }
 
+            if (RoleMenuTable::existsByMenuIdForShare($id)) {
+                throw new ConflictException('Cannot delete a menu node that is referenced by role permissions');
+            }
+
             MenuTable::deleteById($id);
+            RbacMetaTable::bumpVersion();
         });
+    }
+
+    private static function assertSuperAdmin(AuthContext $actor): void
+    {
+        if (!$actor->isSuperAdmin()) {
+            throw new ForbiddenException('Only a super admin can manage menu authorization topology');
+        }
     }
 
     /**

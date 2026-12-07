@@ -13,8 +13,9 @@ use PDO;
 use PDOException;
 
 /**
- * 仅用于无外部 MySQL 环境的 Unit/Feature 测试内存连接，支持 sys_user / sys_dept / sys_menu 多表 CRUD、
- * 事务回滚、唯一索引约束（1062）、条件更新、原子自增、转义 LIKE 筛选、多列稳定排序与分页统计。
+ * 仅用于无外部 MySQL 环境的 Unit/Feature 测试内存连接，支持 sys_user / sys_dept / sys_menu /
+ * sys_role / sys_user_role / sys_role_menu / sys_role_dept / sys_rbac_meta 全表 CRUD、
+ * 事务回滚、唯一索引约束（1062）、条件更新、原子自增、括号 OR 分组过滤、转义 LIKE 筛选、多列稳定排序与分页统计。
  */
 final class InMemoryUserConnection extends Connection
 {
@@ -27,20 +28,45 @@ final class InMemoryUserConnection extends Connection
     /** @var array<int, array<string, mixed>> sys_menu 内存表行集 */
     public array $menus = [];
 
+    /** @var array<int, array<string, mixed>> sys_role 内存表行集 */
+    public array $roles = [];
+
+    /** @var list<array{user_id: int, role_id: int}> */
+    public array $userRoles = [];
+
+    /** @var list<array{role_id: int, menu_id: int}> */
+    public array $roleMenus = [];
+
+    /** @var list<array{role_id: int, dept_id: int}> */
+    public array $roleDepts = [];
+
+    /** @var array<int, array<string, mixed>> sys_rbac_meta 单行版本表 */
+    public array $rbacMeta = [
+        1 => ['id' => 1, 'rbac_version' => 1, 'updated_at' => '2026-12-06 08:00:00'],
+    ];
+
     public int $autoIncrement = 1;
 
     public int $deptAutoIncrement = 1;
 
     public int $menuAutoIncrement = 1;
 
+    public int $roleAutoIncrement = 1;
+
     /**
      * @var list<array{
      *     rows: array<int, array<string, mixed>>,
      *     depts: array<int, array<string, mixed>>,
      *     menus: array<int, array<string, mixed>>,
+     *     roles: array<int, array<string, mixed>>,
+     *     userRoles: list<array{user_id: int, role_id: int}>,
+     *     roleMenus: list<array{role_id: int, menu_id: int}>,
+     *     roleDepts: list<array{role_id: int, dept_id: int}>,
+     *     rbacMeta: array<int, array<string, mixed>>,
      *     autoIncrement: int,
      *     deptAutoIncrement: int,
-     *     menuAutoIncrement: int
+     *     menuAutoIncrement: int,
+     *     roleAutoIncrement: int
      * }>
      */
     private array $txSnapshots = [];
@@ -50,6 +76,9 @@ final class InMemoryUserConnection extends Connection
 
     /** @var (callable(string, array<int|string, mixed>): void)|null */
     public $beforeUpdateHook = null;
+
+    /** @var (callable(string, array<int|string, mixed>): void)|null */
+    public $beforeSelectHook = null;
 
     public function __construct(string $name = 'mysql')
     {
@@ -168,6 +197,34 @@ final class InMemoryUserConnection extends Connection
     }
 
     /**
+     * @param array<string, mixed> $row
+     */
+    public function seedRole(array $row): int
+    {
+        $id = isset($row['id']) ? (int) $row['id'] : $this->roleAutoIncrement++;
+        if ($id >= $this->roleAutoIncrement) {
+            $this->roleAutoIncrement = $id + 1;
+        }
+
+        $record = array_merge([
+            'id' => $id,
+            'code' => '',
+            'name' => '',
+            'data_scope' => 4,
+            'sort' => 0,
+            'status' => 1,
+            'remark' => '',
+            'created_at' => '2026-12-06 08:00:00',
+            'updated_at' => '2026-12-06 08:00:00',
+        ], $row);
+        $record['id'] = $id;
+
+        $this->roles[$id] = $record;
+
+        return $id;
+    }
+
+    /**
      * @template TReturn
      * @param \Closure(Connection): TReturn $callback
      * @param int $attempts
@@ -195,9 +252,15 @@ final class InMemoryUserConnection extends Connection
             'rows' => $this->rows,
             'depts' => $this->depts,
             'menus' => $this->menus,
+            'roles' => $this->roles,
+            'userRoles' => $this->userRoles,
+            'roleMenus' => $this->roleMenus,
+            'roleDepts' => $this->roleDepts,
+            'rbacMeta' => $this->rbacMeta,
             'autoIncrement' => $this->autoIncrement,
             'deptAutoIncrement' => $this->deptAutoIncrement,
             'menuAutoIncrement' => $this->menuAutoIncrement,
+            'roleAutoIncrement' => $this->roleAutoIncrement,
         ];
         $this->transactions++;
         $this->transactionsManager?->begin($this->getName() ?? 'mysql', $this->transactions);
@@ -222,9 +285,15 @@ final class InMemoryUserConnection extends Connection
             $this->rows = $snapshot['rows'];
             $this->depts = $snapshot['depts'];
             $this->menus = $snapshot['menus'];
+            $this->roles = $snapshot['roles'];
+            $this->userRoles = $snapshot['userRoles'];
+            $this->roleMenus = $snapshot['roleMenus'];
+            $this->roleDepts = $snapshot['roleDepts'];
+            $this->rbacMeta = $snapshot['rbacMeta'];
             $this->autoIncrement = $snapshot['autoIncrement'];
             $this->deptAutoIncrement = $snapshot['deptAutoIncrement'];
             $this->menuAutoIncrement = $snapshot['menuAutoIncrement'];
+            $this->roleAutoIncrement = $snapshot['roleAutoIncrement'];
             $this->transactions--;
         }
         $this->transactionsManager?->rollback($this->getName() ?? 'mysql', $this->transactions);
@@ -263,6 +332,67 @@ final class InMemoryUserConnection extends Connection
             return $this->seedMenu($record);
         }
 
+        if ($table === 'sys_role') {
+            $code = strtolower((string) ($record['code'] ?? ''));
+            foreach ($this->roles as $existing) {
+                if (strtolower((string) $existing['code']) === $code) {
+                    $this->throwDuplicateKey($query, $bindings, "uk_sys_role_code:{$code}");
+                }
+            }
+
+            return $this->seedRole($record);
+        }
+
+        if ($table === 'sys_user_role') {
+            $uid = (int) ($record['user_id'] ?? 0);
+            $rid = (int) ($record['role_id'] ?? 0);
+            foreach ($this->userRoles as $existing) {
+                if ($existing['user_id'] === $uid && $existing['role_id'] === $rid) {
+                    $this->throwDuplicateKey($query, $bindings, "pk_sys_user_role:{$uid}:{$rid}");
+                }
+            }
+            $this->userRoles[] = ['user_id' => $uid, 'role_id' => $rid];
+
+            return $uid;
+        }
+
+        if ($table === 'sys_role_menu') {
+            $rid = (int) ($record['role_id'] ?? 0);
+            $mid = (int) ($record['menu_id'] ?? 0);
+            foreach ($this->roleMenus as $existing) {
+                if ($existing['role_id'] === $rid && $existing['menu_id'] === $mid) {
+                    $this->throwDuplicateKey($query, $bindings, "pk_sys_role_menu:{$rid}:{$mid}");
+                }
+            }
+            $this->roleMenus[] = ['role_id' => $rid, 'menu_id' => $mid];
+
+            return $rid;
+        }
+
+        if ($table === 'sys_role_dept') {
+            $rid = (int) ($record['role_id'] ?? 0);
+            $did = (int) ($record['dept_id'] ?? 0);
+            foreach ($this->roleDepts as $existing) {
+                if ($existing['role_id'] === $rid && $existing['dept_id'] === $did) {
+                    $this->throwDuplicateKey($query, $bindings, "pk_sys_role_dept:{$rid}:{$did}");
+                }
+            }
+            $this->roleDepts[] = ['role_id' => $rid, 'dept_id' => $did];
+
+            return $rid;
+        }
+
+        if ($table === 'sys_rbac_meta') {
+            $id = (int) ($record['id'] ?? 1);
+            $this->rbacMeta[$id] = [
+                'id' => $id,
+                'rbac_version' => (int) ($record['rbac_version'] ?? 1),
+                'updated_at' => (string) ($record['updated_at'] ?? date('Y-m-d H:i:s')),
+            ];
+
+            return $id;
+        }
+
         $username = strtolower((string) ($record['username'] ?? ''));
         foreach ($this->rows as $existing) {
             if (strtolower((string) $existing['username']) === $username) {
@@ -290,6 +420,9 @@ final class InMemoryUserConnection extends Connection
      */
     public function select($query, $bindings = [], $useReadPdo = true, array $fetchUsing = []): array
     {
+        if ($this->beforeSelectHook !== null) {
+            ($this->beforeSelectHook)($query, $bindings);
+        }
         $this->executedSql[] = $query;
         $table = $this->detectTableName($query);
         $filtered = $this->filterRows($table, $query, $bindings);
@@ -376,6 +509,23 @@ final class InMemoryUserConnection extends Connection
                 $affected++;
                 continue;
             }
+            if ($table === 'sys_role') {
+                foreach ($assignments as $col => $val) {
+                    $this->roles[$id][$col] = $val;
+                }
+                $affected++;
+                continue;
+            }
+            if ($table === 'sys_rbac_meta') {
+                foreach ($increments as $col => $delta) {
+                    $this->rbacMeta[$id][$col] = ((int) ($this->rbacMeta[$id][$col] ?? 0)) + $delta;
+                }
+                foreach ($assignments as $col => $val) {
+                    $this->rbacMeta[$id][$col] = $val;
+                }
+                $affected++;
+                continue;
+            }
 
             foreach ($increments as $col => $delta) {
                 $this->rows[$id][$col] = ((int) ($this->rows[$id][$col] ?? 0)) + $delta;
@@ -402,6 +552,70 @@ final class InMemoryUserConnection extends Connection
 
         $matched = $this->filterRows($table, sprintf('select * from `%s` where %s', $table, $matches[1]), $bindings);
         $deleted = 0;
+
+        if ($table === 'sys_user_role') {
+            $remaining = [];
+            foreach ($this->userRoles as $row) {
+                $hit = false;
+                foreach ($matched as $m) {
+                    if ($row['user_id'] === (int) $m['user_id'] && $row['role_id'] === (int) $m['role_id']) {
+                        $hit = true;
+                        break;
+                    }
+                }
+                if ($hit) {
+                    $deleted++;
+                } else {
+                    $remaining[] = $row;
+                }
+            }
+            $this->userRoles = $remaining;
+
+            return $deleted;
+        }
+
+        if ($table === 'sys_role_menu') {
+            $remaining = [];
+            foreach ($this->roleMenus as $row) {
+                $hit = false;
+                foreach ($matched as $m) {
+                    if ($row['role_id'] === (int) $m['role_id'] && $row['menu_id'] === (int) $m['menu_id']) {
+                        $hit = true;
+                        break;
+                    }
+                }
+                if ($hit) {
+                    $deleted++;
+                } else {
+                    $remaining[] = $row;
+                }
+            }
+            $this->roleMenus = $remaining;
+
+            return $deleted;
+        }
+
+        if ($table === 'sys_role_dept') {
+            $remaining = [];
+            foreach ($this->roleDepts as $row) {
+                $hit = false;
+                foreach ($matched as $m) {
+                    if ($row['role_id'] === (int) $m['role_id'] && $row['dept_id'] === (int) $m['dept_id']) {
+                        $hit = true;
+                        break;
+                    }
+                }
+                if ($hit) {
+                    $deleted++;
+                } else {
+                    $remaining[] = $row;
+                }
+            }
+            $this->roleDepts = $remaining;
+
+            return $deleted;
+        }
+
         foreach ($matched as $row) {
             $id = (int) $row['id'];
             if ($table === 'sys_dept' && isset($this->depts[$id])) {
@@ -409,6 +623,9 @@ final class InMemoryUserConnection extends Connection
                 $deleted++;
             } elseif ($table === 'sys_menu' && isset($this->menus[$id])) {
                 unset($this->menus[$id]);
+                $deleted++;
+            } elseif ($table === 'sys_role' && isset($this->roles[$id])) {
+                unset($this->roles[$id]);
                 $deleted++;
             } elseif ($table === 'sys_user' && isset($this->rows[$id])) {
                 unset($this->rows[$id]);
@@ -425,20 +642,25 @@ final class InMemoryUserConnection extends Connection
     }
 
     /**
-     * @return array<int, array<string, mixed>>
+     * @return list<array<string, mixed>>
      */
     private function tableRows(string $table): array
     {
         return match ($table) {
-            'sys_dept' => $this->depts,
-            'sys_menu' => $this->menus,
-            default => $this->rows,
+            'sys_dept' => array_values($this->depts),
+            'sys_menu' => array_values($this->menus),
+            'sys_role' => array_values($this->roles),
+            'sys_user_role' => $this->userRoles,
+            'sys_role_menu' => $this->roleMenus,
+            'sys_role_dept' => $this->roleDepts,
+            'sys_rbac_meta' => array_values($this->rbacMeta),
+            default => array_values($this->rows),
         };
     }
 
     private function detectTableName(string $query): string
     {
-        if (preg_match('/(?:from|into|update)\s+`?(sys_dept|sys_menu|sys_user)`?/i', $query, $m) === 1) {
+        if (preg_match('/(?:from|into|update)\s+`?(sys_user_role|sys_role_menu|sys_role_dept|sys_rbac_meta|sys_role|sys_dept|sys_menu|sys_user)`?/i', $query, $m) === 1) {
             return strtolower($m[1]);
         }
 
@@ -504,6 +726,8 @@ final class InMemoryUserConnection extends Connection
     }
 
     /**
+     * 支持顶层 AND 及括号内 OR 分组（用于 DataScopeGuard::applyToQuery 生成的 `(dept_id in (?, ?) or id = ?)`）。
+     *
      * @param array<int|string, mixed> $bindings
      * @return list<array<string, mixed>>
      */
@@ -516,87 +740,196 @@ final class InMemoryUserConnection extends Connection
         }
 
         if ($whereSql === '') {
-            return array_values($sourceRows);
+            return $sourceRows;
         }
 
-        $clauses = preg_split('/\s+and\s+/i', $whereSql) ?: [];
+        $andClauses = self::splitTopLevelBoolean($whereSql, 'and');
         $bindingIdx = 0;
-        $conditions = [];
 
-        foreach ($clauses as $clause) {
-            $trimmed = trim($clause);
-            while (str_starts_with($trimmed, '(') && str_ends_with($trimmed, ')')) {
-                $trimmed = trim(substr($trimmed, 1, -1));
+        /** @var list<list<array{type: string, col: string, val: mixed}>> $andGroups */
+        $andGroups = [];
+        foreach ($andClauses as $clause) {
+            $trimmed = self::stripWrappingParens($clause);
+            $orParts = self::splitTopLevelBoolean($trimmed, 'or');
+            $group = [];
+            foreach ($orParts as $orPart) {
+                $parsed = self::parseSingleCondition(self::stripWrappingParens($orPart), $bindings, $bindingIdx);
+                if ($parsed !== null) {
+                    $group[] = $parsed;
+                }
             }
-            if (preg_match('/`?([a-z_]+)`?\s+is\s+null$/i', $trimmed, $m) === 1) {
-                $conditions[] = ['type' => 'null', 'col' => $m[1], 'val' => null];
-                continue;
-            }
-            if (preg_match('/`?([a-z_]+)`?\s+in\s*\(([^)]+)\)/i', $trimmed, $m) === 1) {
-                $placeholderCount = substr_count($m[2], '?');
-                $vals = array_slice($bindings, $bindingIdx, $placeholderCount);
-                $bindingIdx += $placeholderCount;
-                $conditions[] = ['type' => 'in', 'col' => $m[1], 'val' => $vals];
-                continue;
-            }
-            if (preg_match('/`?([a-z_]+)`?\s+like\s+\?/i', $trimmed, $m) === 1) {
-                $val = (string) ($bindings[$bindingIdx] ?? '');
-                $bindingIdx++;
-                $conditions[] = ['type' => 'like', 'col' => $m[1], 'val' => $val];
-                continue;
-            }
-            if (preg_match('/`?([a-z_]+)`?\s*=\s*\?/i', $trimmed, $m) === 1) {
-                $val = $bindings[$bindingIdx] ?? null;
-                $bindingIdx++;
-                $conditions[] = ['type' => 'eq', 'col' => $m[1], 'val' => $val];
+            if ($group !== []) {
+                $andGroups[] = $group;
             }
         }
 
         $result = [];
         foreach ($sourceRows as $row) {
-            $ok = true;
-            foreach ($conditions as $cond) {
-                $col = $cond['col'];
-                $rowVal = $row[$col] ?? null;
-
-                if ($cond['type'] === 'null') {
-                    if ($rowVal !== null) {
-                        $ok = false;
-                        break;
-                    }
-                } elseif ($cond['type'] === 'in') {
-                    /** @var list<mixed> $allowed */
-                    $allowed = $cond['val'];
-                    $found = false;
-                    foreach ($allowed as $candidate) {
-                        if ((string) $candidate === (string) $rowVal) {
-                            $found = true;
-                            break;
-                        }
-                    }
-                    if (!$found) {
-                        $ok = false;
-                        break;
-                    }
-                } elseif ($cond['type'] === 'like') {
-                    if (!self::matchMysqlLike((string) $rowVal, (string) $cond['val'])) {
-                        $ok = false;
-                        break;
-                    }
-                } elseif ($cond['type'] === 'eq') {
-                    if ((string) $rowVal !== (string) $cond['val']) {
-                        $ok = false;
+            $allMatch = true;
+            foreach ($andGroups as $orGroup) {
+                $anyMatch = false;
+                foreach ($orGroup as $cond) {
+                    if (self::evaluateCondition($row, $cond)) {
+                        $anyMatch = true;
                         break;
                     }
                 }
+                if (!$anyMatch) {
+                    $allMatch = false;
+                    break;
+                }
             }
 
-            if ($ok) {
+            if ($allMatch) {
                 $result[] = $row;
             }
         }
 
         return $result;
+    }
+
+    private static function stripWrappingParens(string $sql): string
+    {
+        $trimmed = trim($sql);
+        while (str_starts_with($trimmed, '(') && str_ends_with($trimmed, ')')) {
+            $depth = 0;
+            $wrapsEntire = true;
+            $len = strlen($trimmed);
+            for ($i = 0; $i < $len; $i++) {
+                if ($trimmed[$i] === '(') {
+                    $depth++;
+                } elseif ($trimmed[$i] === ')') {
+                    $depth--;
+                    if ($depth === 0 && $i < $len - 1) {
+                        $wrapsEntire = false;
+                        break;
+                    }
+                }
+            }
+            if (!$wrapsEntire) {
+                break;
+            }
+            $trimmed = trim(substr($trimmed, 1, -1));
+        }
+
+        return $trimmed;
+    }
+
+    /**
+     * 按括号深度 0 切分顶层 AND / OR 关键字。
+     *
+     * @return list<string>
+     */
+    private static function splitTopLevelBoolean(string $sql, string $keyword): array
+    {
+        $parts = [];
+        $depth = 0;
+        $buffer = '';
+        $len = strlen($sql);
+        $kwLen = strlen($keyword);
+
+        for ($i = 0; $i < $len; $i++) {
+            $ch = $sql[$i];
+            if ($ch === '(') {
+                $depth++;
+                $buffer .= $ch;
+                continue;
+            }
+            if ($ch === ')') {
+                $depth = max(0, $depth - 1);
+                $buffer .= $ch;
+                continue;
+            }
+
+            if (
+                $depth === 0
+                && $i > 0
+                && ctype_space($sql[$i - 1])
+                && $i + $kwLen < $len
+                && ctype_space($sql[$i + $kwLen])
+                && strtolower(substr($sql, $i, $kwLen)) === $keyword
+            ) {
+                $parts[] = trim($buffer);
+                $buffer = '';
+                $i += $kwLen;
+                continue;
+            }
+
+            $buffer .= $ch;
+        }
+
+        if (trim($buffer) !== '') {
+            $parts[] = trim($buffer);
+        }
+
+        return $parts;
+    }
+
+    /**
+     * @param array<int|string, mixed> $bindings
+     * @return array{type: string, col: string, val: mixed}|null
+     */
+    private static function parseSingleCondition(string $trimmed, array $bindings, int &$bindingIdx): ?array
+    {
+        if (preg_match('/(?:`?[a-z_]+`?\.)?`?([a-z_]+)`?\s+is\s+null$/i', $trimmed, $m) === 1) {
+            return ['type' => 'null', 'col' => $m[1], 'val' => null];
+        }
+        if (preg_match('/(?:`?[a-z_]+`?\.)?`?([a-z_]+)`?\s+in\s*\(([^)]+)\)/i', $trimmed, $m) === 1) {
+            $placeholderCount = substr_count($m[2], '?');
+            $vals = array_slice($bindings, $bindingIdx, $placeholderCount);
+            $bindingIdx += $placeholderCount;
+
+            return ['type' => 'in', 'col' => $m[1], 'val' => $vals];
+        }
+        if (preg_match('/(?:`?[a-z_]+`?\.)?`?([a-z_]+)`?\s+like\s+\?/i', $trimmed, $m) === 1) {
+            $val = (string) ($bindings[$bindingIdx] ?? '');
+            $bindingIdx++;
+
+            return ['type' => 'like', 'col' => $m[1], 'val' => $val];
+        }
+        if (preg_match('/(?:`?[a-z_]+`?\.)?`?([a-z_]+)`?\s*=\s*\?/i', $trimmed, $m) === 1) {
+            $val = $bindings[$bindingIdx] ?? null;
+            $bindingIdx++;
+
+            return ['type' => 'eq', 'col' => $m[1], 'val' => $val];
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param array{type: string, col: string, val: mixed} $cond
+     */
+    private static function evaluateCondition(array $row, array $cond): bool
+    {
+        $rowVal = $row[$cond['col']] ?? null;
+
+        if ($cond['type'] === 'null') {
+            return $rowVal === null;
+        }
+        if ($cond['type'] === 'in') {
+            /** @var list<mixed> $allowed */
+            $allowed = $cond['val'];
+            if ($rowVal === null) {
+                return false;
+            }
+            foreach ($allowed as $candidate) {
+                if ((string) $candidate === (string) $rowVal) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        if ($cond['type'] === 'like') {
+            return $rowVal !== null && self::matchMysqlLike((string) $rowVal, (string) $cond['val']);
+        }
+        if ($cond['type'] === 'eq') {
+            return $rowVal !== null && (string) $rowVal === (string) $cond['val'];
+        }
+
+        return true;
     }
 
     /**
@@ -640,7 +973,7 @@ final class InMemoryUserConnection extends Connection
 
         $orders = [];
         foreach (explode(',', $matches[1]) as $segment) {
-            if (preg_match('/`?([a-z_]+)`?\s+(asc|desc)/i', trim($segment), $m) === 1) {
+            if (preg_match('/(?:`?[a-z_]+`?\.)?`?([a-z_]+)`?\s+(asc|desc)/i', trim($segment), $m) === 1) {
                 $orders[] = [$m[1], strtolower($m[2])];
             }
         }

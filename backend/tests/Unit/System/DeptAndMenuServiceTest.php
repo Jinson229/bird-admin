@@ -194,14 +194,14 @@ test('MenuService enforces full-tree invariants on update and truncates disabled
         $registry = buildOrgTestRegistry();
         $service = new MenuService($registry);
 
-        $dirSys = $service->create([
+        $dirSys = $service->create(new \app\common\auth\AuthContext(1, [], ['all' => true], true), [
             'code' => 'system',
             'type' => MenuType::DIRECTORY->value,
             'title' => '系统管理',
             'icon' => 'Settings',
             'sort' => 10,
         ]);
-        $pageUsers = $service->create([
+        $pageUsers = $service->create(new \app\common\auth\AuthContext(1, [], ['all' => true], true), [
             'code' => 'system.users',
             'parent_id' => $dirSys['id'],
             'type' => MenuType::MENU->value,
@@ -211,7 +211,7 @@ test('MenuService enforces full-tree invariants on update and truncates disabled
             'permission_code' => 'system:user:list',
             'sort' => 10,
         ]);
-        $btnCreate = $service->create([
+        $btnCreate = $service->create(new \app\common\auth\AuthContext(1, [], ['all' => true], true), [
             'code' => 'system.users.create',
             'parent_id' => $pageUsers['id'],
             'type' => MenuType::BUTTON->value,
@@ -221,7 +221,7 @@ test('MenuService enforces full-tree invariants on update and truncates disabled
         ]);
 
         // 1. 修改已有子节点的目录为 BUTTON -> 全树校验拒返 422
-        expect(static fn() => $service->update($dirSys['id'], [
+        expect(static fn() => $service->update(new \app\common\auth\AuthContext(1, [], ['all' => true], true), $dirSys['id'], [
             'type' => MenuType::BUTTON->value,
             'parent_id' => $pageUsers['id'],
             'title' => '坏变更',
@@ -229,7 +229,7 @@ test('MenuService enforces full-tree invariants on update and truncates disabled
             'status' => 1,
         ]))->toThrow(ConflictException::class); // 先撞成环 409
 
-        $otherPage = $service->create([
+        $otherPage = $service->create(new \app\common\auth\AuthContext(1, [], ['all' => true], true), [
             'code' => 'standalone.page',
             'type' => MenuType::MENU->value,
             'title' => '独立页',
@@ -238,7 +238,7 @@ test('MenuService enforces full-tree invariants on update and truncates disabled
             'sort' => 20,
         ]);
         // 把已有子页面的目录改成 BUTTON 挂到另一页面下 -> 下方已有子节点违规返 422
-        expect(static fn() => $service->update($dirSys['id'], [
+        expect(static fn() => $service->update(new \app\common\auth\AuthContext(1, [], ['all' => true], true), $dirSys['id'], [
             'type' => MenuType::BUTTON->value,
             'parent_id' => $otherPage['id'],
             'title' => '目录变按钮',
@@ -247,18 +247,18 @@ test('MenuService enforces full-tree invariants on update and truncates disabled
         ]))->toThrow(ValidationException::class);
 
         // 2. 删除存在子节点返 409，删叶子按钮成功
-        expect(static fn() => $service->delete($pageUsers['id']))->toThrow(ConflictException::class);
-        $service->delete($btnCreate['id']);
+        expect(static fn() => $service->delete(new \app\common\auth\AuthContext(1, [], ['all' => true], true), $pageUsers['id']))->toThrow(ConflictException::class);
+        $service->delete(new \app\common\auth\AuthContext(1, [], ['all' => true], true), $btnCreate['id']);
 
         // 3. 导航树测试：新增隐藏目录与禁用目录，内部各挂启用可见页面菜单
-        $hiddenDir = $service->create([
+        $hiddenDir = $service->create(new \app\common\auth\AuthContext(1, [], ['all' => true], true), [
             'code' => 'hidden.dir',
             'type' => MenuType::DIRECTORY->value,
             'title' => '隐藏目录',
             'visible' => false,
             'status' => 1,
         ]);
-        $service->create([
+        $service->create(new \app\common\auth\AuthContext(1, [], ['all' => true], true), [
             'code' => 'hidden.child',
             'parent_id' => $hiddenDir['id'],
             'type' => MenuType::MENU->value,
@@ -267,14 +267,14 @@ test('MenuService enforces full-tree invariants on update and truncates disabled
             'visible' => true,
             'status' => 1,
         ]);
-        $disabledDir = $service->create([
+        $disabledDir = $service->create(new \app\common\auth\AuthContext(1, [], ['all' => true], true), [
             'code' => 'disabled.dir',
             'type' => MenuType::DIRECTORY->value,
             'title' => '禁用目录',
             'visible' => true,
             'status' => 0,
         ]);
-        $service->create([
+        $service->create(new \app\common\auth\AuthContext(1, [], ['all' => true], true), [
             'code' => 'disabled.child',
             'parent_id' => $disabledDir['id'],
             'type' => MenuType::MENU->value,
@@ -285,7 +285,7 @@ test('MenuService enforces full-tree invariants on update and truncates disabled
         ]);
 
         // 空壳目录（无页面菜单）
-        $service->create([
+        $service->create(new \app\common\auth\AuthContext(1, [], ['all' => true], true), [
             'code' => 'empty.dir',
             'type' => MenuType::DIRECTORY->value,
             'title' => '空目录',

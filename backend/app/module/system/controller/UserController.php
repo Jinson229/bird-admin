@@ -30,27 +30,31 @@ final class UserController
 
     public function index(Request $request): Response
     {
+        $actor = self::requireAuthContext();
         $query = $request->get();
         /** @var array<string, mixed> $input */
         $input = is_array($query) ? $query : [];
         $filters = UserListValidator::validateInput($input);
 
-        return JsonResponder::success($this->resolveService()->list($filters));
+        return JsonResponder::success($this->resolveService()->list($filters, $actor));
     }
 
     public function show(Request $request, int|string $id): Response
     {
-        return JsonResponder::success($this->resolveService()->detail((int) $id));
+        $actor = self::requireAuthContext();
+
+        return JsonResponder::success($this->resolveService()->detail((int) $id, $actor));
     }
 
     public function store(Request $request): Response
     {
+        $actor = self::requireAuthContext();
         $post = $request->post();
         /** @var array<string, mixed> $body */
         $body = is_array($post) ? $post : [];
         $validated = UserValidator::validateCreate($body);
 
-        return JsonResponder::success($this->resolveService()->create($validated));
+        return JsonResponder::success($this->resolveService()->create($validated, $actor));
     }
 
     public function update(Request $request, int|string $id): Response

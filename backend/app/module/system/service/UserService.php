@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\module\system\service;
 
 use app\common\auth\AuthContext;
+use app\common\auth\DataScopeGuard;
 use app\common\database\BaseTable;
 use app\common\database\TransactionManager;
 use app\common\exception\ConflictException;
@@ -12,8 +13,15 @@ use app\common\exception\ForbiddenException;
 use app\common\exception\NotFoundException;
 use app\common\exception\ValidationException;
 use app\common\http\JsonSerializer;
+use app\module\system\enum\DataScopeType;
 use app\module\system\enum\UserStatus;
 use app\module\system\table\DeptTable;
+use app\module\system\table\MenuTable;
+use app\module\system\table\RbacMetaTable;
+use app\module\system\table\RoleDeptTable;
+use app\module\system\table\RoleMenuTable;
+use app\module\system\table\RoleTable;
+use app\module\system\table\UserRoleTable;
 use app\module\system\table\UserTable;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -22,11 +30,13 @@ use support\Container;
 
 /**
  * 管理员账号全生命周期管理服务（无状态）。
- * 负责分页筛选排序（含部门子树筛选与批量 dept_name 防 N+1）、统一 sys_dept -> sys_user 锁协议绑定部门、
- * 编辑、重置密码、强制下线、受保护硬删除，以及自身保护、事务行锁防最后超管失锁与非超管操作超管越权拦截。
+ * 负责 5 档 DataScope 过滤与写入防越权、部门子树与角色筛选、批量装配 dept_name/roles 防 N+1、
+ * 统一锁序（sys_dept -> sys_menu -> sys_role -> sys_user -> sys_rbac_meta）绑定部门与多角色、
+ * 非超管防权限提升护栏以及自身保护、最后超管保护与强一致会话吊销。
  *
  * @phpstan-import-type NormalizedUserRow from UserTable
  * @phpstan-import-type UserSummaryRow from UserTable
+ * @phpstan-import-type RoleSummaryRow from RoleTable
  * @phpstan-type EnrichedUserRow array{
  *     id: int,
  *     username: string,
@@ -35,6 +45,8 @@ use support\Container;
  *     phone: string|null,
  *     dept_id: int|null,
  *     dept_name: string|null,
+ *     role_ids: list<int>,
+ *     roles: list<RoleSummaryRow>,
  *     status: int,
  *     is_super_admin: bool,
  *     remark: string,
@@ -48,13 +60,18 @@ final class UserService
 {
     private ?RedisSessionStore $sessionStore;
 
-    public function __construct(?RedisSessionStore $sessionStore = null)
-    {
+    private ?RoleService $roleService;
+
+    public function __construct(
+        ?RedisSessionStore $sessionStore = null,
+        ?RoleService $roleService = null,
+    ) {
         $this->sessionStore = $sessionStore;
+        $this->roleService = $roleService;
     }
 
     /**
-     * 分页查询管理员列表（转义通配符模糊筛选 + 精确状态过滤 + 部门子树/本部门筛选 + 批量装配 dept_name 防 N+1）。
+     * 分页查询管理员列表（接入 5 档 DataScopeGuard、转义通配符筛选、部门子树/角色筛选与批量补齐 dept_name/roles 防 N+1）。
      *
      * @param array{
      *     page: int,
@@ -64,14 +81,19 @@ final class UserService
      *     status: int|null,
      *     dept_id?: int|null,
      *     include_children?: bool,
+     *     role_id?: int|null,
      *     sort_by: string|null,
      *     sort_dir: 'asc'|'desc'
      * } $filters
      * @return array{items: list<EnrichedUserRow>, total: int, page: int, page_size: int}
      */
-    public function list(array $filters): array
+    public function list(array $filters, ?AuthContext $actor = null): array
     {
         $query = UserTable::query();
+
+        if ($actor !== null) {
+            DataScopeGuard::applyToQuery($query, $actor, UserTable::DEPT_ID, UserTable::ID);
+        }
 
         if ($filters['username'] !== null) {
             $escaped = UserTable::escapeLike($filters['username']);
@@ -106,23 +128,40 @@ final class UserService
             }
         }
 
+        $roleId = $filters['role_id'] ?? null;
+        if ($roleId !== null) {
+            $matchedUserIds = UserRoleTable::findUserIdsByRoleId($roleId);
+            if ($matchedUserIds === []) {
+                return [
+                    'items' => [],
+                    'total' => 0,
+                    'page' => $filters['page'],
+                    'page_size' => $filters['page_size'],
+                ];
+            }
+            $query->whereIn(UserTable::ID, $matchedUserIds);
+        }
+
         UserTable::applySort($query, $filters['sort_by'], $filters['sort_dir']);
         $paged = UserTable::paginate($query, $filters['page'], $filters['page_size']);
 
         $normalizedItems = [];
         $deptIds = [];
+        $userIds = [];
         foreach ($paged['items'] as $row) {
             $normalized = UserTable::normalizeRow($row);
             $normalizedItems[] = $normalized;
+            $userIds[] = $normalized['id'];
             if ($normalized['dept_id'] !== null) {
                 $deptIds[] = $normalized['dept_id'];
             }
         }
 
         $deptNames = DeptTable::findNamesByIds($deptIds);
+        $rolesByUser = $this->resolveRoleService()->findRoleSummariesByUserIds($userIds);
         $enrichedItems = [];
         foreach ($normalizedItems as $item) {
-            $enrichedItems[] = self::attachDeptName($item, $deptNames);
+            $enrichedItems[] = self::attachRelations($item, $deptNames, $rolesByUser[$item['id']] ?? []);
         }
 
         return [
@@ -134,11 +173,11 @@ final class UserService
     }
 
     /**
-     * 查询单条管理员脱敏详情（附带 dept_name）；目标不存在抛出 HTTP 404。
+     * 查询单条管理员脱敏详情（附带 dept_name、role_ids 与 roles，校验单条数据权限范围）；目标不存在抛 404。
      *
      * @return EnrichedUserRow
      */
-    public function detail(int $id): array
+    public function detail(int $id, ?AuthContext $actor = null): array
     {
         $row = UserTable::find($id);
         if ($row === null) {
@@ -146,23 +185,30 @@ final class UserService
         }
 
         $normalized = UserTable::normalizeRow($row);
+        if ($actor !== null) {
+            DataScopeGuard::assertOwnerOrScope($actor, $normalized['id'], $normalized['dept_id']);
+        }
+
         $deptNames = $normalized['dept_id'] !== null
             ? DeptTable::findNamesByIds([$normalized['dept_id']])
             : [];
+        $rolesByUser = $this->resolveRoleService()->findRoleSummariesByUserIds([$normalized['id']]);
 
-        return self::attachDeptName($normalized, $deptNames);
+        return self::attachRelations($normalized, $deptNames, $rolesByUser[$normalized['id']] ?? []);
     }
 
     /**
      * 创建普通管理员（强制可写白名单、默认 is_super_admin=false）：
-     * 若指定非空 dept_id，遵循 sys_dept FOR SHARE -> sys_user 锁顺序核验部门存在（422）且启用（409），
-     * 杜绝与并发部门删除交错产生悬空 dept_id；用户名冲突统一返回 HTTP 409。
+     * - 校验 DataScopeGuard::assertDeptAllowed 防写入越权部门（403）；
+     * - 遵守全局锁序 sys_dept (FOR SHARE) -> sys_menu (FOR SHARE) -> sys_role (FOR SHARE) -> sys_user -> sys_rbac_meta；
+     * - 核验所选部门与角色存在（422）、启用（409）且未超集提权（403），提交前递增全局 rbac_version。
      *
      * @param array{
      *     username: string,
      *     password: string,
      *     nickname: string,
      *     dept_id?: int|null,
+     *     role_ids?: list<int>,
      *     email: string|null,
      *     phone: string|null,
      *     remark: string,
@@ -170,16 +216,22 @@ final class UserService
      * } $input
      * @return EnrichedUserRow
      */
-    public function create(array $input): array
+    public function create(array $input, ?AuthContext $actor = null): array
     {
         $deptId = $input['dept_id'] ?? null;
+        $roleIds = $input['role_ids'] ?? [];
         $nowDb = $this->nowDbString();
         $passwordHash = password_hash($input['password'], PASSWORD_DEFAULT);
 
+        if ($actor !== null) {
+            DataScopeGuard::assertDeptAllowed($actor, $deptId);
+        }
+
         try {
             /** @var int $newId */
-            $newId = TransactionManager::run(static function () use ($input, $deptId, $passwordHash, $nowDb): int {
-                // 统一锁协议：先对目标部门加 FOR SHARE 共享锁核验存在与启用态，再检查用户名并写入 sys_user
+            $newId = TransactionManager::run(static function () use ($actor, $input, $deptId, $roleIds, $passwordHash, $nowDb): int {
+                $departments = ($actor !== null && !$actor->isSuperAdmin()) ? DeptTable::lockAllForShare() : null;
+                // 1. 锁序第 1 环：对目标部门加 FOR SHARE 共享锁核验存在（422）与启用（409）
                 if ($deptId !== null) {
                     $lockedDept = DeptTable::lockByIdForShare($deptId);
                     if ($lockedDept === null) {
@@ -192,11 +244,19 @@ final class UserService
                     }
                 }
 
+                // 2. 锁序第 2-3 环：非超管分配角色时先锁菜单 FOR SHARE 支撑防提权，再按主键升序锁目标角色 FOR SHARE
+                if ($roleIds !== []) {
+                    $lockedMenus = ($actor !== null && !$actor->isSuperAdmin()) ? MenuTable::lockAllForShare() : [];
+                    $lockedRoles = RoleTable::lockByIdsForShare($roleIds);
+                    self::assertRolesAssignable($actor, $roleIds, $lockedRoles, $lockedMenus, $deptId, $departments);
+                }
+
+                // 3. 锁序第 4 环：写 sys_user 与 sys_user_role
                 if (UserTable::existsByUsername($input['username'])) {
                     throw new ConflictException('Username already exists');
                 }
 
-                return (int) UserTable::insertGetId([
+                $createdId = (int) UserTable::insertGetId([
                     UserTable::USERNAME => $input['username'],
                     UserTable::PASSWORD_HASH => $passwordHash,
                     UserTable::NICKNAME => $input['nickname'],
@@ -208,6 +268,13 @@ final class UserService
                     UserTable::CREATED_AT => $nowDb,
                     UserTable::UPDATED_AT => $nowDb,
                 ]);
+
+                if ($roleIds !== []) {
+                    UserRoleTable::replaceForUser($createdId, $roleIds);
+                }
+                RbacMetaTable::bumpVersion();
+
+                return $createdId;
             });
         } catch (QueryException $e) {
             if (BaseTable::isDuplicateKeyException($e)) {
@@ -221,16 +288,19 @@ final class UserService
     }
 
     /**
-     * 编辑管理员资料、部门归属与状态：
-     * - 未传 dept_id 保持原值；传 null 清空；变更至新非空部门时遵循 sys_dept FOR SHARE -> sys_user 锁协议核验存在（422）与启用（409）；
-     * - 原部门已禁用但本次未改变 dept_id 时允许成功保存其他资料；
-     * - 禁用时在事务内递增 session_version 并于响应前同步全量吊销会话。
+     * 编辑管理员资料、部门归属、角色列表与状态：
+     * - 校验单条数据权限范围、变更部门数据权限范围、禁止非超管改自身角色或赋予超集角色（403）；
+     * - 遵守全局锁序 sys_dept -> sys_menu -> sys_role -> sys_user -> sys_rbac_meta；
+     * - 未传 dept_id/role_ids 保持原值，原禁用部门/原禁用角色未变动时允许保存其他资料；
+     * - 禁用时递增 session_version 并同步全量吊销会话。
      *
      * @param array{
      *     nickname: string,
      *     status: int,
      *     has_dept_id?: bool,
      *     dept_id?: int|null,
+     *     has_role_ids?: bool,
+     *     role_ids?: list<int>,
      *     has_email: bool,
      *     email: string|null,
      *     has_phone: bool,
@@ -246,14 +316,35 @@ final class UserService
         $targetStatus = $input['status'];
         $hasDeptId = $input['has_dept_id'] ?? false;
         $requestedDeptId = $hasDeptId ? ($input['dept_id'] ?? null) : null;
+        $hasRoleIds = $input['has_role_ids'] ?? false;
+        $requestedRoleIds = $hasRoleIds ? ($input['role_ids'] ?? []) : [];
 
-        $shouldRevokeAll = TransactionManager::run(static function () use ($actor, $id, $input, $targetStatus, $hasDeptId, $requestedDeptId, $nowDb): bool {
-            // 统一锁协议：若请求传入非空 dept_id，在获取任何 sys_user 行锁之前先对目标部门加 FOR SHARE 锁
+        $probedRoleIds = UserRoleTable::findRoleIdsByUserId($id);
+        $roleIdsToLock = array_values(array_unique([...$probedRoleIds, ...$requestedRoleIds]));
+
+        $shouldRevokeAll = TransactionManager::run(static function () use (
+            $actor,
+            $id,
+            $input,
+            $targetStatus,
+            $hasDeptId,
+            $requestedDeptId,
+            $hasRoleIds,
+            $requestedRoleIds,
+            $roleIdsToLock,
+            $nowDb,
+        ): bool {
+            $departments = !$actor->isSuperAdmin() ? DeptTable::lockAllForShare() : null;
+            // 1. 锁序第 1 环：若请求传入非空 dept_id，在获取任何下游锁之前先对目标部门加 FOR SHARE 锁
             $lockedTargetDept = null;
             if ($hasDeptId && $requestedDeptId !== null) {
                 $lockedTargetDept = DeptTable::lockByIdForShare($requestedDeptId);
             }
 
+            $lockedMenus = !$actor->isSuperAdmin() ? MenuTable::lockAllForShare() : [];
+            $lockedRoles = RoleTable::lockByIdsForShare($roleIdsToLock);
+
+            // 3. 锁序第 4 环：锁定目标用户（超管按主键升序锁全部超管防最后超管失锁）
             $probe = UserTable::find($id, [UserTable::ID, UserTable::IS_SUPER_ADMIN]);
             if ($probe === null) {
                 throw new NotFoundException('Admin user not found');
@@ -267,7 +358,6 @@ final class UserService
             }
 
             if ($targetIsSuperAdmin) {
-                // 涉及超级管理员启用或禁用时，一律按主键升序排他锁定全部超管行，避免状态交错或死锁
                 $lockedSupers = UserTable::lockAllSuperAdminsForUpdate();
                 if (!isset($lockedSupers[$id])) {
                     throw new NotFoundException('Admin user not found');
@@ -292,17 +382,33 @@ final class UserService
                 $targetCurrentDeptId = isset($lockedTarget[UserTable::DEPT_ID]) ? (int) $lockedTarget[UserTable::DEPT_ID] : null;
             }
 
+            DataScopeGuard::assertOwnerOrScope($actor, $id, $targetCurrentDeptId);
+            $currentRoleIds = self::assertCurrentRolesLocked($id, $lockedRoles);
+            $sortedRequested = $requestedRoleIds;
+            sort($sortedRequested);
+            $rolesChanged = $hasRoleIds && $sortedRequested !== $currentRoleIds;
+            $deptChanged = $hasDeptId && $requestedDeptId !== $targetCurrentDeptId;
+            if ($rolesChanged || $deptChanged || $targetStatus !== $targetCurrentStatus) {
+                self::assertTargetRolesCovered($actor, $id, $currentRoleIds, $lockedRoles, $lockedMenus, $targetCurrentDeptId, $departments);
+            }
+            if ($deptChanged) {
+                $finalRoleIds = $hasRoleIds ? $sortedRequested : $currentRoleIds;
+                self::assertTargetRolesCovered($actor, $id, $finalRoleIds, $lockedRoles, $lockedMenus, $requestedDeptId, $departments, false);
+            }
+
+
             $updateData = [
                 UserTable::NICKNAME => $input['nickname'],
                 UserTable::STATUS => $targetStatus,
                 UserTable::UPDATED_AT => $nowDb,
             ];
 
-            if ($hasDeptId) {
+            $rbacChanged = false;
+            if ($hasDeptId && $requestedDeptId !== $targetCurrentDeptId) {
+                DataScopeGuard::assertDeptAllowed($actor, $requestedDeptId);
                 if ($requestedDeptId === null) {
                     $updateData[UserTable::DEPT_ID] = null;
-                } elseif ($requestedDeptId !== $targetCurrentDeptId) {
-                    // 仅当真正切换到新的非空部门时校验目标部门存在（422）与启用态（409）；保留原禁用部门不变时允许保存其他资料
+                } else {
                     if ($lockedTargetDept === null) {
                         throw new ValidationException('Selected department does not exist.', [
                             'dept_id' => ['The selected department does not exist.'],
@@ -312,6 +418,26 @@ final class UserService
                         throw new ConflictException('Cannot assign an administrator to a disabled department');
                     }
                     $updateData[UserTable::DEPT_ID] = $requestedDeptId;
+                }
+                $rbacChanged = true;
+            }
+
+            if ($hasRoleIds) {
+
+                if ($sortedRequested !== $currentRoleIds) {
+                    if (!$actor->isSuperAdmin() && (int) $actor->userId() === $id) {
+                        throw new ForbiddenException('Non-super administrators cannot modify their own roles');
+                    }
+
+                    // 仅对本次新增赋予的角色校验存在、启用与防提权（按目标用户最终归属部门判定 DEPT_AND_CHILD 覆盖）
+                    $addedRoleIds = array_values(array_diff($sortedRequested, $currentRoleIds));
+                    if ($addedRoleIds !== []) {
+                        $finalUserDeptId = $hasDeptId ? $requestedDeptId : $targetCurrentDeptId;
+                        self::assertRolesAssignable($actor, $addedRoleIds, $lockedRoles, $lockedMenus, $finalUserDeptId, $departments);
+                    }
+
+                    UserRoleTable::replaceForUser($id, $sortedRequested);
+                    $rbacChanged = true;
                 }
             }
 
@@ -326,6 +452,10 @@ final class UserService
             }
 
             UserTable::updateById($id, $updateData);
+
+            if ($rbacChanged) {
+                RbacMetaTable::bumpVersion();
+            }
 
             // 禁用账号或保持禁用态时递增 session_version，阻断旧令牌在任何缓存异常场景下复活
             if ($targetStatus === UserStatus::DISABLED->value) {
@@ -350,21 +480,29 @@ final class UserService
     }
 
     /**
-     * 重置目标管理员密码：事务内更新哈希并递增 session_version，随后同步全量吊销全部在线会话。
+     * 重置目标管理员密码：校验单条数据权限范围与非超管护栏，事务内更新哈希并递增 session_version，随后同步全量吊销在线会话。
      */
     public function resetPassword(AuthContext $actor, int $id, string $newPassword): void
     {
         $nowDb = $this->nowDbString();
         $newHash = password_hash($newPassword, PASSWORD_DEFAULT);
 
-        TransactionManager::run(static function () use ($actor, $id, $newHash, $nowDb): void {
-            $existing = UserTable::find($id);
+        $roleIds = UserRoleTable::findRoleIdsByUserId($id);
+        TransactionManager::run(static function () use ($actor, $id, $newHash, $nowDb, $roleIds): void {
+            $departments = !$actor->isSuperAdmin() ? DeptTable::lockAllForShare() : null;
+            $lockedMenus = !$actor->isSuperAdmin() ? MenuTable::lockAllForShare() : [];
+            $lockedRoles = RoleTable::lockByIdsForShare($roleIds);
+            $existing = UserTable::findByIdForUpdate($id);
             if ($existing === null) {
                 throw new NotFoundException('Admin user not found');
             }
 
             $targetIsSuperAdmin = (bool) ((int) ($existing[UserTable::IS_SUPER_ADMIN] ?? 0));
+            $targetDeptId = isset($existing[UserTable::DEPT_ID]) ? (int) $existing[UserTable::DEPT_ID] : null;
             self::assertCanOperateTarget($actor, $targetIsSuperAdmin);
+            DataScopeGuard::assertOwnerOrScope($actor, $id, $targetDeptId);
+            $currentRoleIds = self::assertCurrentRolesLocked($id, $lockedRoles);
+            self::assertTargetRolesCovered($actor, $id, $currentRoleIds, $lockedRoles, $lockedMenus, $targetDeptId, $departments);
 
             UserTable::incrementSessionVersion($id, $nowDb, [
                 UserTable::PASSWORD_HASH => $newHash,
@@ -375,20 +513,28 @@ final class UserService
     }
 
     /**
-     * 强制下线目标管理员：事务内递增 session_version，随后同步清空全部活跃令牌与权限缓存。
+     * 强制下线目标管理员：校验单条数据权限范围与非超管护栏，事务内递增 session_version，随后同步清空全部活跃令牌与权限缓存。
      */
     public function kick(AuthContext $actor, int $id): void
     {
         $nowDb = $this->nowDbString();
 
-        TransactionManager::run(static function () use ($actor, $id, $nowDb): void {
-            $existing = UserTable::find($id);
+        $roleIds = UserRoleTable::findRoleIdsByUserId($id);
+        TransactionManager::run(static function () use ($actor, $id, $nowDb, $roleIds): void {
+            $departments = !$actor->isSuperAdmin() ? DeptTable::lockAllForShare() : null;
+            $lockedMenus = !$actor->isSuperAdmin() ? MenuTable::lockAllForShare() : [];
+            $lockedRoles = RoleTable::lockByIdsForShare($roleIds);
+            $existing = UserTable::findByIdForUpdate($id);
             if ($existing === null) {
                 throw new NotFoundException('Admin user not found');
             }
 
             $targetIsSuperAdmin = (bool) ((int) ($existing[UserTable::IS_SUPER_ADMIN] ?? 0));
+            $targetDeptId = isset($existing[UserTable::DEPT_ID]) ? (int) $existing[UserTable::DEPT_ID] : null;
             self::assertCanOperateTarget($actor, $targetIsSuperAdmin);
+            DataScopeGuard::assertOwnerOrScope($actor, $id, $targetDeptId);
+            $currentRoleIds = self::assertCurrentRolesLocked($id, $lockedRoles);
+            self::assertTargetRolesCovered($actor, $id, $currentRoleIds, $lockedRoles, $lockedMenus, $targetDeptId, $departments);
 
             UserTable::incrementSessionVersion($id, $nowDb);
         });
@@ -397,8 +543,8 @@ final class UserService
     }
 
     /**
-     * 受保护硬删除目标管理员（禁删自己、事务行锁禁删最后一名启用超管、非超管禁删超管），
-     * 删除提交后同步清空全部活跃令牌与权限缓存。
+     * 受保护硬删除目标管理员（禁删自己、事务行锁禁删最后一名启用超管、非超管禁删超管、校验数据范围），
+     * 删除时同步清理 sys_user_role 并递增 rbac_version，提交后同步清空全部活跃令牌与权限缓存。
      */
     public function delete(AuthContext $actor, int $id): void
     {
@@ -406,7 +552,11 @@ final class UserService
             throw new ConflictException('Cannot delete your own account');
         }
 
-        TransactionManager::run(static function () use ($actor, $id): void {
+        $roleIds = UserRoleTable::findRoleIdsByUserId($id);
+        TransactionManager::run(static function () use ($actor, $id, $roleIds): void {
+            $departments = !$actor->isSuperAdmin() ? DeptTable::lockAllForShare() : null;
+            $lockedMenus = !$actor->isSuperAdmin() ? MenuTable::lockAllForShare() : [];
+            $lockedRoles = RoleTable::lockByIdsForShare($roleIds);
             $probe = UserTable::find($id, [UserTable::ID, UserTable::IS_SUPER_ADMIN]);
             if ($probe === null) {
                 throw new NotFoundException('Admin user not found');
@@ -416,13 +566,13 @@ final class UserService
             self::assertCanOperateTarget($actor, $targetIsSuperAdmin);
 
             if ($targetIsSuperAdmin) {
-                // 删除任意超级管理员（即使未锁快照曾为禁用态）均须先锁定全部超管并读取最新权威状态
                 $lockedSupers = UserTable::lockAllSuperAdminsForUpdate();
                 if (!isset($lockedSupers[$id])) {
                     throw new NotFoundException('Admin user not found');
                 }
 
                 $targetStatus = $lockedSupers[$id]['status'];
+                $targetDeptId = $lockedSupers[$id]['dept_id'];
                 $enabledSuperCount = self::countEnabledInLockedSupers($lockedSupers);
                 if ($targetStatus === UserStatus::ENABLED->value && $enabledSuperCount <= 1) {
                     throw new ConflictException('Cannot delete the last enabled super admin');
@@ -432,9 +582,16 @@ final class UserService
                 if ($lockedTarget === null) {
                     throw new NotFoundException('Admin user not found');
                 }
+                $targetDeptId = isset($lockedTarget[UserTable::DEPT_ID]) ? (int) $lockedTarget[UserTable::DEPT_ID] : null;
             }
 
+            DataScopeGuard::assertOwnerOrScope($actor, $id, $targetDeptId);
+            $currentRoleIds = self::assertCurrentRolesLocked($id, $lockedRoles);
+            self::assertTargetRolesCovered($actor, $id, $currentRoleIds, $lockedRoles, $lockedMenus, $targetDeptId, $departments);
+
+            UserRoleTable::deleteByUserId($id);
             UserTable::deleteById($id);
+            RbacMetaTable::bumpVersion();
         });
 
         $this->resolveSessionStore()->revokeAllForUser($id);
@@ -451,6 +608,106 @@ final class UserService
         return UserTable::findSummariesByIds($ids);
     }
 
+    /**
+     * 校验待赋予角色集合存在（422）、均为启用态（409），且非超管操作者权限覆盖所授角色（防提权 403）。
+     *
+     * @param list<int> $roleIds
+     * @param array<int, array<string, mixed>> $lockedRoles
+     * @param array<int, array<string, mixed>> $lockedMenus
+     * @param array<int, array<string, mixed>>|null $departments
+     */
+    private static function assertRolesAssignable(
+        ?AuthContext $actor,
+        array $roleIds,
+        array $lockedRoles,
+        array $lockedMenus,
+        ?int $targetUserDeptId,
+        ?array $departments,
+    ): void {
+        foreach ($roleIds as $rid) {
+            if (!isset($lockedRoles[$rid])) {
+                throw new ValidationException('One or more selected roles do not exist.', [
+                    'role_ids' => ['One or more selected roles do not exist.'],
+                ]);
+            }
+            if ((int) ($lockedRoles[$rid][RoleTable::STATUS] ?? 0) !== UserStatus::ENABLED->value) {
+                throw new ConflictException('Cannot assign a disabled role to an administrator');
+            }
+
+            if ($actor !== null && !$actor->isSuperAdmin()) {
+                $roleDataScope = (int) ($lockedRoles[$rid][RoleTable::DATA_SCOPE] ?? DataScopeType::SELF->value);
+                $roleMenuIds = RoleMenuTable::findMenuIdsByRoleId($rid);
+                $roleDeptIds = $roleDataScope === DataScopeType::CUSTOM->value
+                    ? RoleDeptTable::findDeptIdsByRoleId($rid)
+                    : [];
+                $rolePerms = RbacResolver::extractDeclaredPermissions($roleMenuIds, $lockedMenus);
+                RbacResolver::assertActorCoversRoleGrant(
+                    $actor,
+                    $rolePerms,
+                    $roleDataScope,
+                    $roleDeptIds,
+                    $targetUserDeptId,
+                    true,
+                    $departments
+                );
+            }
+        }
+    }
+
+    /**
+     * 用户锁内重读关联，发现锁前探测遗漏时拒绝，不能在用户锁后补取角色锁。
+     *
+     * @param array<int, array<string, mixed>> $lockedRoles
+     * @return list<int>
+     */
+    private static function assertCurrentRolesLocked(int $id, array $lockedRoles): array
+    {
+        $current = UserRoleTable::findRoleIdsByUserId($id, true);
+        foreach ($current as $rid) {
+            if (!isset($lockedRoles[$rid])) {
+                throw new ConflictException('User roles changed concurrently; reload and retry');
+            }
+        }
+
+        return $current;
+    }
+
+    /**
+     * 敏感操作保护目标启用角色的真实授权；换部门时本人也必须检查最终范围。
+     *
+     * @param list<int> $roleIds
+     * @param array<int, array<string, mixed>> $lockedRoles
+     * @param array<int, array<string, mixed>> $lockedMenus
+     * @param array<int, array<string, mixed>>|null $departments
+     */
+    private static function assertTargetRolesCovered(
+        AuthContext $actor,
+        int $id,
+        array $roleIds,
+        array $lockedRoles,
+        array $lockedMenus,
+        ?int $deptId,
+        ?array $departments,
+        bool $allowSelf = true,
+    ): void {
+        if ($actor->isSuperAdmin() || ($allowSelf && (int) $actor->userId() === $id)) {
+            return;
+        }
+        foreach ($roleIds as $rid) {
+            $role = $lockedRoles[$rid] ?? null;
+            if ($role === null) {
+                throw new ValidationException('Selected role does not exist.', ['role_ids' => ['Selected role does not exist.']]);
+            }
+            if ((int) $role[RoleTable::STATUS] !== UserStatus::ENABLED->value) {
+                continue;
+            }
+            $scope = (int) $role[RoleTable::DATA_SCOPE];
+            $permissions = RbacResolver::extractDeclaredPermissions(RoleMenuTable::findMenuIdsByRoleId($rid), $lockedMenus);
+            $deptIds = $scope === DataScopeType::CUSTOM->value ? RoleDeptTable::findDeptIdsByRoleId($rid) : [];
+            RbacResolver::assertActorCoversRoleGrant($actor, $permissions, $scope, $deptIds, $deptId, true, $departments);
+        }
+    }
+
     private static function assertCanOperateTarget(AuthContext $actor, bool $targetIsSuperAdmin): void
     {
         if ($targetIsSuperAdmin && !$actor->isSuperAdmin()) {
@@ -461,11 +718,16 @@ final class UserService
     /**
      * @param NormalizedUserRow $normalized
      * @param array<int, string> $deptNames
+     * @param list<RoleSummaryRow> $roles
      * @return EnrichedUserRow
      */
-    private static function attachDeptName(array $normalized, array $deptNames): array
+    private static function attachRelations(array $normalized, array $deptNames, array $roles): array
     {
         $deptId = $normalized['dept_id'];
+        $roleIds = [];
+        foreach ($roles as $role) {
+            $roleIds[] = $role['id'];
+        }
 
         return [
             'id' => $normalized['id'],
@@ -475,6 +737,8 @@ final class UserService
             'phone' => $normalized['phone'],
             'dept_id' => $deptId,
             'dept_name' => $deptId !== null ? ($deptNames[$deptId] ?? null) : null,
+            'role_ids' => $roleIds,
+            'roles' => $roles,
             'status' => $normalized['status'],
             'is_super_admin' => $normalized['is_super_admin'],
             'remark' => $normalized['remark'],
@@ -512,6 +776,17 @@ final class UserService
         }
 
         return new RedisSessionStore();
+    }
+
+    private function resolveRoleService(): RoleService
+    {
+        if ($this->roleService !== null) {
+            return $this->roleService;
+        }
+
+        $resolved = Container::get(RoleService::class);
+
+        return $resolved instanceof RoleService ? $resolved : new RoleService();
     }
 
     private function nowDbString(): string

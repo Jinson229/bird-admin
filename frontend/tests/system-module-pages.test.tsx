@@ -210,7 +210,7 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      if (url.includes('/api/v1/system/depts/options')) {
+      if (url.includes('/api/v1/system/depts/options') || url.includes('/api/v1/system/roles/options')) {
         return Promise.resolve(jsonResponse({ code: 0, msg: 'ok', data: [] }));
       }
       callCount += 1;
@@ -294,7 +294,7 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
 
     // 3. 在慢请求未返回时触发新筛选搜索，旧查询被中止且旧响应不得覆盖新结果
     await user.type(screen.getByLabelText('按用户名筛选'), 'alice');
-    await user.click(screen.getByRole('button', { name: /搜索/ }));
+    await user.click(screen.getByRole('button', { name: /查询/ }));
 
     expect(await screen.findByText('Alice Ops')).toBeInTheDocument();
     expect(abortedUrls.length).toBeGreaterThanOrEqual(1);
@@ -861,7 +861,7 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
     // 切换 Base UI Select 状态筛选为「禁用」并点击搜索，确认透传 status=0
     await user.click(screen.getByRole('combobox', { name: '按状态筛选' }));
     await user.click(await screen.findByRole('option', { name: '禁用' }));
-    await user.click(screen.getByRole('button', { name: /搜索/ }));
+    await user.click(screen.getByRole('button', { name: /查询/ }));
     await waitFor(() => {
       expect(requestedUrls.some((u) => u.includes('status=0'))).toBe(true);
     });

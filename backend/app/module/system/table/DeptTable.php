@@ -138,6 +138,25 @@ final class DeptTable extends BaseTable
     }
 
     /**
+     * 授权写事务先锁完整部门树，保障按目标部门展开的范围在校验期间稳定。
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public static function lockAllForShare(): array
+    {
+        $rows = self::query()->orderBy(self::ID, 'asc')->sharedLock()->get();
+        $indexed = [];
+        foreach ($rows as $row) {
+            $arr = self::rowToArray($row);
+            if ($arr !== null) {
+                $indexed[(int) $arr[self::ID]] = $arr;
+            }
+        }
+
+        return $indexed;
+    }
+
+    /**
      * 对单个目标部门加共享锁（FOR SHARE），与部门删除/编辑的排他锁互斥，用于用户绑定 dept_id 防止悬空引用。
      *
      * @return array<string, mixed>|null
@@ -150,6 +169,42 @@ final class DeptTable extends BaseTable
             ->first();
 
         return self::rowToArray($row);
+    }
+
+    /**
+     * 按主键升序对目标部门集合加共享锁（FOR SHARE），用于角色绑定自定义数据权限部门防并发删除悬空。
+     *
+     * @param list<int> $ids
+     * @return array<int, array<string, mixed>>
+     */
+    public static function lockByIdsForShare(array $ids): array
+    {
+        $unique = [];
+        foreach ($ids as $id) {
+            if ($id > 0) {
+                $unique[$id] = $id;
+            }
+        }
+        if ($unique === []) {
+            return [];
+        }
+        sort($unique);
+
+        $rows = self::query()
+            ->whereIn(self::ID, $unique)
+            ->orderBy(self::ID, 'asc')
+            ->sharedLock()
+            ->get();
+
+        $indexed = [];
+        foreach ($rows as $row) {
+            $arr = self::rowToArray($row);
+            if ($arr !== null) {
+                $indexed[(int) $arr[self::ID]] = $arr;
+            }
+        }
+
+        return $indexed;
     }
 
     /**

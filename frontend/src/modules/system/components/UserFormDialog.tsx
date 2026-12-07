@@ -8,6 +8,7 @@ import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
@@ -36,6 +37,7 @@ import {
   type CreateUserFormValues,
   type CreateUserPayload,
   type DeptOptionNode,
+  type RoleOptionRecord,
   type SystemUserRecord,
   type UpdateUserFormValues,
   type UpdateUserPayload,
@@ -55,18 +57,83 @@ export interface UserFormDialogProps {
   open: boolean;
   editingUser: SystemUserRecord | null;
   deptOptions?: readonly DeptOptionNode[];
+  roleOptions?: readonly RoleOptionRecord[];
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
 }
 
+interface RoleCheckboxOption {
+  id: string;
+  label: string;
+}
+
+function RoleCheckboxList({
+  options,
+  selectedIds,
+  onChange,
+  disabled,
+  idPrefix,
+}: {
+  options: readonly RoleCheckboxOption[];
+  selectedIds: readonly string[];
+  onChange: (nextIds: string[]) => void;
+  disabled: boolean;
+  idPrefix: string;
+}) {
+  const selectedSet = new Set(selectedIds);
+  if (options.length === 0) {
+    return (
+      <div className="rounded-md border border-dashed p-2.5 text-xs text-muted-foreground">
+        暂无可选角色
+      </div>
+    );
+  }
+
+  return (
+    <div
+      role="group"
+      aria-label="分配角色"
+      className="grid max-h-36 grid-cols-1 gap-2 overflow-y-auto rounded-md border p-2.5 sm:grid-cols-2"
+    >
+      {options.map((opt) => {
+        const cbId = `${idPrefix}-role-${opt.id}`;
+        const checked = selectedSet.has(opt.id);
+        return (
+          <div key={opt.id} className="flex items-center gap-2 text-sm">
+            <Checkbox
+              id={cbId}
+              checked={checked}
+              disabled={disabled}
+              onCheckedChange={(val) => {
+                const next = new Set(selectedIds);
+                if (val) {
+                  next.add(opt.id);
+                } else {
+                  next.delete(opt.id);
+                }
+                onChange(Array.from(next));
+              }}
+            />
+            <label htmlFor={cbId} className="cursor-pointer truncate select-none">
+              {opt.label}
+            </label>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function CreateUserForm({
   deptOptions,
+  roleOptions,
   isPending,
   onSubmitPayload,
   onClose,
   onSaved,
 }: {
   deptOptions: readonly DeptOptionNode[];
+  roleOptions: readonly RoleOptionRecord[];
   isPending: boolean;
   onSubmitPayload: (payload: CreateUserPayload) => Promise<SystemUserRecord | undefined>;
   onClose: () => void;
@@ -83,6 +150,11 @@ function CreateUserForm({
     return map;
   }, [flatDepts]);
 
+  const roleCheckboxOptions = useMemo<RoleCheckboxOption[]>(
+    () => roleOptions.map((r) => ({ id: String(r.id), label: `${r.name} (${r.code})` })),
+    [roleOptions]
+  );
+
   const {
     register,
     control,
@@ -96,6 +168,7 @@ function CreateUserForm({
       password: '',
       nickname: '',
       dept_id: NO_DEPT_VALUE,
+      role_ids: [],
       email: '',
       phone: '',
       remark: '',
@@ -106,7 +179,7 @@ function CreateUserForm({
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
     try {
-      const created = await onSubmitPayload({
+      const payload: CreateUserPayload = {
         username: values.username.trim(),
         password: values.password,
         nickname: values.nickname.trim(),
@@ -115,7 +188,11 @@ function CreateUserForm({
         phone: emptyStringToNull(values.phone),
         remark: values.remark.trim(),
         status: Number(values.status),
-      });
+      };
+      if (values.role_ids.length > 0) {
+        payload.role_ids = values.role_ids;
+      }
+      const created = await onSubmitPayload(payload);
       if (!created) {
         return;
       }
@@ -211,6 +288,24 @@ function CreateUserForm({
           <FieldError errors={[errors.dept_id]} />
         </Field>
 
+        <Field data-invalid={Boolean(errors.role_ids) || undefined}>
+          <FieldLabel>分配角色（可选）</FieldLabel>
+          <Controller
+            control={control}
+            name="role_ids"
+            render={({ field }) => (
+              <RoleCheckboxList
+                idPrefix="user-create"
+                options={roleCheckboxOptions}
+                selectedIds={field.value}
+                onChange={(ids) => field.onChange(ids)}
+                disabled={isPending}
+              />
+            )}
+          />
+          <FieldError errors={[errors.role_ids]} />
+        </Field>
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field data-invalid={Boolean(errors.email) || undefined}>
             <FieldLabel htmlFor="user-create-email">邮箱（可选）</FieldLabel>
@@ -298,6 +393,7 @@ function CreateUserForm({
 function UpdateUserForm({
   editingUser,
   deptOptions,
+  roleOptions,
   isPending,
   onSubmitPayload,
   onClose,
@@ -305,6 +401,7 @@ function UpdateUserForm({
 }: {
   editingUser: SystemUserRecord;
   deptOptions: readonly DeptOptionNode[];
+  roleOptions: readonly RoleOptionRecord[];
   isPending: boolean;
   onSubmitPayload: (
     id: number | string,
@@ -337,6 +434,32 @@ function UpdateUserForm({
     return map;
   }, [flatDepts, hasDisabledOriginalDept, initialDeptId, disabledOriginalLabel]);
 
+  const initialRoleIds = useMemo(() => {
+    if (Array.isArray(editingUser.role_ids)) {
+      return editingUser.role_ids.map((id) => String(id));
+    }
+    if (Array.isArray(editingUser.roles)) {
+      return editingUser.roles.map((r) => String(r.id));
+    }
+    return [];
+  }, [editingUser.role_ids, editingUser.roles]);
+
+  // 合并启用态角色与目标用户原绑定的已禁用角色，允许运维不改动原角色即可保存其他资料
+  const roleCheckboxOptions = useMemo<RoleCheckboxOption[]>(() => {
+    const enabledMap = new Map<string, RoleCheckboxOption>();
+    for (const r of roleOptions) {
+      enabledMap.set(String(r.id), { id: String(r.id), label: `${r.name} (${r.code})` });
+    }
+    const list = Array.from(enabledMap.values());
+    for (const bound of editingUser.roles ?? []) {
+      const id = String(bound.id);
+      if (!enabledMap.has(id)) {
+        list.unshift({ id, label: `${bound.name} (${bound.code}) (已禁用)` });
+      }
+    }
+    return list;
+  }, [roleOptions, editingUser.roles]);
+
   const {
     register,
     control,
@@ -348,6 +471,7 @@ function UpdateUserForm({
     defaultValues: {
       nickname: editingUser.nickname,
       dept_id: initialDeptId,
+      role_ids: initialRoleIds,
       email: editingUser.email ?? '',
       phone: editingUser.phone ?? '',
       remark: editingUser.remark ?? '',
@@ -358,14 +482,21 @@ function UpdateUserForm({
   const onSubmit = handleSubmit(async (values) => {
     setFormError(null);
     try {
-      const updated = await onSubmitPayload(editingUser.id, {
+      const initialSorted = [...initialRoleIds].sort().join(',');
+      const nextSorted = [...values.role_ids].sort().join(',');
+      const payload: UpdateUserPayload = {
         nickname: values.nickname.trim(),
         status: Number(values.status),
         dept_id: values.dept_id === NO_DEPT_VALUE ? null : values.dept_id.trim(),
         email: emptyStringToNull(values.email),
         phone: emptyStringToNull(values.phone),
         remark: values.remark.trim(),
-      });
+      };
+      // 仅当角色勾选集合发生变化时显式提交 role_ids（未变动时不触碰自身/禁用角色防越权校验）
+      if (initialSorted !== nextSorted) {
+        payload.role_ids = values.role_ids;
+      }
+      const updated = await onSubmitPayload(editingUser.id, payload);
       if (!updated) {
         return;
       }
@@ -444,6 +575,24 @@ function UpdateUserForm({
             )}
           />
           <FieldError errors={[errors.dept_id]} />
+        </Field>
+
+        <Field data-invalid={Boolean(errors.role_ids) || undefined}>
+          <FieldLabel>分配角色（可选）</FieldLabel>
+          <Controller
+            control={control}
+            name="role_ids"
+            render={({ field }) => (
+              <RoleCheckboxList
+                idPrefix="user-edit"
+                options={roleCheckboxOptions}
+                selectedIds={field.value}
+                onChange={(ids) => field.onChange(ids)}
+                disabled={isPending}
+              />
+            )}
+          />
+          <FieldError errors={[errors.role_ids]} />
         </Field>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -539,6 +688,7 @@ export function UserFormDialog({
   open,
   editingUser,
   deptOptions = [],
+  roleOptions = [],
   onOpenChange,
   onSaved,
 }: UserFormDialogProps) {
@@ -585,8 +735,8 @@ export function UserFormDialog({
           <DialogTitle>{editingUser ? '编辑管理员' : '新建管理员'}</DialogTitle>
           <DialogDescription>
             {editingUser
-              ? '更新管理员基础信息、归属部门或状态；切换为禁用后将立即吊销该账号全部在线会话。'
-              : '创建新的普通管理员账号，邮箱、电话与部门留空将按 null 存储。'}
+              ? '修改管理员信息、部门、角色或账号状态。'
+              : '填写管理员基本信息、归属部门与角色。'}
           </DialogDescription>
         </DialogHeader>
 
@@ -596,6 +746,7 @@ export function UserFormDialog({
               key={`edit-${editingUser.id}`}
               editingUser={editingUser}
               deptOptions={deptOptions}
+              roleOptions={roleOptions}
               isPending={isPending}
               onSubmitPayload={handleUpdate}
               onClose={() => onOpenChange(false)}
@@ -605,6 +756,7 @@ export function UserFormDialog({
             <CreateUserForm
               key="create-user"
               deptOptions={deptOptions}
+              roleOptions={roleOptions}
               isPending={isPending}
               onSubmitPayload={handleCreate}
               onClose={() => onOpenChange(false)}

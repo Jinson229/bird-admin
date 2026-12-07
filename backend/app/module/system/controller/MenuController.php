@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace app\module\system\controller;
 
+use app\common\auth\AuthContext;
+use app\common\exception\AuthException;
 use app\common\http\JsonResponder;
 use app\module\system\service\MenuService;
 use app\module\system\validator\MenuValidator;
@@ -53,7 +55,7 @@ final class MenuController
         $validated = MenuValidator::validateSync($body);
 
         return JsonResponder::success(
-            $this->resolveService()->syncModuleMenus($validated['reset']),
+            $this->resolveService()->syncModuleMenus(self::requireAuthContext(), $validated['reset']),
             'Menus synced'
         );
     }
@@ -69,7 +71,7 @@ final class MenuController
         /** @var array<string, mixed> $body */
         $body = is_array($post) ? $post : [];
 
-        return JsonResponder::success($this->resolveService()->create($body));
+        return JsonResponder::success($this->resolveService()->create(self::requireAuthContext(), $body));
     }
 
     public function update(Request $request, int|string $id): Response
@@ -78,14 +80,19 @@ final class MenuController
         /** @var array<string, mixed> $body */
         $body = is_array($post) ? $post : [];
 
-        return JsonResponder::success($this->resolveService()->update((int) $id, $body));
+        return JsonResponder::success($this->resolveService()->update(self::requireAuthContext(), (int) $id, $body));
     }
 
     public function destroy(Request $request, int|string $id): Response
     {
-        $this->resolveService()->delete((int) $id);
+        $this->resolveService()->delete(self::requireAuthContext(), (int) $id);
 
         return JsonResponder::success(null, 'Menu deleted');
+    }
+
+    private static function requireAuthContext(): AuthContext
+    {
+        return AuthContext::current() ?? throw new AuthException('Authentication required');
     }
 
     private function resolveService(): MenuService

@@ -1,6 +1,15 @@
 import { z } from 'zod';
 import type { AuthUser, BackendAuthUser } from '@/common/auth/AuthProvider';
 
+/** 管理员关联的角色摘要（与后端 RoleSummaryRow 对齐）。 */
+export interface UserRoleSummary {
+  id: number | string;
+  code: string;
+  name: string;
+  data_scope: number;
+  status: number;
+}
+
 /** 后端管理员完整记录模型（snake_case，不含 password_hash）。 */
 export interface SystemUserRecord {
   id: number | string;
@@ -10,6 +19,8 @@ export interface SystemUserRecord {
   phone: string | null;
   dept_id: number | string | null;
   dept_name?: string | null;
+  role_ids?: readonly (number | string)[];
+  roles?: readonly UserRoleSummary[];
   status: number;
   is_super_admin: boolean;
   remark: string;
@@ -43,6 +54,7 @@ export interface UserListQuery {
   status?: '' | '0' | '1';
   dept_id?: string;
   include_children?: boolean;
+  role_id?: string;
   sort_by?: UserSortField;
   sort_dir?: SortDirection;
 }
@@ -52,6 +64,7 @@ export interface CreateUserPayload {
   password: string;
   nickname: string;
   dept_id: string | null;
+  role_ids?: readonly string[];
   email: string | null;
   phone: string | null;
   remark: string;
@@ -62,6 +75,7 @@ export interface UpdateUserPayload {
   nickname: string;
   status: number;
   dept_id?: string | null;
+  role_ids?: readonly string[];
   email: string | null;
   phone: string | null;
   remark: string;
@@ -117,6 +131,16 @@ export interface SaveDeptPayload {
 export type MenuNodeType = 1 | 2 | 3;
 
 /** 动态菜单树节点（对应 GET /api/v1/system/menus）。 */
+/** 角色授权选项只包含显示和勾选所需字段。 */
+export interface RoleGrantMenuNode {
+  id: number | string;
+  title: string;
+  permission_code: string | null;
+  route_path: string | null;
+  selectable?: boolean;
+  children: readonly RoleGrantMenuNode[];
+}
+
 export interface MenuTreeNode {
   id: number | string;
   parent_id: number | string | null;
@@ -181,6 +205,76 @@ export interface SyncMenusResult {
   reset: boolean;
 }
 
+export type DataScopeValue = '1' | '2' | '3' | '4' | '5';
+
+export const DATA_SCOPE_LABELS: Readonly<Record<DataScopeValue, string>> = {
+  '1': '全部数据',
+  '2': '本部门及以下',
+  '3': '仅本部门',
+  '4': '仅本人',
+  '5': '自定义部门',
+};
+
+export type RoleSortField = 'id' | 'sort' | 'code' | 'status' | 'created_at';
+
+export interface RoleRecord {
+  id: number | string;
+  code: string;
+  name: string;
+  data_scope: number;
+  sort: number;
+  status: number;
+  remark: string;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface RoleDetailRecord extends RoleRecord {
+  menu_ids: readonly (number | string)[];
+  dept_ids: readonly (number | string)[];
+}
+
+export interface RoleOptionRecord {
+  id: number | string;
+  code: string;
+  name: string;
+  data_scope: number;
+}
+
+export interface RoleListQuery {
+  page: number;
+  page_size: number;
+  code?: string;
+  name?: string;
+  status?: '' | '0' | '1';
+  data_scope?: '' | DataScopeValue;
+  sort_by?: RoleSortField;
+  sort_dir?: SortDirection;
+}
+
+export interface CreateRolePayload {
+  code: string;
+  name: string;
+  data_scope: number;
+  sort: number;
+  status: number;
+  remark: string;
+  menu_ids: readonly string[];
+  dept_ids: readonly string[];
+}
+
+export interface UpdateRolePayload {
+  name: string;
+  data_scope: number;
+  sort: number;
+  status: number;
+  remark: string;
+  menu_ids: readonly string[];
+  dept_ids: readonly string[];
+}
+
+export const ROLE_CODE_PATTERN = /^[A-Za-z0-9_-]{2,64}$/;
+
 export const USERNAME_PATTERN = /^[A-Za-z0-9_-]{3,64}$/;
 export const PHONE_PATTERN = /^[0-9+\-\s]{6,32}$/;
 export const MENU_CODE_PATTERN = /^[a-z0-9._-]{2,64}$/;
@@ -216,6 +310,7 @@ export const createUserFormSchema = z.object({
   password: z.string().min(8, '密码至少 8 位').max(64, '密码不能超过 64 位'),
   nickname: z.string().trim().min(1, '请输入昵称').max(64, '昵称不能超过 64 个字符'),
   dept_id: z.string(),
+  role_ids: z.array(z.string()),
   email: z
     .string()
     .trim()
@@ -236,6 +331,7 @@ export type CreateUserFormValues = z.infer<typeof createUserFormSchema>;
 export const updateUserFormSchema = z.object({
   nickname: z.string().trim().min(1, '请输入昵称').max(64, '昵称不能超过 64 个字符'),
   dept_id: z.string(),
+  role_ids: z.array(z.string()),
   email: z
     .string()
     .trim()
@@ -341,6 +437,36 @@ export const menuFormSchema = z
     }
   });
 export type MenuFormValues = z.infer<typeof menuFormSchema>;
+
+export const roleFormSchema = z
+  .object({
+    code: z
+      .string()
+      .trim()
+      .regex(ROLE_CODE_PATTERN, '角色编码需为 2-64 位字母、数字、下划线或短横线'),
+    name: z.string().trim().min(1, '请输入角色名称').max(64, '角色名称不能超过 64 个字符'),
+    data_scope: z.enum(['1', '2', '3', '4', '5']),
+    sort: z
+      .string()
+      .trim()
+      .refine((val) => /^\d+$/.test(val) && Number(val) >= 0 && Number(val) <= 99999, {
+        message: '排序号需为 0 至 99999 的整数',
+      }),
+    status: z.enum(['0', '1']),
+    remark: z.string().trim().max(255, '备注不能超过 255 个字符'),
+    menu_ids: z.array(z.string()),
+    dept_ids: z.array(z.string()),
+  })
+  .superRefine((data, ctx) => {
+    if (data.data_scope === '5' && data.dept_ids.length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['dept_ids'],
+        message: '自定义数据权限至少需要选择一个部门',
+      });
+    }
+  });
+export type RoleFormValues = z.infer<typeof roleFormSchema>;
 
 /** 将表单空字符串显式转为 null，确保提交后端不混用空串与 null。 */
 export function emptyStringToNull(value: string): string | null {

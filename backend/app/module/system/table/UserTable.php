@@ -337,6 +337,30 @@ final class UserTable extends BaseTable
     }
 
     /**
+     * 角色排他锁之后按主键共享锁绑定用户，取得稳定的实际归属。
+     *
+     * @param list<int> $ids
+     * @return array<int, array<string, mixed>>
+     */
+    public static function lockByIdsForShare(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        $rows = self::query([self::ID, self::DEPT_ID])
+            ->whereIn(self::ID, $ids)->orderBy(self::ID, 'asc')->sharedLock()->get();
+        $indexed = [];
+        foreach ($rows as $row) {
+            $arr = self::rowToArray($row);
+            if ($arr !== null) {
+                $indexed[(int) $arr[self::ID]] = $arr;
+            }
+        }
+
+        return $indexed;
+    }
+
+    /**
      * 按主键升序排他锁定全部超级管理员行（无论当前启用还是禁用），
      * 统一锁顺序防死锁，并在锁内返回权威最新状态与当前 dept_id 供并发启用/禁用/编辑/删除保护判定。
      *

@@ -33,7 +33,7 @@ final class UserValidator extends BaseValidator
     ];
 
     /**
-     * 执行 create 场景校验并规范化输出（username 统一转小写、status 默认启用、dept_id 可选可空）。
+     * 执行 create 场景校验并规范化输出（username 统一转小写、status 默认启用、dept_id 可选可空、role_ids 默认空数组）。
      *
      * @param array<string, mixed> $input
      * @return array{
@@ -41,6 +41,7 @@ final class UserValidator extends BaseValidator
      *     password: string,
      *     nickname: string,
      *     dept_id: int|null,
+     *     role_ids: list<int>,
      *     email: string|null,
      *     phone: string|null,
      *     remark: string,
@@ -50,13 +51,14 @@ final class UserValidator extends BaseValidator
     public static function validateCreate(array $input): array
     {
         $prepared = self::prepareInput($input, true);
-        $validated = self::runSceneWithStrictNullGuard($prepared, 'create');
+        [$validated, $roleIds] = self::runSceneWithStrictNullGuard($prepared, 'create');
 
         return [
             'username' => strtolower((string) $validated['username']),
             'password' => (string) $validated['password'],
             'nickname' => (string) $validated['nickname'],
             'dept_id' => isset($validated['dept_id']) ? (int) $validated['dept_id'] : null,
+            'role_ids' => $roleIds,
             'email' => isset($validated['email']) ? (string) $validated['email'] : null,
             'phone' => isset($validated['phone']) ? (string) $validated['phone'] : null,
             'remark' => isset($validated['remark']) ? (string) $validated['remark'] : '',
@@ -65,7 +67,7 @@ final class UserValidator extends BaseValidator
     }
 
     /**
-     * 执行 update 场景校验并保留显式传键标记（区分“未传该字段”与“显式传 null 清空”）。
+     * 执行 update 场景校验并保留显式传键标记（区分“未传该字段”与“显式传 null/[] 清空”）。
      *
      * @param array<string, mixed> $input
      * @return array{
@@ -73,6 +75,8 @@ final class UserValidator extends BaseValidator
      *     status: int,
      *     has_dept_id: bool,
      *     dept_id: int|null,
+     *     has_role_ids: bool,
+     *     role_ids: list<int>,
      *     has_email: bool,
      *     email: string|null,
      *     has_phone: bool,
@@ -84,13 +88,15 @@ final class UserValidator extends BaseValidator
     public static function validateUpdate(array $input): array
     {
         $prepared = self::prepareInput($input, false);
-        $validated = self::runSceneWithStrictNullGuard($prepared, 'update');
+        [$validated, $roleIds] = self::runSceneWithStrictNullGuard($prepared, 'update');
 
         return [
             'nickname' => (string) $validated['nickname'],
             'status' => (int) $validated['status'],
             'has_dept_id' => array_key_exists('dept_id', $input),
             'dept_id' => isset($validated['dept_id']) ? (int) $validated['dept_id'] : null,
+            'has_role_ids' => array_key_exists('role_ids', $input),
+            'role_ids' => $roleIds,
             'has_email' => array_key_exists('email', $input),
             'email' => isset($validated['email']) ? (string) $validated['email'] : null,
             'has_phone' => array_key_exists('phone', $input),
@@ -122,10 +128,10 @@ final class UserValidator extends BaseValidator
     }
 
     /**
-     * 结合 webman/validation 场景校验与显式空串/布尔/正整数类型守卫，一次聚合返回全部字段级 422 明细。
+     * 结合 webman/validation 场景校验与显式空串/布尔/正整数/role_ids 数组守卫，一次聚合返回全部字段级 422 明细。
      *
      * @param array<string, mixed> $prepared
-     * @return array<string, mixed>
+     * @return array{0: array<string, mixed>, 1: list<int>}
      */
     private static function runSceneWithStrictNullGuard(array $prepared, string $scene): array
     {
@@ -147,6 +153,10 @@ final class UserValidator extends BaseValidator
                 $extraErrors['dept_id'][] = 'The dept_id field must be a positive integer or null.';
             }
         }
+
+        $roleIds = array_key_exists('role_ids', $prepared)
+            ? RoleValidator::parsePositiveIdArray($prepared['role_ids'], 'role_ids', $extraErrors)
+            : [];
 
         if (array_key_exists('status', $prepared) && is_bool($prepared['status'])) {
             $extraErrors['status'][] = 'The status field must be 0 or 1.';
@@ -171,6 +181,6 @@ final class UserValidator extends BaseValidator
             throw new ValidationException($firstGroup[0], $extraErrors);
         }
 
-        return $validated;
+        return [$validated, $roleIds];
     }
 }

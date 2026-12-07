@@ -338,9 +338,7 @@ export function DeptFormDialog({
         <DialogHeader>
           <DialogTitle>{editingDept ? '编辑部门' : '新建部门'}</DialogTitle>
           <DialogDescription>
-            {editingDept
-              ? '更新部门名称、上级归属或启停状态；移动父部门将同步重算下级路径，存在启用子部门时不可禁用。'
-              : '创建新的组织架构节点，同级部门名称不可重复。'}
+            {editingDept ? '修改部门名称、上级归属或状态。' : '填写部门名称、上级部门与状态。'}
           </DialogDescription>
         </DialogHeader>
 

@@ -40,6 +40,20 @@ export interface AuthMenuNode {
   children: readonly AuthMenuNode[];
 }
 
+/** 后端认证载荷中的 5 档数据权限汇总结构（snake_case）。 */
+export interface BackendAuthDataScope {
+  all?: boolean;
+  self_only?: boolean;
+  dept_ids?: readonly (number | string)[];
+}
+
+/** 前端规范化后的 5 档数据权限范围模型（deptIds 统一十进制字符串数组以保真 64 位 ID）。 */
+export interface AuthDataScope {
+  all: boolean;
+  selfOnly: boolean;
+  deptIds: readonly string[];
+}
+
 /** 后端登录与 /api/v1/auth/me 统一返回的管理员载荷结构（snake_case）。 */
 export interface BackendAuthUser {
   id: number | string;
@@ -52,6 +66,7 @@ export interface BackendAuthUser {
   status?: number;
   is_super_admin: boolean | number;
   permissions: readonly string[];
+  data_scope?: BackendAuthDataScope;
   menus?: readonly BackendAuthMenuNode[];
   last_login_at?: string | null;
 }
@@ -67,6 +82,7 @@ export interface AuthUser {
   deptName?: string | null;
   status?: number;
   permissions: readonly string[];
+  dataScope?: AuthDataScope;
   /**
    * 后端下发的可见多级导航菜单树：
    * - `AuthMenuNode[]`（含空数组 `[]`）表示后端明确下发了动态菜单（空数组代表无可见动态菜单，不回退静态菜单）；
@@ -119,6 +135,17 @@ export function mapBackendAuthUser(raw: BackendAuthUser): AuthUser {
 
   if (Array.isArray(raw.menus)) {
     base.menus = mapBackendAuthMenus(raw.menus);
+  }
+
+  if (raw.data_scope && typeof raw.data_scope === 'object') {
+    const deptIds = Array.isArray(raw.data_scope.dept_ids)
+      ? raw.data_scope.dept_ids.map((id) => String(id))
+      : [];
+    base.dataScope = {
+      all: Boolean(raw.data_scope.all) || Boolean(raw.is_super_admin),
+      selfOnly: Boolean(raw.data_scope.self_only),
+      deptIds,
+    };
   }
 
   return base;

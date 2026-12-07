@@ -5,6 +5,7 @@ declare(strict_types=1);
 use app\module\system\controller\AuthController;
 use app\module\system\controller\DeptController;
 use app\module\system\controller\MenuController;
+use app\module\system\controller\RoleController;
 use app\module\system\controller\UserController;
 use Webman\Route;
 
@@ -109,3 +110,32 @@ Route::put('/api/v1/system/menus/{id:[1-9]\d*}', [MenuController::class, 'update
 Route::delete('/api/v1/system/menus/{id:[1-9]\d*}', [MenuController::class, 'destroy'])
     ->name('system.menus.destroy')
     ->setParams(['permission' => 'system:menu:delete']);
+
+// 角色与 5 档数据权限管理接口（静态 options 仅需认证注册于参数路径之前）
+Route::get('/api/v1/system/roles/options', [RoleController::class, 'options'])
+    ->name('system.roles.options')
+    ->setParams(['auth_only' => true]);
+
+Route::get('/api/v1/system/roles/grant-options', [RoleController::class, 'grantOptions'])
+    ->name('system.roles.grant-options')
+    ->setParams(['auth_only' => true]);
+
+Route::get('/api/v1/system/roles', [RoleController::class, 'index'])
+    ->name('system.roles.index')
+    ->setParams(['permission' => 'system:role:list']);
+
+Route::get('/api/v1/system/roles/{id:[1-9]\d*}', [RoleController::class, 'show'])
+    ->name('system.roles.show')
+    ->setParams(['permission' => 'system:role:view']);
+
+Route::post('/api/v1/system/roles', [RoleController::class, 'store'])
+    ->name('system.roles.store')
+    ->setParams(['permission' => 'system:role:create']);
+
+Route::put('/api/v1/system/roles/{id:[1-9]\d*}', [RoleController::class, 'update'])
+    ->name('system.roles.update')
+    ->setParams(['permission' => 'system:role:update']);
+
+Route::delete('/api/v1/system/roles/{id:[1-9]\d*}', [RoleController::class, 'destroy'])
+    ->name('system.roles.destroy')
+    ->setParams(['permission' => 'system:role:delete']);

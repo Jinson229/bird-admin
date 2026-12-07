@@ -69,6 +69,7 @@ export interface MenuFormDialogProps {
   defaultParent?: MenuTreeNode | null;
   menuTree: readonly MenuTreeNode[];
   permissionOptions: readonly MenuPermissionOption[];
+  canManageAuthorization?: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
 }
@@ -78,6 +79,7 @@ function MenuFormBody({
   defaultParent,
   menuTree,
   permissionOptions,
+  canManageAuthorization = false,
   isPending,
   onCreate,
   onUpdate,
@@ -88,6 +90,7 @@ function MenuFormBody({
   defaultParent?: MenuTreeNode | null;
   menuTree: readonly MenuTreeNode[];
   permissionOptions: readonly MenuPermissionOption[];
+  canManageAuthorization?: boolean;
   isPending: boolean;
   onCreate: (payload: CreateMenuPayload) => Promise<MenuTreeNode | undefined>;
   onUpdate: (id: number | string, payload: UpdateMenuPayload) => Promise<MenuTreeNode | undefined>;
@@ -287,7 +290,7 @@ function MenuFormBody({
                       handleTypeChange(val);
                     }
                   }}
-                  disabled={isPending}
+                  disabled={isPending || !canManageAuthorization}
                 >
                   <SelectTrigger id="menu-form-type" className="w-full">
                     <SelectValue />
@@ -333,7 +336,7 @@ function MenuFormBody({
                     field.onChange(val);
                   }
                 }}
-                disabled={isPending}
+                disabled={isPending || !canManageAuthorization}
               >
                 <SelectTrigger id="menu-form-parent" className="w-full">
                   <SelectValue />
@@ -421,7 +424,7 @@ function MenuFormBody({
                       }
                     }
                   }}
-                  disabled={isPending}
+                  disabled={isPending || !canManageAuthorization}
                 >
                   <SelectTrigger id="menu-form-route-preset" className="w-full">
                     <SelectValue />
@@ -444,7 +447,7 @@ function MenuFormBody({
                 id="menu-form-route-path"
                 placeholder="例如：/system/depts"
                 aria-invalid={Boolean(errors.route_path)}
-                disabled={isPending}
+                disabled={isPending || !canManageAuthorization}
                 {...register('route_path')}
               />
               {registeredRoutes.length > 0 &&
@@ -477,7 +480,7 @@ function MenuFormBody({
                       field.onChange(val === NO_PERM_VALUE ? '' : val);
                     }
                   }}
-                  disabled={isPending}
+                  disabled={isPending || !canManageAuthorization}
                 >
                   <SelectTrigger id="menu-form-permission" className="w-full">
                     <SelectValue />
@@ -528,7 +531,7 @@ function MenuFormBody({
                       field.onChange(val);
                     }
                   }}
-                  disabled={isPending}
+                  disabled={isPending || !canManageAuthorization}
                 >
                   <SelectTrigger id="menu-form-status" className="w-full">
                     <SelectValue />
@@ -599,6 +602,7 @@ export function MenuFormDialog({
   defaultParent,
   menuTree,
   permissionOptions,
+  canManageAuthorization = false,
   onOpenChange,
   onSaved,
 }: MenuFormDialogProps) {
@@ -645,8 +649,8 @@ export function MenuFormDialog({
           <DialogTitle>{editingMenu ? '编辑菜单节点' : '新建菜单节点'}</DialogTitle>
           <DialogDescription>
             {editingMenu
-              ? '调整标题、白名单图标、排序、显隐或启停状态；稳定标识 code 不可变更。'
-              : '支持创建目录、页面菜单与按钮权限项；常规模块菜单建议优先通过 php webman system:sync-menus 自动生成。'}
+              ? '修改菜单标题、图标、排序、显隐或状态。'
+              : '配置目录、页面菜单或按钮权限。'}
           </DialogDescription>
         </DialogHeader>
 
@@ -661,6 +665,7 @@ export function MenuFormDialog({
             defaultParent={defaultParent}
             menuTree={menuTree}
             permissionOptions={permissionOptions}
+            canManageAuthorization={canManageAuthorization}
             isPending={isPending}
             onCreate={handleCreate}
             onUpdate={handleUpdate}

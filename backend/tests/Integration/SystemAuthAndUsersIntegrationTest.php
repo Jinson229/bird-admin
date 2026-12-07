@@ -82,7 +82,7 @@ function openRealMySqlTestConnection(string $name = 'mysql'): ?Connection
     $port = Env::int('TEST_DB_PORT', Env::int('DB_PORT', 3306));
     $database = Env::string('TEST_DB_DATABASE', 'bird_admin_test');
     $primaryDatabase = Env::string('DB_DATABASE', '');
-    if ($primaryDatabase !== '' && $database === $primaryDatabase && !str_contains(strtolower($database), 'test')) {
+    if ($primaryDatabase !== '' && $database === $primaryDatabase) {
         throw new RuntimeException(sprintf(
             'Refusing destructive integration tests: TEST_DB_DATABASE ("%s") must be an isolated test database rather than DB_DATABASE ("%s").',
             $database,
@@ -166,7 +166,7 @@ test('real MySQL + Redis executes db:migrate/db:status/db:rollback and system:in
     $prefix = $redisEnv['prefix'];
     $redisConn = $redisEnv['connection'];
 
-    $conn->statement('DROP TABLE IF EXISTS `sys_menu`, `sys_dept`, `sys_user`');
+    $conn->statement('DROP TABLE IF EXISTS `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
     $conn->statement('DROP TABLE IF EXISTS `_bird_sys_phinxlog`');
 
     /** @var array<string, mixed> $configArray */
@@ -333,7 +333,7 @@ PHP;
     } finally {
         purgeRedisTestPrefix($rawRedis, $prefix);
         Context::destroy();
-        $conn->statement('DROP TABLE IF EXISTS `sys_menu`, `sys_dept`, `sys_user`');
+        $conn->statement('DROP TABLE IF EXISTS `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
         $conn->statement('DROP TABLE IF EXISTS `_bird_sys_phinxlog`');
     }
 })->group('integration');
@@ -349,7 +349,7 @@ test('real MySQL + Redis verifies ZSET refresh/revocation, Lua lock, W1 same-sec
     $prefix = $redisEnv['prefix'];
     $redisConn = $redisEnv['connection'];
 
-    $conn->statement('DROP TABLE IF EXISTS `sys_menu`, `sys_dept`, `sys_user`');
+    $conn->statement('DROP TABLE IF EXISTS `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
     $conn->statement('DROP TABLE IF EXISTS `_bird_sys_phinxlog`');
 
     /** @var array<string, mixed> $configArray */
@@ -462,7 +462,7 @@ test('real MySQL + Redis verifies ZSET refresh/revocation, Lua lock, W1 same-sec
         IntegrationLoginEventRecorder::$events = [];
         purgeRedisTestPrefix($rawRedis, $prefix);
         Context::destroy();
-        $conn->statement('DROP TABLE IF EXISTS `sys_menu`, `sys_dept`, `sys_user`');
+        $conn->statement('DROP TABLE IF EXISTS `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
         $conn->statement('DROP TABLE IF EXISTS `_bird_sys_phinxlog`');
     }
 })->group('integration');
@@ -474,7 +474,7 @@ test('real dual MySQL connections enforce C4 super-admin lock ordering across en
         $this->markTestSkipped('Set TEST_DB_ENABLED=1 and TEST_DB_* env vars to run dual-connection concurrency integration tests.');
     }
 
-    $conn1->statement('DROP TABLE IF EXISTS `sys_menu`, `sys_dept`, `sys_user`');
+    $conn1->statement('DROP TABLE IF EXISTS `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
     $conn1->statement('DROP TABLE IF EXISTS `_bird_sys_phinxlog`');
 
     /** @var array<string, mixed> $configArray */
@@ -623,7 +623,7 @@ test('real dual MySQL connections enforce C4 super-admin lock ordering across en
             $conn2->rollBack();
         }
         Context::destroy();
-        $conn1->statement('DROP TABLE IF EXISTS `sys_menu`, `sys_dept`, `sys_user`');
+        $conn1->statement('DROP TABLE IF EXISTS `sys_rbac_meta`, `sys_role_dept`, `sys_role_menu`, `sys_user_role`, `sys_role`, `sys_menu`, `sys_dept`, `sys_user`');
         $conn1->statement('DROP TABLE IF EXISTS `_bird_sys_phinxlog`');
     }
 })->group('integration');
