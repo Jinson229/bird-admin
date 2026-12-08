@@ -5,6 +5,7 @@ import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
 import { ApiError } from '@/common/http/errors';
+import { formatDateTime } from '@/common/utils/dateTime';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -533,7 +534,7 @@ export function UsersPage() {
                           </Badge>
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
-                          <div>{record.last_login_at ?? '从未登录'}</div>
+                          <div>{formatDateTime(record.last_login_at, '从未登录')}</div>
                           {record.last_login_ip ? <div>{record.last_login_ip}</div> : null}
                         </TableCell>
                         {hasAnyRowAction ? (

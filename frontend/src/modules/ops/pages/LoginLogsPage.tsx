@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
 import { ApiError } from '@/common/http/errors';
+import { formatDateTime } from '@/common/utils/dateTime';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -51,17 +52,6 @@ const STATUS_FILTER_ITEMS: Record<StatusFilterValue, string> = {
 };
 
 const PAGE_SIZE = 20;
-
-function formatDateTime(value: string | null): string {
-  if (!value) {
-    return '-';
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-  return date.toLocaleString('zh-CN', { hour12: false });
-}
 
 function normalizeDateTimeLocalInput(value: string): string | undefined {
   const trimmed = value.trim();

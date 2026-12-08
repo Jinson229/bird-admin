@@ -11,7 +11,6 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -337,9 +336,6 @@ export function DeptFormDialog({
       <DialogContent showCloseButton={!isPending} className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{editingDept ? '编辑部门' : '新建部门'}</DialogTitle>
-          <DialogDescription>
-            {editingDept ? '修改部门名称、上级归属或状态。' : '填写部门名称、上级部门与状态。'}
-          </DialogDescription>
         </DialogHeader>
 
         {open ? (

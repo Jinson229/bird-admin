@@ -1,7 +1,9 @@
+import { cn } from 'cn';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 
 export interface TreeCheckboxNode {
   id: string;
@@ -20,6 +22,9 @@ export interface TreeCheckboxPickerProps {
   cascadeChildren?: boolean;
   emptyText?: string;
   ariaLabel: string;
+  searchable?: boolean;
+  className?: string;
+  scrollAreaClassName?: string;
 }
 
 function collectBranchIds(node: TreeCheckboxNode): string[] {
@@ -28,6 +33,32 @@ function collectBranchIds(node: TreeCheckboxNode): string[] {
     ids.push(...collectBranchIds(child));
   }
   return ids;
+}
+
+function collectExpandableIds(nodes: readonly TreeCheckboxNode[]): string[] {
+  return nodes.flatMap((node) => node.children.length > 0
+    ? [node.id, ...collectExpandableIds(node.children)]
+    : []);
+}
+
+function findVisibleIds(nodes: readonly TreeCheckboxNode[], query: string): Set<string> {
+  const visible = new Set<string>();
+  const visit = (node: TreeCheckboxNode, ancestorMatches: boolean): boolean => {
+    const matches = ancestorMatches || `${node.label} ${node.meta ?? ''}`.toLocaleLowerCase().includes(query);
+    let childMatches = false;
+    for (const child of node.children) {
+      childMatches = visit(child, matches) || childMatches;
+    }
+    if (matches || childMatches) {
+      visible.add(node.id);
+      return true;
+    }
+    return false;
+  };
+  for (const node of nodes) {
+    visit(node, false);
+  }
+  return visible;
 }
 
 /**
@@ -42,8 +73,14 @@ export function TreeCheckboxPicker({
   cascadeChildren = false,
   emptyText = '暂无可选项',
   ariaLabel,
+  searchable = false,
+  className,
+  scrollAreaClassName,
 }: TreeCheckboxPickerProps) {
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
+  const [search, setSearch] = useState('');
+  const query = searchable ? search.trim().toLocaleLowerCase() : '';
+  const visibleIds = useMemo(() => query ? findVisibleIds(nodes, query) : null, [nodes, query]);
   const selectedSet = new Set(selectedIds);
 
   const toggleCollapse = (id: string) => {
@@ -73,8 +110,11 @@ export function TreeCheckboxPicker({
 
   const renderBranch = (list: readonly TreeCheckboxNode[], depth: number) =>
     list.map((node) => {
+      if (visibleIds && !visibleIds.has(node.id)) {
+        return null;
+      }
       const hasChildren = node.children.length > 0;
-      const isCollapsed = collapsedIds.has(node.id);
+      const isCollapsed = !query && collapsedIds.has(node.id);
       const isChecked = selectedSet.has(node.id);
       const checkboxId = `tree-cb-${ariaLabel}-${node.id}`;
 
@@ -90,6 +130,8 @@ export function TreeCheckboxPicker({
                 variant="ghost"
                 size="icon-xs"
                 aria-label={isCollapsed ? `展开 ${node.label}` : `收起 ${node.label}`}
+                aria-expanded={!isCollapsed}
+                disabled={disabled || Boolean(query)}
                 onClick={() => toggleCollapse(node.id)}
               >
                 {isCollapsed ? (
@@ -108,10 +150,10 @@ export function TreeCheckboxPicker({
               disabled={disabled || node.selectable === false}
               onCheckedChange={(val) => handleToggleNode(node, Boolean(val))}
             />
-            <label htmlFor={checkboxId} className="flex flex-1 cursor-pointer items-center gap-2 select-none">
-              <span>{node.label}</span>
+            <label htmlFor={checkboxId} className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 select-none">
+              <span className="break-words">{node.label}</span>
               {node.meta ? (
-                <span className="font-mono text-xs text-muted-foreground">{node.meta}</span>
+                <span className="break-all font-mono text-xs text-muted-foreground">{node.meta}</span>
               ) : null}
             </label>
           </div>
@@ -136,9 +178,33 @@ export function TreeCheckboxPicker({
     <div
       role="group"
       aria-label={ariaLabel}
-      className="max-h-52 overflow-y-auto rounded-md border p-2"
+      className={cn('flex min-h-0 flex-col gap-2', className)}
     >
-      {renderBranch(nodes, 0)}
+      {searchable ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <Input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            aria-label={`搜索${ariaLabel}`}
+            placeholder="搜索名称或权限码"
+            className="min-w-32 flex-1"
+            disabled={disabled}
+          />
+          <Button type="button" variant="outline" size="sm" disabled={disabled || Boolean(query)} onClick={() => setCollapsedIds(new Set())}>
+            全部展开
+          </Button>
+          <Button type="button" variant="outline" size="sm" disabled={disabled || Boolean(query)} onClick={() => setCollapsedIds(new Set(collectExpandableIds(nodes)))}>
+            全部收起
+          </Button>
+          <span className="text-xs text-muted-foreground">已选 {selectedIds.length} 项</span>
+        </div>
+      ) : null}
+      <div className={cn('min-h-0 overflow-auto rounded-md border p-2', scrollAreaClassName ?? 'max-h-52')}>
+        {visibleIds?.size === 0 ? (
+          <p className="p-3 text-center text-sm text-muted-foreground">未找到匹配项</p>
+        ) : renderBranch(nodes, 0)}
+      </div>
     </div>
   );
 }

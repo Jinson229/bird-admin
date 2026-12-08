@@ -12,7 +12,6 @@ import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -733,11 +732,6 @@ export function UserFormDialog({
       <DialogContent showCloseButton={!isPending} className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{editingUser ? '编辑管理员' : '新建管理员'}</DialogTitle>
-          <DialogDescription>
-            {editingUser
-              ? '修改管理员信息、部门、角色或账号状态。'
-              : '填写管理员基本信息、归属部门与角色。'}
-          </DialogDescription>
         </DialogHeader>
 
         {open ? (

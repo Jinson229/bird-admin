@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { ErrorView, LoadingView } from '@/common/components/StateViews';
 import { ApiError } from '@/common/http/errors';
+import { formatDateTime } from '@/common/utils/dateTime';
 import { Badge } from '@/components/ui/badge';
 import {
   Dialog,
@@ -115,7 +116,7 @@ export function LogDetailDialog({ mode, logId, open, onOpenChange }: LogDetailDi
               label="X-Request-Id"
               value={<code className="text-xs">{loginQuery.data.request_id ?? '-'}</code>}
             />
-            <DetailRow label="记录时间" value={loginQuery.data.created_at ?? '-'} />
+            <DetailRow label="记录时间" value={formatDateTime(loginQuery.data.created_at)} />
             <DetailRow
               label="User-Agent"
               value={
@@ -170,7 +171,7 @@ export function LogDetailDialog({ mode, logId, open, onOpenChange }: LogDetailDi
               label="X-Request-Id"
               value={<code className="text-xs">{operationQuery.data.request_id ?? '-'}</code>}
             />
-            <DetailRow label="记录时间" value={operationQuery.data.created_at ?? '-'} />
+            <DetailRow label="记录时间" value={formatDateTime(operationQuery.data.created_at)} />
             <DetailRow
               label="查询参数"
               value={

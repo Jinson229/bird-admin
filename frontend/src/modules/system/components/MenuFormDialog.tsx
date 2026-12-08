@@ -14,7 +14,6 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -647,11 +646,6 @@ export function MenuFormDialog({
       <DialogContent showCloseButton={!isPending} className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{editingMenu ? '编辑菜单节点' : '新建菜单节点'}</DialogTitle>
-          <DialogDescription>
-            {editingMenu
-              ? '修改菜单标题、图标、排序、显隐或状态。'
-              : '配置目录、页面菜单或按钮权限。'}
-          </DialogDescription>
         </DialogHeader>
 
         {open ? (

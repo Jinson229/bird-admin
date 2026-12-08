@@ -12,7 +12,6 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -164,120 +163,154 @@ function RoleFormBody({
   });
 
   return (
-    <form onSubmit={(e) => void onSubmit(e)} className="space-y-4" noValidate>
-      <FieldGroup className="gap-3.5">
-        {formError ? (
-          <Alert variant="destructive">
-            <AlertCircle aria-hidden="true" />
-            <AlertDescription>{formError}</AlertDescription>
-          </Alert>
-        ) : null}
+    <form onSubmit={(e) => void onSubmit(e)} className="flex min-h-0 flex-1 flex-col gap-4" noValidate>
+      <div className="min-h-0 flex-1 overflow-y-auto lg:grid lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:gap-6 lg:overflow-hidden">
+        <FieldGroup className="gap-3.5 lg:min-h-0 lg:overflow-y-auto lg:pr-2">
+          {formError ? (
+            <Alert variant="destructive">
+              <AlertCircle aria-hidden="true" />
+              <AlertDescription>{formError}</AlertDescription>
+            </Alert>
+          ) : null}
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field data-invalid={Boolean(errors.code) || undefined}>
-            <FieldLabel htmlFor="role-form-code">角色编码 (code)</FieldLabel>
-            <Input
-              id="role-form-code"
-              placeholder="例如：rd_manager"
-              aria-invalid={Boolean(errors.code)}
-              disabled={isPending || Boolean(editingDetail)}
-              readOnly={Boolean(editingDetail)}
-              {...register('code')}
-            />
-            <FieldError errors={[errors.code]} />
-          </Field>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1">
+            <Field data-invalid={Boolean(errors.code) || undefined}>
+              <FieldLabel htmlFor="role-form-code">角色编码 (code)</FieldLabel>
+              <Input
+                id="role-form-code"
+                placeholder="例如：rd_manager"
+                aria-invalid={Boolean(errors.code)}
+                disabled={isPending || Boolean(editingDetail)}
+                readOnly={Boolean(editingDetail)}
+                {...register('code')}
+              />
+              <FieldError errors={[errors.code]} />
+            </Field>
 
-          <Field data-invalid={Boolean(errors.name) || undefined}>
-            <FieldLabel htmlFor="role-form-name">角色名称</FieldLabel>
-            <Input
-              id="role-form-name"
-              placeholder="例如：研发主管"
-              aria-invalid={Boolean(errors.name)}
+            <Field data-invalid={Boolean(errors.name) || undefined}>
+              <FieldLabel htmlFor="role-form-name">角色名称</FieldLabel>
+              <Input
+                id="role-form-name"
+                placeholder="例如：研发主管"
+                aria-invalid={Boolean(errors.name)}
+                disabled={isPending}
+                {...register('name')}
+              />
+              <FieldError errors={[errors.name]} />
+            </Field>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-2">
+            <Field className="lg:col-span-2" data-invalid={Boolean(errors.data_scope) || undefined}>
+              <FieldLabel htmlFor="role-form-data-scope">数据权限范围</FieldLabel>
+              <Controller
+                control={control}
+                name="data_scope"
+                render={({ field }) => (
+                  <Select
+                    items={DATA_SCOPE_LABELS}
+                    value={field.value}
+                    onValueChange={(val) => {
+                      if (val === '1' || val === '2' || val === '3' || val === '4' || val === '5') {
+                        field.onChange(val);
+                      }
+                    }}
+                    disabled={isPending}
+                  >
+                    <SelectTrigger id="role-form-data-scope" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="1">全部数据</SelectItem>
+                      <SelectItem value="2">本部门及以下</SelectItem>
+                      <SelectItem value="3">仅本部门</SelectItem>
+                      <SelectItem value="4">仅本人</SelectItem>
+                      <SelectItem value="5">自定义部门</SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+              <FieldError errors={[errors.data_scope]} />
+            </Field>
+
+            <Field data-invalid={Boolean(errors.sort) || undefined}>
+              <FieldLabel htmlFor="role-form-sort">排序号</FieldLabel>
+              <Input
+                id="role-form-sort"
+                type="number"
+                min={0}
+                max={99999}
+                aria-invalid={Boolean(errors.sort)}
+                disabled={isPending}
+                {...register('sort')}
+              />
+              <FieldError errors={[errors.sort]} />
+            </Field>
+
+            <Field data-invalid={Boolean(errors.status) || undefined}>
+              <FieldLabel htmlFor="role-form-status">状态</FieldLabel>
+              <Controller
+                control={control}
+                name="status"
+                render={({ field }) => (
+                  <Select
+                    items={ROLE_STATUS_ITEMS}
+                    value={field.value}
+                    onValueChange={(val) => {
+                      if (val === '0' || val === '1') {
+                        field.onChange(val);
+                      }
+                    }}
+                    disabled={isPending}
+                  >
+                    <SelectTrigger id="role-form-status" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="1">启用</SelectItem>
+                      <SelectItem value="0">禁用</SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+              <FieldError errors={[errors.status]} />
+            </Field>
+          </div>
+
+          {currentDataScope === '5' ? (
+            <Field data-invalid={Boolean(errors.dept_ids) || undefined}>
+              <FieldLabel>自定义数据权限部门（至少选 1 项）</FieldLabel>
+              <Controller
+                control={control}
+                name="dept_ids"
+                render={({ field }) => (
+                  <TreeCheckboxPicker
+                    ariaLabel="自定义部门树"
+                    nodes={deptNodes}
+                    selectedIds={field.value}
+                    onChange={(ids) => field.onChange(ids)}
+                    disabled={isPending}
+                    emptyText="暂无可选启用部门。"
+                  />
+                )}
+              />
+              <FieldError errors={[errors.dept_ids]} />
+            </Field>
+          ) : null}
+
+          <Field data-invalid={Boolean(errors.remark) || undefined}>
+            <FieldLabel htmlFor="role-form-remark">备注</FieldLabel>
+            <Textarea
+              id="role-form-remark"
+              placeholder="可选，不超过 255 字符"
+              aria-invalid={Boolean(errors.remark)}
               disabled={isPending}
-              {...register('name')}
+              {...register('remark')}
             />
-            <FieldError errors={[errors.name]} />
+            <FieldError errors={[errors.remark]} />
           </Field>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Field data-invalid={Boolean(errors.data_scope) || undefined}>
-            <FieldLabel htmlFor="role-form-data-scope">数据权限范围</FieldLabel>
-            <Controller
-              control={control}
-              name="data_scope"
-              render={({ field }) => (
-                <Select
-                  items={DATA_SCOPE_LABELS}
-                  value={field.value}
-                  onValueChange={(val) => {
-                    if (val === '1' || val === '2' || val === '3' || val === '4' || val === '5') {
-                      field.onChange(val);
-                    }
-                  }}
-                  disabled={isPending}
-                >
-                  <SelectTrigger id="role-form-data-scope" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="1">全部数据</SelectItem>
-                    <SelectItem value="2">本部门及以下</SelectItem>
-                    <SelectItem value="3">仅本部门</SelectItem>
-                    <SelectItem value="4">仅本人</SelectItem>
-                    <SelectItem value="5">自定义部门</SelectItem>
-                  </SelectContent>
-                </Select>
-              )}
-            />
-            <FieldError errors={[errors.data_scope]} />
-          </Field>
-
-          <Field data-invalid={Boolean(errors.sort) || undefined}>
-            <FieldLabel htmlFor="role-form-sort">排序号</FieldLabel>
-            <Input
-              id="role-form-sort"
-              type="number"
-              min={0}
-              max={99999}
-              aria-invalid={Boolean(errors.sort)}
-              disabled={isPending}
-              {...register('sort')}
-            />
-            <FieldError errors={[errors.sort]} />
-          </Field>
-
-          <Field data-invalid={Boolean(errors.status) || undefined}>
-            <FieldLabel htmlFor="role-form-status">状态</FieldLabel>
-            <Controller
-              control={control}
-              name="status"
-              render={({ field }) => (
-                <Select
-                  items={ROLE_STATUS_ITEMS}
-                  value={field.value}
-                  onValueChange={(val) => {
-                    if (val === '0' || val === '1') {
-                      field.onChange(val);
-                    }
-                  }}
-                  disabled={isPending}
-                >
-                  <SelectTrigger id="role-form-status" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="1">启用</SelectItem>
-                    <SelectItem value="0">禁用</SelectItem>
-                  </SelectContent>
-                </Select>
-              )}
-            />
-            <FieldError errors={[errors.status]} />
-          </Field>
-        </div>
-
-        <Field data-invalid={Boolean(errors.menu_ids) || undefined}>
+        </FieldGroup>
+        <Field className="mt-5 min-h-0 lg:mt-0 lg:h-full" data-invalid={Boolean(errors.menu_ids) || undefined}>
           <FieldLabel>菜单与按钮功能权限</FieldLabel>
           <Controller
             control={control}
@@ -290,46 +323,16 @@ function RoleFormBody({
                 onChange={(ids) => field.onChange(ids)}
                 disabled={isPending}
                 cascadeChildren
+                searchable
+                className="lg:flex-1"
+                scrollAreaClassName="h-[45dvh] max-h-[32rem] lg:h-auto lg:max-h-none lg:flex-1"
                 emptyText="暂无可分配菜单。"
               />
             )}
           />
           <FieldError errors={[errors.menu_ids]} />
         </Field>
-
-        {currentDataScope === '5' ? (
-          <Field data-invalid={Boolean(errors.dept_ids) || undefined}>
-            <FieldLabel>自定义数据权限部门（至少选 1 项）</FieldLabel>
-            <Controller
-              control={control}
-              name="dept_ids"
-              render={({ field }) => (
-                <TreeCheckboxPicker
-                  ariaLabel="自定义部门树"
-                  nodes={deptNodes}
-                  selectedIds={field.value}
-                  onChange={(ids) => field.onChange(ids)}
-                  disabled={isPending}
-                  emptyText="暂无可选启用部门。"
-                />
-              )}
-            />
-            <FieldError errors={[errors.dept_ids]} />
-          </Field>
-        ) : null}
-
-        <Field data-invalid={Boolean(errors.remark) || undefined}>
-          <FieldLabel htmlFor="role-form-remark">备注</FieldLabel>
-          <Textarea
-            id="role-form-remark"
-            placeholder="可选，不超过 255 字符"
-            aria-invalid={Boolean(errors.remark)}
-            disabled={isPending}
-            {...register('remark')}
-          />
-          <FieldError errors={[errors.remark]} />
-        </Field>
-      </FieldGroup>
+      </div>
 
       <DialogFooter>
         <Button type="button" variant="outline" disabled={isPending} onClick={onClose}>
@@ -415,14 +418,9 @@ export function RoleFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange} disablePointerDismissal={isPending}>
-      <DialogContent showCloseButton={!isPending} className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent showCloseButton={!isPending} className="flex h-[90dvh] max-h-[90dvh] flex-col overflow-hidden sm:max-w-6xl">
         <DialogHeader>
           <DialogTitle>{editingRole ? '编辑角色与授权' : '新建角色'}</DialogTitle>
-          <DialogDescription>
-            {editingRole
-              ? '修改角色信息、功能权限与数据范围。'
-              : '配置角色基本信息、功能权限与数据范围。'}
-          </DialogDescription>
         </DialogHeader>
 
         {!open ? null : optionsError ? (

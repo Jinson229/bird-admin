@@ -13,6 +13,7 @@ import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
 import { ApiError } from '@/common/http/errors';
+import { formatDateTime } from '@/common/utils/dateTime';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -341,7 +342,7 @@ export function DeptsPage() {
                           {node.remark || '—'}
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
-                          {node.updated_at ?? '—'}
+                          {formatDateTime(node.updated_at)}
                         </TableCell>
                         {hasAnyRowAction ? (
                           <TableCell className="text-right">

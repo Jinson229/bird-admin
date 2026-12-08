@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { ErrorView, LoadingView } from '@/common/components/StateViews';
 import { ApiError } from '@/common/http/errors';
+import { formatDateTime } from '@/common/utils/dateTime';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -126,7 +127,10 @@ export function ServerMonitorPage() {
                 <MetricRow label="运行模式 (SAPI)" value={monitorQuery.data.runtime.sapi} />
                 <MetricRow label="操作系统" value={monitorQuery.data.runtime.os} />
                 <MetricRow label="时区" value={monitorQuery.data.runtime.timezone} />
-                <MetricRow label="服务端时间" value={monitorQuery.data.runtime.server_time} />
+                <MetricRow
+                  label="服务端时间"
+                  value={formatDateTime(monitorQuery.data.runtime.server_time, '—', monitorQuery.data.runtime.timezone)}
+                />
                 <MetricRow
                   label="当前内存"
                   value={formatBytes(monitorQuery.data.runtime.worker_memory_bytes)}
