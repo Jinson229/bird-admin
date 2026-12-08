@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use app\common\config\Env;
+use app\common\module\ModuleRegistry;
 
 require_once __DIR__ . '/vendor/autoload.php';
 
@@ -16,10 +17,28 @@ $defaultEnvironment = match ($rawAppEnv) {
     default => 'development',
 };
 
+// 按模块 DAG 拓扑序收集已注册模块的 migrations/seeds 目录以保证路径列表确定性，并保留根 database/ 作为全局兜底；
+// 注意：Phinx 实际执行顺序严格按 version_order => 'creation'（14 位时间戳）排序而非按模块 DAG，跨模块表严禁建立物理外键。
+$moduleRegistry = new ModuleRegistry();
+$moduleDir = __DIR__ . '/app/module';
+if (is_dir($moduleDir)) {
+    $moduleRegistry->loadFromDirectory($moduleDir);
+}
+
+$migrationPaths = array_values(array_unique(array_merge(
+    $moduleRegistry->migrationPaths(),
+    ['%%PHINX_CONFIG_DIR%%/database/migrations']
+)));
+
+$seedPaths = array_values(array_unique(array_merge(
+    $moduleRegistry->seedPaths(),
+    ['%%PHINX_CONFIG_DIR%%/database/seeds']
+)));
+
 return [
     'paths' => [
-        'migrations' => '%%PHINX_CONFIG_DIR%%/database/migrations',
-        'seeds' => '%%PHINX_CONFIG_DIR%%/database/seeds',
+        'migrations' => $migrationPaths,
+        'seeds' => $seedPaths,
     ],
     'environments' => [
         'default_migration_table' => 'phinxlog',

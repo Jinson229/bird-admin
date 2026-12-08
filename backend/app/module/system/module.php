@@ -16,6 +16,8 @@ return [
     'layer' => 'core',
     'requires' => [],
     'routes' => __DIR__ . '/routes.php',
+    'migrations' => __DIR__ . '/database/migrations',
+    'seeds' => __DIR__ . '/database/seeds',
     'permissions' => [
         // 管理员账号管理
         'system:user:list',

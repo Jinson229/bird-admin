@@ -36,6 +36,8 @@ use Webman\Route;
  *     layer: 'core'|'business',
  *     requires: list<string>,
  *     routes: string|null,
+ *     migrations: string|null,
+ *     seeds: string|null,
  *     permissions: list<string>,
  *     listeners: array<class-string, list<array{0: class-string, 1: string}>>,
  *     commands: list<class-string>,
@@ -349,6 +351,77 @@ final class ModuleRegistry
     }
 
     /**
+     * 按模块拓扑顺序收集全部已声明的模块 Phinx 迁移目录以保证目录列表确定性（供 phinx.php 多目录装配使用；
+     * 实际迁移执行顺序由 Phinx 的 version_order => 'creation' 时间戳决定，而非模块拓扑序）。
+     *
+     * @return list<string>
+     */
+    public function migrationPaths(): array
+    {
+        $paths = [];
+        foreach ($this->orderedModules() as $module) {
+            if ($module['migrations'] !== null) {
+                $paths[] = $module['migrations'];
+            }
+        }
+
+        return $paths;
+    }
+
+    /**
+     * 按模块拓扑顺序汇总全部已声明的模块 Phinx 数据填充目录。
+     *
+     * @return list<string>
+     */
+    public function seedPaths(): array
+    {
+        $paths = [];
+        foreach ($this->orderedModules() as $module) {
+            if ($module['seeds'] !== null) {
+                $paths[] = $module['seeds'];
+            }
+        }
+
+        return $paths;
+    }
+
+    /**
+     * 获取指定模块的迁移目录；未知模块抛出 ModuleConfigException，未声明返回 null。
+     */
+    public function moduleMigrationPath(string $moduleName): ?string
+    {
+        return $this->requireModule($moduleName)['migrations'];
+    }
+
+    /**
+     * 获取指定模块的数据填充目录；未知模块抛出 ModuleConfigException，未声明返回 null。
+     */
+    public function moduleSeedPath(string $moduleName): ?string
+    {
+        return $this->requireModule($moduleName)['seeds'];
+    }
+
+    /**
+     * 获取指定模块所在目录（module.php 所在目录）；未知模块抛出 ModuleConfigException。
+     */
+    public function moduleDirectory(string $moduleName): string
+    {
+        return dirname($this->requireModule($moduleName)['source']);
+    }
+
+    /**
+     * @return ModuleManifest
+     */
+    private function requireModule(string $moduleName): array
+    {
+        if (!isset($this->modules[$moduleName])) {
+            throw new ModuleConfigException(sprintf('Unknown module "%s".', $moduleName));
+        }
+
+        return $this->modules[$moduleName];
+    }
+
+    /**
      * O(1) 查询启动期预解析的控制器方法 #[AuditLog] 注解元数据，零请求期重复反射。
      */
     public function auditLogFor(string $controllerClass, string $actionMethod): ?AuditLog
@@ -515,6 +588,20 @@ final class ModuleRegistry
             }
         }
 
+        $migrations = $raw['migrations'] ?? null;
+        if ($migrations !== null) {
+            if (!is_string($migrations) || $migrations === '' || !is_dir($migrations)) {
+                throw new ModuleConfigException(sprintf('Invalid or missing migrations directory in %s.', $source));
+            }
+        }
+
+        $seeds = $raw['seeds'] ?? null;
+        if ($seeds !== null) {
+            if (!is_string($seeds) || $seeds === '' || !is_dir($seeds)) {
+                throw new ModuleConfigException(sprintf('Invalid or missing seeds directory in %s.', $source));
+            }
+        }
+
         $permissions = $this->parseStringList($raw['permissions'] ?? [], 'permissions', $source);
         foreach ($permissions as $permission) {
             if (!self::isValidPermissionFormat($permission)) {
@@ -568,6 +655,8 @@ final class ModuleRegistry
             'layer' => $layer,
             'requires' => array_values(array_unique($requires)),
             'routes' => $routes,
+            'migrations' => $migrations,
+            'seeds' => $seeds,
             'permissions' => $permissions,
             'listeners' => $listeners,
             'commands' => $commands,

@@ -16,6 +16,8 @@ return [
     'layer' => 'core',
     'requires' => ['system'],
     'routes' => __DIR__ . '/routes.php',
+    'migrations' => __DIR__ . '/database/migrations',
+    'seeds' => __DIR__ . '/database/seeds',
     'permissions' => [
         'ops:login-log:list',
         'ops:login-log:view',

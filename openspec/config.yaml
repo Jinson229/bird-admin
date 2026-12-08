@@ -13,7 +13,7 @@ context: |
 
   ## 模块化架构与跨模块依赖治理
   - 前后端对称模块化：
-    - 后端：共享基座 `backend/app/common/`（Layer 0）；业务模块 `backend/app/module/<module>/`（含 `module.php` 与 `{controller,service,table,validator}`，按需建 `{api,event,listener}`）。
+    - 后端：共享基座 `backend/app/common/`（Layer 0）；业务模块 `backend/app/module/<module>/`（含 `module.php` 与 `{controller,service,table,validator}`，按需建 `{api,event,listener,command,database/{migrations,seeds}}`）。
     - 前端：共享基座 `frontend/src/common/` 与原语层 `frontend/src/components/ui/`；业务模块 `frontend/src/modules/<module>/{pages,components,api,types.ts,routes.tsx,index.ts}`。
   - 分层、同层规则与显式依赖声明（严禁循环依赖）：
     - 依赖单向向下：业务模块（`business`）-> 核心模块（`core`）-> 共享基座（`common`）；`common` 严禁反向依赖任何业务/核心模块。

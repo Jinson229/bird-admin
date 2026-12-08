@@ -50,7 +50,16 @@ test('phinx.php resolves database settings from environment without hardcoded se
         ->and($production['user'])->toBe('bird_user')
         ->and($production['pass'])->toBe('bird_env_pass')
         ->and($production['charset'])->toBe('utf8mb4')
-        ->and($paths['migrations'])->toBe('%%PHINX_CONFIG_DIR%%/database/migrations');
+        ->and($paths['migrations'])->toBe([
+            dirname(__DIR__, 3) . '/app/module/system/database/migrations',
+            dirname(__DIR__, 3) . '/app/module/ops/database/migrations',
+            '%%PHINX_CONFIG_DIR%%/database/migrations',
+        ])
+        ->and($paths['seeds'])->toBe([
+            dirname(__DIR__, 3) . '/app/module/system/database/seeds',
+            dirname(__DIR__, 3) . '/app/module/ops/database/seeds',
+            '%%PHINX_CONFIG_DIR%%/database/seeds',
+        ]);
 
     $rawSource = file_get_contents(dirname(__DIR__, 3) . '/phinx.php');
     expect($rawSource)->not->toContain('bird_env_pass');

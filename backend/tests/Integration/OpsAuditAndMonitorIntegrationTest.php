@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use app\command\DbMigrateCommand;
 use app\command\DbRollbackCommand;
+use app\command\DbStatusCommand;
 use app\common\audit\AuditLog;
 use app\common\database\BaseTable;
 use app\common\event\EventBus;
@@ -96,22 +97,55 @@ test('real MySQL + Redis verifies ops migrations, auth login/fail/logout audit l
     $prevLogger = $loggerProp->getValue();
 
     try {
-        // 1. 验证 Phinx 迁移 + 定点回滚 ops 迁移 + 重迁
-        $migrateCmd = new DbMigrateCommand();
-        $migrateCmd->setConfig($phinxConfig);
-        expect($migrateCmd->run(new StringInput('-e testing'), new BufferedOutput()))->toBe(0);
+        // 1. 验证按模块独立安装 (--module=system -> --module=ops) 与精确卸载回滚 (--module=ops -t 0 不伤 system)
+        $migrateSystem = new DbMigrateCommand();
+        $migrateSystem->setConfig($phinxConfig);
+        expect($migrateSystem->run(new StringInput('-e testing --module=system'), new BufferedOutput()))->toBe(0);
+        expect($conn->getSchemaBuilder()->hasTable('sys_user'))->toBeTrue()
+            ->and($conn->getSchemaBuilder()->hasTable('ops_login_log'))->toBeFalse()
+            ->and($conn->getSchemaBuilder()->hasTable('ops_operation_log'))->toBeFalse();
+
+        $migrateOps = new DbMigrateCommand();
+        $migrateOps->setConfig($phinxConfig);
+        expect($migrateOps->run(new StringInput('-e testing --module=ops'), new BufferedOutput()))->toBe(0);
         expect($conn->getSchemaBuilder()->hasTable('ops_login_log'))->toBeTrue()
             ->and($conn->getSchemaBuilder()->hasTable('ops_operation_log'))->toBeTrue();
 
-        $rollback = new DbRollbackCommand();
-        $rollback->setConfig($phinxConfig);
-        expect($rollback->run(new StringInput('-e testing -t 20261206000002'), new BufferedOutput()))->toBe(0);
+        // 单独卸载回滚 ops 模块（-t 0），且故意复用同一个先跑过全站 bootstrap 的 DbRollbackCommand 对象（P1 回归）
+        $reusedRollback = new DbRollbackCommand();
+        $reusedRollback->setConfig($phinxConfig);
+        $reusedRollback->bootstrap(new StringInput('-e testing'), new BufferedOutput());
+        expect($reusedRollback->run(new StringInput('-e testing --module=ops -t 0'), new BufferedOutput()))->toBe(0);
         expect($conn->getSchemaBuilder()->hasTable('ops_login_log'))->toBeFalse()
-            ->and($conn->getSchemaBuilder()->hasTable('ops_operation_log'))->toBeFalse();
+            ->and($conn->getSchemaBuilder()->hasTable('ops_operation_log'))->toBeFalse()
+            ->and($conn->getSchemaBuilder()->hasTable('sys_user'))->toBeTrue()
+            ->and($conn->getSchemaBuilder()->hasTable('sys_rbac_meta'))->toBeTrue();
 
+        // 全站一键迁移幂等补装回 ops 表
         $migrateAgain = new DbMigrateCommand();
         $migrateAgain->setConfig($phinxConfig);
         expect($migrateAgain->run(new StringInput('-e testing'), new BufferedOutput()))->toBe(0);
+        expect($conn->getSchemaBuilder()->hasTable('ops_login_log'))->toBeTrue()
+            ->and($conn->getSchemaBuilder()->hasTable('ops_operation_log'))->toBeTrue();
+
+        // P2 #3 回归：db:status --module=ops 正常返回 0（不误报 system），但出现缺失文件记录时精准返回 CODE_STATUS_MISSING(2)
+        $statusCmd = new DbStatusCommand();
+        $statusCmd->setConfig($phinxConfig);
+        $okStatusOut = new BufferedOutput();
+        expect($statusCmd->run(new StringInput('-e testing --module=ops'), $okStatusOut))->toBe(0)
+            ->and($okStatusOut->fetch())->not->toContain('MISSING');
+
+        $conn->table('_bird_ops_phinxlog')->insert([
+            'version' => 20261207999999,
+            'migration_name' => 'MissingOpsGhostMigration',
+            'start_time' => '2026-12-07 16:00:00',
+            'end_time' => '2026-12-07 16:00:00',
+            'breakpoint' => 0,
+        ]);
+        $missingOut = new BufferedOutput();
+        expect($statusCmd->run(new StringInput('-e testing --module=ops'), $missingOut))->toBe(DbStatusCommand::CODE_STATUS_MISSING)
+            ->and($missingOut->fetch())->toContain('MISSING MIGRATION FILE');
+        $conn->table('_bird_ops_phinxlog')->where('version', 20261207999999)->delete();
 
         Context::destroy();
         Context::set(BaseTable::CONNECTION_OVERRIDE_PREFIX . 'mysql', $conn);
