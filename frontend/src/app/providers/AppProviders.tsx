@@ -52,8 +52,15 @@ export function AppProviders({
     queryClient.clear();
   }, [queryClient]);
 
+  // createRoot 应用由 next-themes 的 effect 应用主题，无需执行 SSR 初始化脚本。
   return (
-    <ThemeProvider attribute="class" defaultTheme={defaultTheme} enableSystem disableTransitionOnChange>
+    <ThemeProvider
+      attribute="class"
+      defaultTheme={defaultTheme}
+      enableSystem
+      disableTransitionOnChange
+      scriptProps={{ type: 'text/plain' }}
+    >
       <TooltipProvider>
         <QueryClientProvider client={queryClient}>
           <AuthProvider

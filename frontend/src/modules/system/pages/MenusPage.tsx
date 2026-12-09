@@ -12,9 +12,11 @@ import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
+import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { MenuIcon } from '@/common/components/MenuIcon';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
 import { ApiError } from '@/common/http/errors';
+import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsProvider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -111,9 +113,27 @@ function getTypeLabel(type: number): string {
   return '按钮';
 }
 
+interface MenusPagePersistedState {
+  readonly titleInput: string;
+  readonly statusInput: StatusFilterValue;
+  readonly typeInput: TypeFilterValue;
+  readonly appliedQuery: MenuListQuery;
+  readonly collapsedIds: readonly string[];
+}
+
+function createInitialMenusPageState(): MenusPagePersistedState {
+  return {
+    titleInput: '',
+    statusInput: 'all',
+    typeInput: 'all',
+    appliedQuery: {},
+    collapsedIds: [],
+  };
+}
+
 /**
  * 动态菜单与权限节点管理页面：
- * - 非分页树形表格展示目录/页面菜单/按钮层级、图标、路由路径与绑定权限码；
+ * - 非分页树形表格展示目录/页面菜单/按钮层级、图标、路由路径与绑定权限码（按标签实例保存与恢复）；
  * - 消费 GET /api/v1/system/menus/permission-options 提供下拉权限选择，无需手填技术权限码；
  * - 写操作成功后自动刷新菜单树并调用 refreshUser() 同步侧边栏，刷新失败时保留已保存态并弹非阻塞告警。
  */
@@ -121,11 +141,23 @@ export function MenusPage() {
   const { user, hasPermission, refreshUser } = useAuth();
   const queryClient = useQueryClient();
 
-  const [titleInput, setTitleInput] = useState('');
-  const [statusInput, setStatusInput] = useState<StatusFilterValue>('all');
-  const [typeInput, setTypeInput] = useState<TypeFilterValue>('all');
-  const [appliedQuery, setAppliedQuery] = useState<MenuListQuery>({});
-  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
+  const [pageState, setPageState] = useTabPageState('/system/menus', createInitialMenusPageState);
+  const { titleInput, statusInput, typeInput, appliedQuery } = pageState;
+  const collapsedIds = useMemo(() => new Set(pageState.collapsedIds), [pageState.collapsedIds]);
+
+  const setTitleInput = (val: string) => setPageState((prev) => ({ ...prev, titleInput: val }));
+  const setStatusInput = (val: StatusFilterValue) =>
+    setPageState((prev) => ({ ...prev, statusInput: val }));
+  const setTypeInput = (val: TypeFilterValue) =>
+    setPageState((prev) => ({ ...prev, typeInput: val }));
+  const setAppliedQuery = (val: MenuListQuery) =>
+    setPageState((prev) => ({ ...prev, appliedQuery: val }));
+  const setCollapsedIds = (updater: Set<string> | ((prev: Set<string>) => Set<string>)) =>
+    setPageState((prev) => {
+      const prevSet = new Set(prev.collapsedIds);
+      const nextSet = typeof updater === 'function' ? updater(prevSet) : updater;
+      return { ...prev, collapsedIds: Array.from(nextSet) };
+    });
 
   const [formOpen, setFormOpen] = useState(false);
   const [syncDialogOpen, setSyncDialogOpen] = useState(false);
@@ -137,6 +169,8 @@ export function MenusPage() {
     queryKey: ['system', 'menus', appliedQuery],
     queryFn: ({ signal }) => listSystemMenus(appliedQuery, signal),
   });
+
+  useRestoreTabScroll('/system/menus', !menusQuery.isPending);
 
   const fullTreeQuery = useQuery({
     queryKey: ['system', 'menus', 'full-tree'],
@@ -240,43 +274,55 @@ export function MenusPage() {
               value={titleInput}
               onChange={(e) => setTitleInput(e.target.value)}
             />
-            <Select
-              items={TYPE_FILTER_ITEMS}
-              value={typeInput}
-              onValueChange={(val) => {
-                if (val === 'all' || val === '1' || val === '2' || val === '3') {
-                  setTypeInput(val);
-                }
-              }}
+            <ClearableSelect
+              hasValue={typeInput !== 'all'}
+              clearLabel="清除类型筛选"
+              onClear={() => setTypeInput('all')}
             >
-              <SelectTrigger aria-label="按类型筛选" className="w-32">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部类型</SelectItem>
-                <SelectItem value="1">目录</SelectItem>
-                <SelectItem value="2">页面菜单</SelectItem>
-                <SelectItem value="3">按钮</SelectItem>
-              </SelectContent>
-            </Select>
-            <Select
-              items={STATUS_FILTER_ITEMS}
-              value={statusInput}
-              onValueChange={(val) => {
-                if (val === 'all' || val === '1' || val === '0') {
-                  setStatusInput(val);
-                }
-              }}
+              <Select
+                items={TYPE_FILTER_ITEMS}
+                value={typeInput}
+                onValueChange={(val) => {
+                  if (val === 'all' || val === '1' || val === '2' || val === '3') {
+                    setTypeInput(val);
+                  }
+                }}
+              >
+                <SelectTrigger aria-label="按类型筛选" className="w-32">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部类型</SelectItem>
+                  <SelectItem value="1">目录</SelectItem>
+                  <SelectItem value="2">页面菜单</SelectItem>
+                  <SelectItem value="3">按钮</SelectItem>
+                </SelectContent>
+              </Select>
+            </ClearableSelect>
+            <ClearableSelect
+              hasValue={statusInput !== 'all'}
+              clearLabel="清除状态筛选"
+              onClear={() => setStatusInput('all')}
             >
-              <SelectTrigger aria-label="按状态筛选" className="w-28">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部状态</SelectItem>
-                <SelectItem value="1">启用</SelectItem>
-                <SelectItem value="0">禁用</SelectItem>
-              </SelectContent>
-            </Select>
+              <Select
+                items={STATUS_FILTER_ITEMS}
+                value={statusInput}
+                onValueChange={(val) => {
+                  if (val === 'all' || val === '1' || val === '0') {
+                    setStatusInput(val);
+                  }
+                }}
+              >
+                <SelectTrigger aria-label="按状态筛选" className="w-28">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部状态</SelectItem>
+                  <SelectItem value="1">启用</SelectItem>
+                  <SelectItem value="0">禁用</SelectItem>
+                </SelectContent>
+              </Select>
+            </ClearableSelect>
 
             <Button type="submit" variant="secondary">
               <Search aria-hidden="true" />
@@ -503,6 +549,9 @@ export function MenusPage() {
       <ConfirmActionDialog
         open={deleteTarget !== null}
         title="确认删除菜单节点"
+        mutationKey={
+          deleteTarget ? ['system', 'menus', 'delete', String(deleteTarget.id)] : ['system', 'menus', 'delete']
+        }
         description={
           deleteTarget
             ? `确定永久删除「${deleteTarget.title} (${deleteTarget.code})」吗？若存在子节点将被拦截；若为模块声明节点，后续执行 system:sync-menus 会自动重建（长期隐藏请改显隐或停用）。`

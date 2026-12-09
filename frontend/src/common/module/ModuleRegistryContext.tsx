@@ -40,6 +40,6 @@ export function useRegisteredRouteOptions(): readonly RegisteredRouteOption[] {
   return registry.routes.map((route) => ({
     path: route.path,
     permission: route.permission,
-    label: labelByPath.get(route.path) ?? route.path,
+    label: route.title ?? labelByPath.get(route.path) ?? route.path,
   }));
 }

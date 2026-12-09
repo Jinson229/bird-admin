@@ -6,6 +6,10 @@ import type { ReactNode } from 'react';
  */
 export interface AppRouteDefinition {
   path: string;
+  /** 纯页面名称（用于标签与浏览器文档标题，不含系统名后缀，动态菜单未匹配时作为回退）。 */
+  title?: string;
+  /** 白名单页面图标名称（用于多标签图标展示，动态菜单未提供图标时作为回退）。 */
+  icon?: string;
   element: ReactNode;
   permission?: string;
   requireAuth?: boolean;

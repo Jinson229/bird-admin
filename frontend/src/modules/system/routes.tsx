@@ -39,6 +39,7 @@ export const systemPermissions: readonly string[] = [
 export const systemPublicRoutes: readonly AppRouteDefinition[] = [
   {
     path: '/login',
+    title: '登录',
     element: <LoginPage />,
     requireAuth: false,
   },
@@ -47,21 +48,29 @@ export const systemPublicRoutes: readonly AppRouteDefinition[] = [
 export const systemRoutes: readonly AppRouteDefinition[] = [
   {
     path: '/system/users',
+    title: '管理员管理',
+    icon: 'Users',
     permission: 'system:user:list',
     element: <UsersPage />,
   },
   {
     path: '/system/roles',
+    title: '角色管理',
+    icon: 'Shield',
     permission: 'system:role:list',
     element: <RolesPage />,
   },
   {
     path: '/system/depts',
+    title: '部门管理',
+    icon: 'Building2',
     permission: 'system:dept:list',
     element: <DeptsPage />,
   },
   {
     path: '/system/menus',
+    title: '菜单管理',
+    icon: 'Menu',
     permission: 'system:menu:list',
     element: <MenusPage />,
   },

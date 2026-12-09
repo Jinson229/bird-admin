@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { ErrorView, LoadingView } from '@/common/components/StateViews';
 import { ApiError } from '@/common/http/errors';
+import { useRestoreTabScroll } from '@/common/navigation/TabsProvider';
 import { formatDateTime } from '@/common/utils/dateTime';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -78,6 +79,8 @@ export function ServerMonitorPage() {
     queryKey: ['ops', 'server-monitor'],
     queryFn: ({ signal }) => getOpsServerStatus(signal),
   });
+
+  useRestoreTabScroll('/ops/server', !monitorQuery.isPending);
 
   const errorObj = monitorQuery.error;
   const requestId = errorObj instanceof ApiError ? errorObj.requestId : null;

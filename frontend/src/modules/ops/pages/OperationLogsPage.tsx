@@ -1,10 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { Eye, RefreshCw, Search } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
+import { ClearableSelect } from '@/common/components/ClearableSelect';
+import { DateRangeFilter, type DateRangeFilterHandle } from '@/common/components/DateRangeFilter';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
 import { ApiError } from '@/common/http/errors';
-import { formatDateTime } from '@/common/utils/dateTime';
+import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsProvider';
+import { validateAndSerializeDateRange } from '@/common/utils/dateRange';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -49,87 +52,118 @@ const METHOD_FILTER_ITEMS: Record<MethodFilterValue, string> = {
 
 const PAGE_SIZE = 20;
 
-function normalizeDateTimeLocalInput(value: string): string | undefined {
-  const trimmed = value.trim();
-  if (trimmed === '') {
-    return undefined;
-  }
-  const normalized = trimmed.replace('T', ' ');
-  return normalized.length === 16 ? `${normalized}:00` : normalized;
+interface OperationLogsPagePersistedState {
+  readonly usernameInput: string;
+  readonly methodInput: MethodFilterValue;
+  readonly pathInput: string;
+  readonly httpStatusInput: string;
+  readonly requestIdInput: string;
+  readonly startTimeInput: string;
+  readonly endTimeInput: string;
+  readonly startTimeIso?: string;
+  readonly endTimeIso?: string;
+  readonly startBadInput: boolean;
+  readonly endBadInput: boolean;
+  readonly appliedQuery: OperationLogListQuery;
 }
 
-/** 操作审计日志只读查询页（无多余卡片标题、紧凑筛选栏、标准分页与脱敏详情弹窗）。 */
+function createInitialOperationLogsState(): OperationLogsPagePersistedState {
+  return {
+    usernameInput: '',
+    methodInput: 'all',
+    pathInput: '',
+    httpStatusInput: '',
+    requestIdInput: '',
+    startTimeInput: '',
+    endTimeInput: '',
+    startTimeIso: undefined,
+    endTimeIso: undefined,
+    startBadInput: false,
+    endBadInput: false,
+    appliedQuery: {
+      page: 1,
+      page_size: PAGE_SIZE,
+      sort_by: 'created_at',
+      sort_dir: 'desc',
+    },
+  };
+}
+
+function formatDateTime(value: string | null): string {
+  if (!value) {
+    return '-';
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return date.toLocaleString('zh-CN', { hour12: false });
+}
+
+/** 操作审计日志只读查询页（会话内保留筛选草稿/具体时间范围/分页、可清除下拉、快捷日期范围与脱敏详情弹窗）。 */
 export function OperationLogsPage() {
-  const [usernameInput, setUsernameInput] = useState('');
-  const [methodInput, setMethodInput] = useState<MethodFilterValue>('all');
-  const [pathInput, setPathInput] = useState('');
-  const [httpStatusInput, setHttpStatusInput] = useState('');
-  const [requestIdInput, setRequestIdInput] = useState('');
-  const [startTimeInput, setStartTimeInput] = useState('');
-  const [endTimeInput, setEndTimeInput] = useState('');
+  const [pageState, setPageState] = useTabPageState(
+    '/ops/operation-logs',
+    createInitialOperationLogsState
+  );
   const [rangeError, setRangeError] = useState<string | null>(null);
-
-  const [appliedQuery, setAppliedQuery] = useState<OperationLogListQuery>({
-    page: 1,
-    page_size: PAGE_SIZE,
-    sort_by: 'created_at',
-    sort_dir: 'desc',
-  });
-
+  const dateRangeRef = useRef<DateRangeFilterHandle | null>(null);
   const [detailLogId, setDetailLogId] = useState<OpsId | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
 
   const listQuery = useQuery({
-    queryKey: ['ops', 'operation-logs', appliedQuery],
-    queryFn: ({ signal }) => listOpsOperationLogs(appliedQuery, signal),
+    queryKey: ['ops', 'operation-logs', pageState.appliedQuery],
+    queryFn: ({ signal }) => listOpsOperationLogs(pageState.appliedQuery, signal),
     placeholderData: (previousData) => previousData,
   });
 
+  useRestoreTabScroll('/ops/operation-logs', !listQuery.isPending);
+
   const handleSearch = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const startTime = normalizeDateTimeLocalInput(startTimeInput);
-    const endTime = normalizeDateTimeLocalInput(endTimeInput);
-    if (startTime && endTime && startTime > endTime) {
-      setRangeError('结束时间不能早于开始时间');
+    const draft = dateRangeRef.current?.readDraft();
+    const validation = validateAndSerializeDateRange({
+      startInput: draft?.start ?? pageState.startTimeInput,
+      endInput: draft?.end ?? pageState.endTimeInput,
+      startIso: draft ? draft.startIso : pageState.startTimeIso,
+      endIso: draft ? draft.endIso : pageState.endTimeIso,
+      startBadInput: draft?.startBadInput ?? pageState.startBadInput,
+      endBadInput: draft?.endBadInput ?? pageState.endBadInput,
+    });
+    if (!validation.ok) {
+      setRangeError(validation.error);
       return;
     }
+
     setRangeError(null);
-    setAppliedQuery({
-      page: 1,
-      page_size: PAGE_SIZE,
-      username: usernameInput.trim() || undefined,
-      method: methodInput === 'all' ? undefined : methodInput,
-      path: pathInput.trim() || undefined,
-      http_status: httpStatusInput.trim() || undefined,
-      request_id: requestIdInput.trim() || undefined,
-      start_time: startTime,
-      end_time: endTime,
-      sort_by: 'created_at',
-      sort_dir: 'desc',
-    });
+    setPageState((prev) => ({
+      ...prev,
+      appliedQuery: {
+        page: 1,
+        page_size: PAGE_SIZE,
+        username: prev.usernameInput.trim() || undefined,
+        method: prev.methodInput === 'all' ? undefined : prev.methodInput,
+        path: prev.pathInput.trim() || undefined,
+        http_status: prev.httpStatusInput.trim() || undefined,
+        request_id: prev.requestIdInput.trim() || undefined,
+        start_time: validation.startTime,
+        end_time: validation.endTime,
+        sort_by: 'created_at',
+        sort_dir: 'desc',
+      },
+    }));
   };
 
   const handleReset = () => {
-    setUsernameInput('');
-    setMethodInput('all');
-    setPathInput('');
-    setHttpStatusInput('');
-    setRequestIdInput('');
-    setStartTimeInput('');
-    setEndTimeInput('');
+    dateRangeRef.current?.clear();
     setRangeError(null);
-    setAppliedQuery({
-      page: 1,
-      page_size: PAGE_SIZE,
-      sort_by: 'created_at',
-      sort_dir: 'desc',
-    });
+    setPageState(createInitialOperationLogsState());
   };
 
   const items = listQuery.data?.items ?? [];
   const total = listQuery.data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / appliedQuery.page_size));
-  const currentPage = appliedQuery.page;
+  const totalPages = Math.max(1, Math.ceil(total / pageState.appliedQuery.page_size));
+  const currentPage = pageState.appliedQuery.page;
   const queryError = listQuery.error;
   const requestId = queryError instanceof ApiError ? queryError.requestId : null;
 
@@ -137,74 +171,97 @@ export function OperationLogsPage() {
     <div className="space-y-4">
       <Card>
         <CardContent className="space-y-4 pt-6">
-          <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
+          <form noValidate onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
             <div className="relative w-40">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 aria-label="操作人"
                 placeholder="操作人用户名"
-                value={usernameInput}
-                onChange={(e) => setUsernameInput(e.target.value)}
+                value={pageState.usernameInput}
+                onChange={(e) =>
+                  setPageState((prev) => ({ ...prev, usernameInput: e.target.value }))
+                }
                 className="pl-8"
               />
             </div>
 
-            <Select
-              value={methodInput}
-              items={METHOD_FILTER_ITEMS}
-              onValueChange={(value) => setMethodInput((value ?? 'all') as MethodFilterValue)}
+            <ClearableSelect
+              hasValue={pageState.methodInput !== 'all'}
+              clearLabel="清除请求方法筛选"
+              onClear={() => setPageState((prev) => ({ ...prev, methodInput: 'all' }))}
             >
-              <SelectTrigger aria-label="请求方法筛选" className="w-28">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部方法</SelectItem>
-                <SelectItem value="POST">POST</SelectItem>
-                <SelectItem value="PUT">PUT</SelectItem>
-                <SelectItem value="PATCH">PATCH</SelectItem>
-                <SelectItem value="DELETE">DELETE</SelectItem>
-                <SelectItem value="GET">GET</SelectItem>
-              </SelectContent>
-            </Select>
+              <Select
+                value={pageState.methodInput}
+                items={METHOD_FILTER_ITEMS}
+                onValueChange={(value) =>
+                  setPageState((prev) => ({
+                    ...prev,
+                    methodInput: (value ?? 'all') as MethodFilterValue,
+                  }))
+                }
+              >
+                <SelectTrigger aria-label="请求方法筛选" className="w-28">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部方法</SelectItem>
+                  <SelectItem value="POST">POST</SelectItem>
+                  <SelectItem value="PUT">PUT</SelectItem>
+                  <SelectItem value="PATCH">PATCH</SelectItem>
+                  <SelectItem value="DELETE">DELETE</SelectItem>
+                  <SelectItem value="GET">GET</SelectItem>
+                </SelectContent>
+              </Select>
+            </ClearableSelect>
 
             <Input
               aria-label="请求路径"
               placeholder="请求路径"
-              value={pathInput}
-              onChange={(e) => setPathInput(e.target.value)}
+              value={pageState.pathInput}
+              onChange={(e) => setPageState((prev) => ({ ...prev, pathInput: e.target.value }))}
               className="w-44"
             />
 
             <Input
               aria-label="HTTP 状态码"
               placeholder="状态码"
-              value={httpStatusInput}
-              onChange={(e) => setHttpStatusInput(e.target.value)}
+              value={pageState.httpStatusInput}
+              onChange={(e) =>
+                setPageState((prev) => ({ ...prev, httpStatusInput: e.target.value }))
+              }
               className="w-24"
             />
 
             <Input
               aria-label="链路 ID"
               placeholder="X-Request-Id"
-              value={requestIdInput}
-              onChange={(e) => setRequestIdInput(e.target.value)}
+              value={pageState.requestIdInput}
+              onChange={(e) =>
+                setPageState((prev) => ({ ...prev, requestIdInput: e.target.value }))
+              }
               className="w-40"
             />
 
-            <Input
-              aria-label="开始时间"
-              type="datetime-local"
-              value={startTimeInput}
-              onChange={(e) => setStartTimeInput(e.target.value)}
-              className="w-44"
-            />
-
-            <Input
-              aria-label="结束时间"
-              type="datetime-local"
-              value={endTimeInput}
-              onChange={(e) => setEndTimeInput(e.target.value)}
-              className="w-44"
+            <DateRangeFilter
+              ref={dateRangeRef}
+              startValue={pageState.startTimeInput}
+              endValue={pageState.endTimeInput}
+              startIso={pageState.startTimeIso}
+              endIso={pageState.endTimeIso}
+              startBadInput={pageState.startBadInput}
+              endBadInput={pageState.endBadInput}
+              onChange={(next) => {
+                setRangeError(null);
+                setPageState((prev) => ({
+                  ...prev,
+                  startTimeInput: next.start,
+                  endTimeInput: next.end,
+                  startTimeIso: next.startIso,
+                  endTimeIso: next.endIso,
+                  startBadInput: next.startBadInput,
+                  endBadInput: next.endBadInput,
+                }));
+              }}
             />
 
             <Button type="submit" variant="secondary">
@@ -331,7 +388,13 @@ export function OperationLogsPage() {
                         onClick={(e) => {
                           e.preventDefault();
                           if (currentPage > 1) {
-                            setAppliedQuery((prev) => ({ ...prev, page: prev.page - 1 }));
+                            setPageState((prev) => ({
+                              ...prev,
+                              appliedQuery: {
+                                ...prev.appliedQuery,
+                                page: prev.appliedQuery.page - 1,
+                              },
+                            }));
                           }
                         }}
                       />
@@ -351,7 +414,13 @@ export function OperationLogsPage() {
                         onClick={(e) => {
                           e.preventDefault();
                           if (currentPage < totalPages) {
-                            setAppliedQuery((prev) => ({ ...prev, page: prev.page + 1 }));
+                            setPageState((prev) => ({
+                              ...prev,
+                              appliedQuery: {
+                                ...prev.appliedQuery,
+                                page: prev.appliedQuery.page + 1,
+                              },
+                            }));
                           }
                         }}
                       />

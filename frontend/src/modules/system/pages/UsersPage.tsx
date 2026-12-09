@@ -3,8 +3,10 @@ import { MoreHorizontal, Plus, RefreshCw, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
+import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
 import { ApiError } from '@/common/http/errors';
+import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsProvider';
 import { formatDateTime } from '@/common/utils/dateTime';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -96,37 +98,67 @@ function buildVisiblePages(current: number, totalPages: number): number[] {
   return pages;
 }
 
+interface UsersPagePersistedState {
+  readonly usernameInput: string;
+  readonly nicknameInput: string;
+  readonly statusInput: StatusFilterValue;
+  readonly deptFilterInput: string;
+  readonly roleFilterInput: string;
+  readonly query: UserListQuery;
+}
+
+function createInitialUsersPageState(): UsersPagePersistedState {
+  return {
+    usernameInput: '',
+    nicknameInput: '',
+    statusInput: 'all',
+    deptFilterInput: 'all',
+    roleFilterInput: 'all',
+    query: {
+      page: 1,
+      page_size: 20,
+      username: '',
+      nickname: '',
+      status: '',
+      dept_id: '',
+      role_id: '',
+      sort_by: 'id',
+      sort_dir: 'desc',
+    },
+  };
+}
+
 /**
  * 管理员账号管理页面（shadcn/ui Dashboard 范式）：
  * - 服务端列表通过 TanStack Query 绑定查询参数与 AbortSignal 消除筛选/翻页竞态；
- * - 筛选排序采用带中文 label 映射的 Base UI Select，分页采用标准 Pagination；
- * - 行级操作收拢至按权限码过滤的 DropdownMenu，无行写权限时自动隐藏触发器。
+ * - 筛选草稿、已应用查询、排序与分页按标签实例保存，离开返回自动恢复；
+ * - 可选筛选（部门/角色/状态）提供独立一键清除入口，排序等必选项无清除入口。
  */
 export function UsersPage() {
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
 
-  // 本地筛选表单输入（点击搜索或回车后才提交到服务端查询参数）
-  const [usernameInput, setUsernameInput] = useState('');
-  const [nicknameInput, setNicknameInput] = useState('');
-  const [statusInput, setStatusInput] = useState<StatusFilterValue>('all');
-  const [deptFilterInput, setDeptFilterInput] = useState<string>('all');
-  const [roleFilterInput, setRoleFilterInput] = useState<string>('all');
+  const [pageState, setPageState] = useTabPageState('/system/users', createInitialUsersPageState);
+  const { usernameInput, nicknameInput, statusInput, deptFilterInput, roleFilterInput, query } =
+    pageState;
 
-  // 实际驱动服务端查询的参数状态
-  const [query, setQuery] = useState<UserListQuery>({
-    page: 1,
-    page_size: 20,
-    username: '',
-    nickname: '',
-    status: '',
-    dept_id: '',
-    role_id: '',
-    sort_by: 'id',
-    sort_dir: 'desc',
-  });
+  const setUsernameInput = (val: string) =>
+    setPageState((prev) => ({ ...prev, usernameInput: val }));
+  const setNicknameInput = (val: string) =>
+    setPageState((prev) => ({ ...prev, nicknameInput: val }));
+  const setStatusInput = (val: StatusFilterValue) =>
+    setPageState((prev) => ({ ...prev, statusInput: val }));
+  const setDeptFilterInput = (val: string) =>
+    setPageState((prev) => ({ ...prev, deptFilterInput: val }));
+  const setRoleFilterInput = (val: string) =>
+    setPageState((prev) => ({ ...prev, roleFilterInput: val }));
+  const setQuery = (updater: UserListQuery | ((prev: UserListQuery) => UserListQuery)) =>
+    setPageState((prev) => ({
+      ...prev,
+      query: typeof updater === 'function' ? updater(prev.query) : updater,
+    }));
 
-  // 弹窗本地 UI 状态
+  // 弹窗本地 UI 状态（不跨标签恢复）
   const [formOpen, setFormOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<SystemUserRecord | null>(null);
   const [resetTarget, setResetTarget] = useState<SystemUserRecord | null>(null);
@@ -136,6 +168,8 @@ export function UsersPage() {
     queryKey: ['system', 'users', query] as const,
     queryFn: ({ signal }) => listSystemUsers(query, signal),
   });
+
+  useRestoreTabScroll('/system/users', !usersQuery.isPending);
 
   // 消费仅需认证即可访问的启用态部门选项树（不依赖 system:dept:list 权限）
   const deptOptionsQuery = useQuery({
@@ -313,66 +347,84 @@ export function UsersPage() {
               value={nicknameInput}
               onChange={(e) => setNicknameInput(e.target.value)}
             />
-            <Select
-              items={deptFilterItemsMap}
-              value={deptFilterInput}
-              onValueChange={(val) => {
-                if (typeof val === 'string') {
-                  setDeptFilterInput(val);
-                }
-              }}
+            <ClearableSelect
+              hasValue={deptFilterInput !== 'all'}
+              clearLabel="清除部门筛选"
+              onClear={() => setDeptFilterInput('all')}
             >
-              <SelectTrigger aria-label="按部门筛选" className="w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部部门</SelectItem>
-                {flatDeptFilterOptions.map((opt) => (
-                  <SelectItem key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select
-              items={roleFilterItemsMap}
-              value={roleFilterInput}
-              onValueChange={(val) => {
-                if (typeof val === 'string') {
-                  setRoleFilterInput(val);
-                }
-              }}
+              <Select
+                items={deptFilterItemsMap}
+                value={deptFilterInput}
+                onValueChange={(val) => {
+                  if (typeof val === 'string') {
+                    setDeptFilterInput(val);
+                  }
+                }}
+              >
+                <SelectTrigger aria-label="按部门筛选" className="w-40">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部部门</SelectItem>
+                  {flatDeptFilterOptions.map((opt) => (
+                    <SelectItem key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </ClearableSelect>
+            <ClearableSelect
+              hasValue={roleFilterInput !== 'all'}
+              clearLabel="清除角色筛选"
+              onClear={() => setRoleFilterInput('all')}
             >
-              <SelectTrigger aria-label="按角色筛选" className="w-36">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部角色</SelectItem>
-                {roleOptions.map((opt) => (
-                  <SelectItem key={String(opt.id)} value={String(opt.id)}>
-                    {opt.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select
-              items={STATUS_FILTER_ITEMS}
-              value={statusInput}
-              onValueChange={(val) => {
-                if (val === 'all' || val === '1' || val === '0') {
-                  setStatusInput(val);
-                }
-              }}
+              <Select
+                items={roleFilterItemsMap}
+                value={roleFilterInput}
+                onValueChange={(val) => {
+                  if (typeof val === 'string') {
+                    setRoleFilterInput(val);
+                  }
+                }}
+              >
+                <SelectTrigger aria-label="按角色筛选" className="w-36">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部角色</SelectItem>
+                  {roleOptions.map((opt) => (
+                    <SelectItem key={String(opt.id)} value={String(opt.id)}>
+                      {opt.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </ClearableSelect>
+            <ClearableSelect
+              hasValue={statusInput !== 'all'}
+              clearLabel="清除状态筛选"
+              onClear={() => setStatusInput('all')}
             >
-              <SelectTrigger aria-label="按状态筛选" className="w-28">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部状态</SelectItem>
-                <SelectItem value="1">启用</SelectItem>
-                <SelectItem value="0">禁用</SelectItem>
-              </SelectContent>
-            </Select>
+              <Select
+                items={STATUS_FILTER_ITEMS}
+                value={statusInput}
+                onValueChange={(val) => {
+                  if (val === 'all' || val === '1' || val === '0') {
+                    setStatusInput(val);
+                  }
+                }}
+              >
+                <SelectTrigger aria-label="按状态筛选" className="w-28">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部状态</SelectItem>
+                  <SelectItem value="1">启用</SelectItem>
+                  <SelectItem value="0">禁用</SelectItem>
+                </SelectContent>
+              </Select>
+            </ClearableSelect>
             <Select
               items={SORT_FIELD_ITEMS}
               value={query.sort_by ?? 'id'}
@@ -707,6 +759,11 @@ export function UsersPage() {
         confirmLabel={confirmMeta.confirmLabel}
         successMessage={confirmMeta.successMessage}
         destructive={confirmMeta.destructive}
+        mutationKey={
+          confirmAction
+            ? ['system', 'users', confirmAction.type, String(confirmAction.user.id)]
+            : ['system', 'users', 'confirm']
+        }
         onOpenChange={(nextOpen) => {
           if (!nextOpen) {
             setConfirmAction(null);

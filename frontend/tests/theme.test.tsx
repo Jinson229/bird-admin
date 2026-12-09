@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useTheme } from 'next-themes';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/app/providers/AppProviders';
 import { Button } from '@/components/ui/button';
 
@@ -29,6 +29,30 @@ describe('Theme management via next-themes', () => {
     window.localStorage.clear();
     document.documentElement.classList.remove('light', 'dark');
     document.documentElement.style.colorScheme = '';
+  });
+
+  it('restores the saved theme without rendering an executable client-side script', async () => {
+    window.localStorage.setItem('theme', 'dark');
+    const errors = vi.spyOn(console, 'error');
+
+    try {
+      render(
+        <AppProviders defaultTheme="light" disableAutoHydrate>
+          <ThemeProbe />
+        </AppProviders>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('theme-value')).toHaveTextContent('dark');
+        expect(document.documentElement.classList.contains('dark')).toBe(true);
+        expect(document.documentElement.style.colorScheme).toBe('dark');
+      });
+      expect(errors.mock.calls.some((args) =>
+        args.some((value) => typeof value === 'string' && value.includes('Encountered a script tag'))
+      )).toBe(false);
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it('switches light, dark, and system themes, updates root class, and persists preference', async () => {

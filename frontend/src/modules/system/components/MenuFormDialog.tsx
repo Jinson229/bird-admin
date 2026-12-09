@@ -4,11 +4,13 @@ import { AlertCircle, AlertTriangle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import { toast } from 'sonner';
+import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { MenuIcon } from '@/common/components/MenuIcon';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
 import { MENU_ICON_LABELS, MENU_ICON_NAMES } from '@/common/module/iconMap';
 import { useRegisteredRouteOptions } from '@/common/module/ModuleRegistryContext';
+import { useSubmitLock } from '@/common/navigation/TabsProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -327,30 +329,39 @@ function MenuFormBody({
             control={control}
             name="parent_id"
             render={({ field }) => (
-              <Select
-                items={parentItemsMap}
-                value={field.value}
-                onValueChange={(val) => {
-                  if (typeof val === 'string') {
-                    field.onChange(val);
-                  }
-                }}
+              <ClearableSelect
+                className="w-full"
+                clearable={currentType !== '3'}
+                hasValue={field.value !== NO_PARENT_VALUE}
                 disabled={isPending || !canManageAuthorization}
+                clearLabel="清除上级菜单"
+                onClear={() => field.onChange(NO_PARENT_VALUE)}
               >
-                <SelectTrigger id="menu-form-parent" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_PARENT_VALUE} disabled={currentType === '3'}>
-                    {currentType === '3' ? '请选择所属页面菜单' : '无（作为顶层节点）'}
-                  </SelectItem>
-                  {parentOptions.map((opt) => (
-                    <SelectItem key={opt.id} value={opt.id} disabled={opt.disabled}>
-                      {opt.label}
+                <Select
+                  items={parentItemsMap}
+                  value={field.value}
+                  onValueChange={(val) => {
+                    if (typeof val === 'string') {
+                      field.onChange(val);
+                    }
+                  }}
+                  disabled={isPending || !canManageAuthorization}
+                >
+                  <SelectTrigger id="menu-form-parent" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_PARENT_VALUE} disabled={currentType === '3'}>
+                      {currentType === '3' ? '请选择所属页面菜单' : '无（作为顶层节点）'}
                     </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                    {parentOptions.map((opt) => (
+                      <SelectItem key={opt.id} value={opt.id} disabled={opt.disabled}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </ClearableSelect>
             )}
           />
           <FieldError errors={[errors.parent_id]} />
@@ -375,31 +386,39 @@ function MenuFormBody({
               control={control}
               name="icon"
               render={({ field }) => (
-                <Select
-                  items={iconItemsMap}
-                  value={field.value}
-                  onValueChange={(val) => {
-                    if (typeof val === 'string') {
-                      field.onChange(val);
-                    }
-                  }}
+                <ClearableSelect
+                  className="w-full"
+                  hasValue={field.value !== NO_ICON_VALUE}
                   disabled={isPending}
+                  clearLabel="清除菜单图标"
+                  onClear={() => field.onChange(NO_ICON_VALUE)}
                 >
-                  <SelectTrigger id="menu-form-icon" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NO_ICON_VALUE}>无图标</SelectItem>
-                    {MENU_ICON_NAMES.map((iconName) => (
-                      <SelectItem key={iconName} value={iconName}>
-                        <span className="inline-flex items-center gap-2">
-                          <MenuIcon name={iconName} className="size-4" />
-                          <span>{MENU_ICON_LABELS[iconName]}</span>
-                        </span>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  <Select
+                    items={iconItemsMap}
+                    value={field.value}
+                    onValueChange={(val) => {
+                      if (typeof val === 'string') {
+                        field.onChange(val);
+                      }
+                    }}
+                    disabled={isPending}
+                  >
+                    <SelectTrigger id="menu-form-icon" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_ICON_VALUE}>无图标</SelectItem>
+                      {MENU_ICON_NAMES.map((iconName) => (
+                        <SelectItem key={iconName} value={iconName}>
+                          <span className="inline-flex items-center gap-2">
+                            <MenuIcon name={iconName} className="size-4" />
+                            <span>{MENU_ICON_LABELS[iconName]}</span>
+                          </span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </ClearableSelect>
               )}
             />
             <FieldError errors={[errors.icon]} />
@@ -471,30 +490,39 @@ function MenuFormBody({
               control={control}
               name="permission_code"
               render={({ field }) => (
-                <Select
-                  items={permissionItemsMap}
-                  value={field.value === '' ? NO_PERM_VALUE : field.value}
-                  onValueChange={(val) => {
-                    if (typeof val === 'string') {
-                      field.onChange(val === NO_PERM_VALUE ? '' : val);
-                    }
-                  }}
+                <ClearableSelect
+                  className="w-full"
+                  clearable={currentType !== '3'}
+                  hasValue={field.value !== ''}
                   disabled={isPending || !canManageAuthorization}
+                  clearLabel="清空权限选择"
+                  onClear={() => field.onChange('')}
                 >
-                  <SelectTrigger id="menu-form-permission" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NO_PERM_VALUE} disabled={currentType === '3'}>
-                      {currentType === '3' ? '请选择权限码' : '不绑定权限码（公开可见）'}
-                    </SelectItem>
-                    {permissionOptions.map((opt) => (
-                      <SelectItem key={opt.code} value={opt.code}>
-                        {opt.code} ({opt.module})
+                  <Select
+                    items={permissionItemsMap}
+                    value={field.value === '' ? NO_PERM_VALUE : field.value}
+                    onValueChange={(val) => {
+                      if (typeof val === 'string') {
+                        field.onChange(val === NO_PERM_VALUE ? '' : val);
+                      }
+                    }}
+                    disabled={isPending || !canManageAuthorization}
+                  >
+                    <SelectTrigger id="menu-form-permission" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_PERM_VALUE} disabled={currentType === '3'}>
+                        {currentType === '3' ? '请选择权限码' : '不绑定权限码（公开可见）'}
                       </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                      {permissionOptions.map((opt) => (
+                        <SelectItem key={opt.code} value={opt.code}>
+                          {opt.code} ({opt.module})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </ClearableSelect>
               )}
             />
             <FieldError errors={[errors.permission_code]} />
@@ -619,6 +647,7 @@ export function MenuFormDialog({
   });
 
   const isPending = createMutation.isPending || updateMutation.isPending;
+  useSubmitLock(isPending, 'menu-form');
 
   const handleCreate = async (payload: CreateMenuPayload) => {
     if (isPending || queryClient.isMutating({ mutationKey: CREATE_MENU_MUTATION_KEY }) > 0) {

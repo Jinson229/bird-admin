@@ -1,10 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { Eye, RefreshCw, Search } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
+import { ClearableSelect } from '@/common/components/ClearableSelect';
+import { DateRangeFilter, type DateRangeFilterHandle } from '@/common/components/DateRangeFilter';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
 import { ApiError } from '@/common/http/errors';
-import { formatDateTime } from '@/common/utils/dateTime';
+import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsProvider';
+import { validateAndSerializeDateRange } from '@/common/utils/dateRange';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -53,88 +56,118 @@ const STATUS_FILTER_ITEMS: Record<StatusFilterValue, string> = {
 
 const PAGE_SIZE = 20;
 
-function normalizeDateTimeLocalInput(value: string): string | undefined {
-  const trimmed = value.trim();
-  if (trimmed === '') {
-    return undefined;
-  }
-  // datetime-local 输出形如 YYYY-MM-DDTHH:mm，补齐秒数后按后端约定的 Y-m-d H:i:s 提交
-  const normalized = trimmed.replace('T', ' ');
-  return normalized.length === 16 ? `${normalized}:00` : normalized;
+interface LoginLogsPagePersistedState {
+  readonly usernameInput: string;
+  readonly clientIpInput: string;
+  readonly requestIdInput: string;
+  readonly actionInput: ActionFilterValue;
+  readonly statusInput: StatusFilterValue;
+  readonly startTimeInput: string;
+  readonly endTimeInput: string;
+  readonly startTimeIso?: string;
+  readonly endTimeIso?: string;
+  readonly startBadInput: boolean;
+  readonly endBadInput: boolean;
+  readonly appliedQuery: LoginLogListQuery;
 }
 
-/** 登录审计日志只读查询页（无多余卡片标题、紧凑查询工具栏、标准分页与只读详情弹窗）。 */
+function createInitialLoginLogsState(): LoginLogsPagePersistedState {
+  return {
+    usernameInput: '',
+    clientIpInput: '',
+    requestIdInput: '',
+    actionInput: 'all',
+    statusInput: 'all',
+    startTimeInput: '',
+    endTimeInput: '',
+    startTimeIso: undefined,
+    endTimeIso: undefined,
+    startBadInput: false,
+    endBadInput: false,
+    appliedQuery: {
+      page: 1,
+      page_size: PAGE_SIZE,
+      sort_by: 'created_at',
+      sort_dir: 'desc',
+    },
+  };
+}
+
+function formatDateTime(value: string | null): string {
+  if (!value) {
+    return '-';
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return date.toLocaleString('zh-CN', { hour12: false });
+}
+
+/** 登录审计日志只读查询页（会话内保留筛选草稿/具体时间范围/分页、可清除下拉、快捷日期范围与只读详情弹窗）。 */
 export function LoginLogsPage() {
-  const [usernameInput, setUsernameInput] = useState('');
-  const [clientIpInput, setClientIpInput] = useState('');
-  const [requestIdInput, setRequestIdInput] = useState('');
-  const [actionInput, setActionInput] = useState<ActionFilterValue>('all');
-  const [statusInput, setStatusInput] = useState<StatusFilterValue>('all');
-  const [startTimeInput, setStartTimeInput] = useState('');
-  const [endTimeInput, setEndTimeInput] = useState('');
+  const [pageState, setPageState] = useTabPageState(
+    '/ops/login-logs',
+    createInitialLoginLogsState
+  );
   const [rangeError, setRangeError] = useState<string | null>(null);
-
-  const [appliedQuery, setAppliedQuery] = useState<LoginLogListQuery>({
-    page: 1,
-    page_size: PAGE_SIZE,
-    sort_by: 'created_at',
-    sort_dir: 'desc',
-  });
-
+  const dateRangeRef = useRef<DateRangeFilterHandle | null>(null);
   const [detailLogId, setDetailLogId] = useState<OpsId | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
 
   const listQuery = useQuery({
-    queryKey: ['ops', 'login-logs', appliedQuery],
-    queryFn: ({ signal }) => listOpsLoginLogs(appliedQuery, signal),
+    queryKey: ['ops', 'login-logs', pageState.appliedQuery],
+    queryFn: ({ signal }) => listOpsLoginLogs(pageState.appliedQuery, signal),
     placeholderData: (previousData) => previousData,
   });
 
+  useRestoreTabScroll('/ops/login-logs', !listQuery.isPending);
+
   const handleSearch = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const startTime = normalizeDateTimeLocalInput(startTimeInput);
-    const endTime = normalizeDateTimeLocalInput(endTimeInput);
-    if (startTime && endTime && startTime > endTime) {
-      setRangeError('结束时间不能早于开始时间');
+    const draft = dateRangeRef.current?.readDraft();
+    const validation = validateAndSerializeDateRange({
+      startInput: draft?.start ?? pageState.startTimeInput,
+      endInput: draft?.end ?? pageState.endTimeInput,
+      startIso: draft ? draft.startIso : pageState.startTimeIso,
+      endIso: draft ? draft.endIso : pageState.endTimeIso,
+      startBadInput: draft?.startBadInput ?? pageState.startBadInput,
+      endBadInput: draft?.endBadInput ?? pageState.endBadInput,
+    });
+    if (!validation.ok) {
+      setRangeError(validation.error);
       return;
     }
+
     setRangeError(null);
-    setAppliedQuery({
-      page: 1,
-      page_size: PAGE_SIZE,
-      username: usernameInput.trim() || undefined,
-      client_ip: clientIpInput.trim() || undefined,
-      request_id: requestIdInput.trim() || undefined,
-      action: actionInput === 'all' ? undefined : actionInput,
-      status: statusInput === 'all' ? undefined : statusInput,
-      start_time: startTime,
-      end_time: endTime,
-      sort_by: 'created_at',
-      sort_dir: 'desc',
-    });
+    setPageState((prev) => ({
+      ...prev,
+      appliedQuery: {
+        page: 1,
+        page_size: PAGE_SIZE,
+        username: prev.usernameInput.trim() || undefined,
+        client_ip: prev.clientIpInput.trim() || undefined,
+        request_id: prev.requestIdInput.trim() || undefined,
+        action: prev.actionInput === 'all' ? undefined : prev.actionInput,
+        status: prev.statusInput === 'all' ? undefined : prev.statusInput,
+        start_time: validation.startTime,
+        end_time: validation.endTime,
+        sort_by: 'created_at',
+        sort_dir: 'desc',
+      },
+    }));
   };
 
   const handleReset = () => {
-    setUsernameInput('');
-    setClientIpInput('');
-    setRequestIdInput('');
-    setActionInput('all');
-    setStatusInput('all');
-    setStartTimeInput('');
-    setEndTimeInput('');
+    dateRangeRef.current?.clear();
     setRangeError(null);
-    setAppliedQuery({
-      page: 1,
-      page_size: PAGE_SIZE,
-      sort_by: 'created_at',
-      sort_dir: 'desc',
-    });
+    setPageState(createInitialLoginLogsState());
   };
 
   const items = listQuery.data?.items ?? [];
   const total = listQuery.data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / appliedQuery.page_size));
-  const currentPage = appliedQuery.page;
+  const totalPages = Math.max(1, Math.ceil(total / pageState.appliedQuery.page_size));
+  const currentPage = pageState.appliedQuery.page;
   const queryError = listQuery.error;
   const requestId = queryError instanceof ApiError ? queryError.requestId : null;
 
@@ -142,14 +175,16 @@ export function LoginLogsPage() {
     <div className="space-y-4">
       <Card>
         <CardContent className="space-y-4 pt-6">
-          <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
+          <form noValidate onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
             <div className="relative w-44">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 aria-label="用户名"
                 placeholder="用户名"
-                value={usernameInput}
-                onChange={(e) => setUsernameInput(e.target.value)}
+                value={pageState.usernameInput}
+                onChange={(e) =>
+                  setPageState((prev) => ({ ...prev, usernameInput: e.target.value }))
+                }
                 className="pl-8"
               />
             </div>
@@ -157,63 +192,95 @@ export function LoginLogsPage() {
             <Input
               aria-label="客户端 IP"
               placeholder="客户端 IP"
-              value={clientIpInput}
-              onChange={(e) => setClientIpInput(e.target.value)}
+              value={pageState.clientIpInput}
+              onChange={(e) =>
+                setPageState((prev) => ({ ...prev, clientIpInput: e.target.value }))
+              }
               className="w-36"
             />
 
-            <Select
-              value={actionInput}
-              items={ACTION_FILTER_ITEMS}
-              onValueChange={(value) => setActionInput((value ?? 'all') as ActionFilterValue)}
+            <ClearableSelect
+              hasValue={pageState.actionInput !== 'all'}
+              clearLabel="清除动作筛选"
+              onClear={() => setPageState((prev) => ({ ...prev, actionInput: 'all' }))}
             >
-              <SelectTrigger aria-label="动作筛选" className="w-32">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部动作</SelectItem>
-                <SelectItem value="login">账号登录</SelectItem>
-                <SelectItem value="logout">退出登录</SelectItem>
-              </SelectContent>
-            </Select>
+              <Select
+                value={pageState.actionInput}
+                items={ACTION_FILTER_ITEMS}
+                onValueChange={(value) =>
+                  setPageState((prev) => ({
+                    ...prev,
+                    actionInput: (value ?? 'all') as ActionFilterValue,
+                  }))
+                }
+              >
+                <SelectTrigger aria-label="动作筛选" className="w-32">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部动作</SelectItem>
+                  <SelectItem value="login">账号登录</SelectItem>
+                  <SelectItem value="logout">退出登录</SelectItem>
+                </SelectContent>
+              </Select>
+            </ClearableSelect>
 
-            <Select
-              value={statusInput}
-              items={STATUS_FILTER_ITEMS}
-              onValueChange={(value) => setStatusInput((value ?? 'all') as StatusFilterValue)}
+            <ClearableSelect
+              hasValue={pageState.statusInput !== 'all'}
+              clearLabel="清除结果筛选"
+              onClear={() => setPageState((prev) => ({ ...prev, statusInput: 'all' }))}
             >
-              <SelectTrigger aria-label="结果筛选" className="w-28">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部结果</SelectItem>
-                <SelectItem value="1">成功</SelectItem>
-                <SelectItem value="0">失败</SelectItem>
-              </SelectContent>
-            </Select>
+              <Select
+                value={pageState.statusInput}
+                items={STATUS_FILTER_ITEMS}
+                onValueChange={(value) =>
+                  setPageState((prev) => ({
+                    ...prev,
+                    statusInput: (value ?? 'all') as StatusFilterValue,
+                  }))
+                }
+              >
+                <SelectTrigger aria-label="结果筛选" className="w-28">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部结果</SelectItem>
+                  <SelectItem value="1">成功</SelectItem>
+                  <SelectItem value="0">失败</SelectItem>
+                </SelectContent>
+              </Select>
+            </ClearableSelect>
 
             <Input
               aria-label="链路 ID"
               placeholder="X-Request-Id"
-              value={requestIdInput}
-              onChange={(e) => setRequestIdInput(e.target.value)}
+              value={pageState.requestIdInput}
+              onChange={(e) =>
+                setPageState((prev) => ({ ...prev, requestIdInput: e.target.value }))
+              }
               className="w-40"
             />
 
-            <Input
-              aria-label="开始时间"
-              type="datetime-local"
-              value={startTimeInput}
-              onChange={(e) => setStartTimeInput(e.target.value)}
-              className="w-44"
-            />
-
-            <Input
-              aria-label="结束时间"
-              type="datetime-local"
-              value={endTimeInput}
-              onChange={(e) => setEndTimeInput(e.target.value)}
-              className="w-44"
+            <DateRangeFilter
+              ref={dateRangeRef}
+              startValue={pageState.startTimeInput}
+              endValue={pageState.endTimeInput}
+              startIso={pageState.startTimeIso}
+              endIso={pageState.endTimeIso}
+              startBadInput={pageState.startBadInput}
+              endBadInput={pageState.endBadInput}
+              onChange={(next) => {
+                setRangeError(null);
+                setPageState((prev) => ({
+                  ...prev,
+                  startTimeInput: next.start,
+                  endTimeInput: next.end,
+                  startTimeIso: next.startIso,
+                  endTimeIso: next.endIso,
+                  startBadInput: next.startBadInput,
+                  endBadInput: next.endBadInput,
+                }));
+              }}
             />
 
             <Button type="submit" variant="secondary">
@@ -333,7 +400,13 @@ export function LoginLogsPage() {
                         onClick={(e) => {
                           e.preventDefault();
                           if (currentPage > 1) {
-                            setAppliedQuery((prev) => ({ ...prev, page: prev.page - 1 }));
+                            setPageState((prev) => ({
+                              ...prev,
+                              appliedQuery: {
+                                ...prev.appliedQuery,
+                                page: prev.appliedQuery.page - 1,
+                              },
+                            }));
                           }
                         }}
                       />
@@ -353,7 +426,13 @@ export function LoginLogsPage() {
                         onClick={(e) => {
                           e.preventDefault();
                           if (currentPage < totalPages) {
-                            setAppliedQuery((prev) => ({ ...prev, page: prev.page + 1 }));
+                            setPageState((prev) => ({
+                              ...prev,
+                              appliedQuery: {
+                                ...prev.appliedQuery,
+                                page: prev.appliedQuery.page + 1,
+                              },
+                            }));
                           }
                         }}
                       />

@@ -6,6 +6,7 @@ import { useForm } from 'react-hook-form';
 import { toast } from 'sonner';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
+import { useSubmitLock } from '@/common/navigation/TabsProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -161,6 +162,7 @@ export function ResetPasswordDialog({
   });
 
   const isPending = resetMutation.isPending;
+  useSubmitLock(isPending, 'reset-password');
 
   const handleSubmitValues = async (
     userId: number | string,

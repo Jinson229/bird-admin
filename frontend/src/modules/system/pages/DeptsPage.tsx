@@ -11,8 +11,10 @@ import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
+import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
 import { ApiError } from '@/common/http/errors';
+import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsProvider';
 import { formatDateTime } from '@/common/utils/dateTime';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -87,9 +89,25 @@ function flattenVisibleDeptRows(
   return rows;
 }
 
+interface DeptsPagePersistedState {
+  readonly nameInput: string;
+  readonly statusInput: StatusFilterValue;
+  readonly appliedQuery: DeptListQuery;
+  readonly collapsedIds: readonly string[];
+}
+
+function createInitialDeptsPageState(): DeptsPagePersistedState {
+  return {
+    nameInput: '',
+    statusInput: 'all',
+    appliedQuery: {},
+    collapsedIds: [],
+  };
+}
+
 /**
  * 组织架构部门树管理页面：
- * - 非分页树形表格（支持展开/收起、按名称与状态筛选、加载/空/错态视图）；
+ * - 非分页树形表格（支持展开/收起、按名称与状态筛选、加载/空/错态视图，按标签实例保存与恢复）；
  * - 严格按权限码控制新建/新增子部门/编辑/删除入口；
  * - 写操作成功后同步失效部门树、部门下拉选项与管理员列表缓存，并在涉及当前用户所属部门时刷新会话。
  */
@@ -97,10 +115,21 @@ export function DeptsPage() {
   const { user: currentUser, hasPermission, refreshUser } = useAuth();
   const queryClient = useQueryClient();
 
-  const [nameInput, setNameInput] = useState('');
-  const [statusInput, setStatusInput] = useState<StatusFilterValue>('all');
-  const [appliedQuery, setAppliedQuery] = useState<DeptListQuery>({});
-  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
+  const [pageState, setPageState] = useTabPageState('/system/depts', createInitialDeptsPageState);
+  const { nameInput, statusInput, appliedQuery } = pageState;
+  const collapsedIds = useMemo(() => new Set(pageState.collapsedIds), [pageState.collapsedIds]);
+
+  const setNameInput = (val: string) => setPageState((prev) => ({ ...prev, nameInput: val }));
+  const setStatusInput = (val: StatusFilterValue) =>
+    setPageState((prev) => ({ ...prev, statusInput: val }));
+  const setAppliedQuery = (val: DeptListQuery) =>
+    setPageState((prev) => ({ ...prev, appliedQuery: val }));
+  const setCollapsedIds = (updater: Set<string> | ((prev: Set<string>) => Set<string>)) =>
+    setPageState((prev) => {
+      const prevSet = new Set(prev.collapsedIds);
+      const nextSet = typeof updater === 'function' ? updater(prevSet) : updater;
+      return { ...prev, collapsedIds: Array.from(nextSet) };
+    });
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingDept, setEditingDept] = useState<DeptTreeNode | null>(null);
@@ -111,6 +140,8 @@ export function DeptsPage() {
     queryKey: ['system', 'depts', appliedQuery],
     queryFn: ({ signal }) => listSystemDepts(appliedQuery, signal),
   });
+
+  useRestoreTabScroll('/system/depts', !deptsQuery.isPending);
 
   // 完整未筛选部门树，用于编辑弹窗上级部门选择（确保筛选态下编辑仍可选全部合法父部门）
   const fullTreeQuery = useQuery({
@@ -219,24 +250,30 @@ export function DeptsPage() {
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
             />
-            <Select
-              items={STATUS_FILTER_ITEMS}
-              value={statusInput}
-              onValueChange={(val) => {
-                if (val === 'all' || val === '1' || val === '0') {
-                  setStatusInput(val);
-                }
-              }}
+            <ClearableSelect
+              hasValue={statusInput !== 'all'}
+              clearLabel="清除状态筛选"
+              onClear={() => setStatusInput('all')}
             >
-              <SelectTrigger aria-label="按状态筛选" className="w-28">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部状态</SelectItem>
-                <SelectItem value="1">启用</SelectItem>
-                <SelectItem value="0">禁用</SelectItem>
-              </SelectContent>
-            </Select>
+              <Select
+                items={STATUS_FILTER_ITEMS}
+                value={statusInput}
+                onValueChange={(val) => {
+                  if (val === 'all' || val === '1' || val === '0') {
+                    setStatusInput(val);
+                  }
+                }}
+              >
+                <SelectTrigger aria-label="按状态筛选" className="w-28">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部状态</SelectItem>
+                  <SelectItem value="1">启用</SelectItem>
+                  <SelectItem value="0">禁用</SelectItem>
+                </SelectContent>
+              </Select>
+            </ClearableSelect>
 
             <Button type="submit" variant="secondary">
               <Search aria-hidden="true" />
@@ -407,6 +444,9 @@ export function DeptsPage() {
       <ConfirmActionDialog
         open={deleteTarget !== null}
         title="确认删除部门"
+        mutationKey={
+          deleteTarget ? ['system', 'depts', 'delete', String(deleteTarget.id)] : ['system', 'depts', 'delete']
+        }
         description={
           deleteTarget
             ? `确定永久删除部门「${deleteTarget.name}」吗？若该部门仍存在子部门或管理员归属，操作将被安全拦截。`

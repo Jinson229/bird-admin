@@ -6,9 +6,14 @@ import type {
   ModuleRegistry,
 } from './types';
 
-function normalizePath(path: string): string {
+/** 规范化站内路由路径：合并前导/尾部斜杠，根路径恒返回 "/"。 */
+export function normalizeRoutePath(path: string): string {
   const trimmed = path.replace(/^\/+|\/+$/g, '');
   return `/${trimmed}`;
+}
+
+function normalizePath(path: string): string {
+  return normalizeRoutePath(path);
 }
 
 /**

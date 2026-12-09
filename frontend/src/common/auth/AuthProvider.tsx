@@ -163,6 +163,8 @@ export interface AuthContextValue {
   token: string | null;
   user: AuthUser | null;
   isAuthenticated: boolean;
+  /** 认证会话世代（每次退出、401 清理或切换账号递增），用于标签与页面状态严格隔离旧会话写回。 */
+  sessionEpoch: number;
   hydrateError: HydrateErrorInfo | null;
   hasPermission: (code?: string) => boolean;
   setSession: (token: string, user: AuthUser) => void;
@@ -321,6 +323,7 @@ export function AuthProvider(props: AuthProviderProps) {
   const [user, setUser] = useState<AuthUser | null>(initial.user);
   const [hydrateError, setHydrateError] = useState<HydrateErrorInfo | null>(null);
   const [hydrateAttempt, setHydrateAttempt] = useState<number>(() => (initial.shouldHydrate ? 1 : 0));
+  const [sessionEpoch, setSessionEpoch] = useState<number>(0);
 
   const tokenRef = useRef<string | null>(initial.token);
   const sessionEpochRef = useRef<number>(0);
@@ -349,6 +352,7 @@ export function AuthProvider(props: AuthProviderProps) {
 
   const clearSession = useCallback(() => {
     sessionEpochRef.current += 1;
+    setSessionEpoch(sessionEpochRef.current);
     refreshSeqRef.current += 1;
     abortHydration();
     removeStoredToken();
@@ -364,6 +368,7 @@ export function AuthProvider(props: AuthProviderProps) {
     (nextToken: string, nextUser: AuthUser) => {
       const prevToken = tokenRef.current;
       sessionEpochRef.current += 1;
+      setSessionEpoch(sessionEpochRef.current);
       refreshSeqRef.current += 1;
       abortHydration();
       writeStoredToken(nextToken);
@@ -395,6 +400,7 @@ export function AuthProvider(props: AuthProviderProps) {
   const logout = useCallback(async () => {
     const tokenToRevoke = tokenRef.current;
     sessionEpochRef.current += 1;
+    setSessionEpoch(sessionEpochRef.current);
     refreshSeqRef.current += 1;
     abortHydration();
     removeStoredToken();
@@ -479,6 +485,8 @@ export function AuthProvider(props: AuthProviderProps) {
         }
 
         if (err instanceof ApiAuthError) {
+          sessionEpochRef.current += 1;
+          setSessionEpoch(sessionEpochRef.current);
           removeStoredToken();
           tokenRef.current = null;
           setToken(null);
@@ -541,6 +549,7 @@ export function AuthProvider(props: AuthProviderProps) {
       token,
       user,
       isAuthenticated: status === 'authenticated' && Boolean(token && user),
+      sessionEpoch,
       hydrateError,
       hasPermission,
       setSession,
@@ -553,6 +562,7 @@ export function AuthProvider(props: AuthProviderProps) {
       status,
       token,
       user,
+      sessionEpoch,
       hydrateError,
       hasPermission,
       setSession,

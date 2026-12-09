@@ -9,6 +9,7 @@ import { useAuth } from '@/common/auth/AuthProvider';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
 import type { AccountActionDialogProps } from '@/common/module/types';
+import { useSubmitLock } from '@/common/navigation/TabsProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -58,6 +59,7 @@ export function ChangePasswordDialog({ open, onOpenChange }: AccountActionDialog
   });
 
   const isPending = changePasswordMutation.isPending;
+  useSubmitLock(isPending, 'change-password');
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen && isPending) {

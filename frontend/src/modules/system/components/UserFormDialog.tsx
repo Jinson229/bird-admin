@@ -4,8 +4,10 @@ import { AlertCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
+import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
+import { useSubmitLock } from '@/common/navigation/TabsProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -260,28 +262,36 @@ function CreateUserForm({
             control={control}
             name="dept_id"
             render={({ field }) => (
-              <Select
-                items={deptItemsMap}
-                value={field.value}
-                onValueChange={(val) => {
-                  if (typeof val === 'string') {
-                    field.onChange(val);
-                  }
-                }}
+              <ClearableSelect
+                className="w-full"
+                hasValue={field.value !== NO_DEPT_VALUE}
                 disabled={isPending}
+                clearLabel="清除所属部门"
+                onClear={() => field.onChange(NO_DEPT_VALUE)}
               >
-                <SelectTrigger id="user-create-dept" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_DEPT_VALUE}>无所属部门</SelectItem>
-                  {flatDepts.map((opt) => (
-                    <SelectItem key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                <Select
+                  items={deptItemsMap}
+                  value={field.value}
+                  onValueChange={(val) => {
+                    if (typeof val === 'string') {
+                      field.onChange(val);
+                    }
+                  }}
+                  disabled={isPending}
+                >
+                  <SelectTrigger id="user-create-dept" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_DEPT_VALUE}>无所属部门</SelectItem>
+                    {flatDepts.map((opt) => (
+                      <SelectItem key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </ClearableSelect>
             )}
           />
           <FieldError errors={[errors.dept_id]} />
@@ -546,31 +556,39 @@ function UpdateUserForm({
             control={control}
             name="dept_id"
             render={({ field }) => (
-              <Select
-                items={deptItemsMap}
-                value={field.value}
-                onValueChange={(val) => {
-                  if (typeof val === 'string') {
-                    field.onChange(val);
-                  }
-                }}
+              <ClearableSelect
+                className="w-full"
+                hasValue={field.value !== NO_DEPT_VALUE}
                 disabled={isPending}
+                clearLabel="清除所属部门"
+                onClear={() => field.onChange(NO_DEPT_VALUE)}
               >
-                <SelectTrigger id="user-edit-dept" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_DEPT_VALUE}>无所属部门</SelectItem>
-                  {hasDisabledOriginalDept ? (
-                    <SelectItem value={initialDeptId}>{disabledOriginalLabel}</SelectItem>
-                  ) : null}
-                  {flatDepts.map((opt) => (
-                    <SelectItem key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                <Select
+                  items={deptItemsMap}
+                  value={field.value}
+                  onValueChange={(val) => {
+                    if (typeof val === 'string') {
+                      field.onChange(val);
+                    }
+                  }}
+                  disabled={isPending}
+                >
+                  <SelectTrigger id="user-edit-dept" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_DEPT_VALUE}>无所属部门</SelectItem>
+                    {hasDisabledOriginalDept ? (
+                      <SelectItem value={initialDeptId}>{disabledOriginalLabel}</SelectItem>
+                    ) : null}
+                    {flatDepts.map((opt) => (
+                      <SelectItem key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </ClearableSelect>
             )}
           />
           <FieldError errors={[errors.dept_id]} />
@@ -705,6 +723,7 @@ export function UserFormDialog({
   });
 
   const isPending = createMutation.isPending || updateMutation.isPending;
+  useSubmitLock(isPending, 'user-form');
 
   const handleCreate = async (payload: CreateUserPayload) => {
     if (isPending || queryClient.isMutating({ mutationKey: CREATE_USER_MUTATION_KEY }) > 0) {

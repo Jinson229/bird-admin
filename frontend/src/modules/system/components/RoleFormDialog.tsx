@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { ErrorView, LoadingView } from '@/common/components/StateViews';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
+import { useSubmitLock } from '@/common/navigation/TabsProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -394,6 +395,7 @@ export function RoleFormDialog({
   });
 
   const isPending = createMutation.isPending || updateMutation.isPending;
+  useSubmitLock(isPending, 'role-form');
 
   const handleCreate = async (payload: CreateRolePayload) => {
     if (isPending || queryClient.isMutating({ mutationKey: CREATE_ROLE_MUTATION_KEY }) > 0) {

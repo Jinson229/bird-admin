@@ -4,8 +4,10 @@ import { AlertCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { toast } from 'sonner';
+import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
+import { useSubmitLock } from '@/common/navigation/TabsProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -165,28 +167,36 @@ function DeptFormBody({
             control={control}
             name="parent_id"
             render={({ field }) => (
-              <Select
-                items={parentItemsMap}
-                value={field.value}
-                onValueChange={(val) => {
-                  if (typeof val === 'string') {
-                    field.onChange(val);
-                  }
-                }}
+              <ClearableSelect
+                className="w-full"
+                hasValue={field.value !== ROOT_PARENT_VALUE}
                 disabled={isPending}
+                clearLabel="清除上级部门"
+                onClear={() => field.onChange(ROOT_PARENT_VALUE)}
               >
-                <SelectTrigger id="dept-form-parent" className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ROOT_PARENT_VALUE}>无（作为根部门）</SelectItem>
-                  {parentOptions.map((opt) => (
-                    <SelectItem key={opt.id} value={opt.id} disabled={opt.disabled}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                <Select
+                  items={parentItemsMap}
+                  value={field.value}
+                  onValueChange={(val) => {
+                    if (typeof val === 'string') {
+                      field.onChange(val);
+                    }
+                  }}
+                  disabled={isPending}
+                >
+                  <SelectTrigger id="dept-form-parent" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ROOT_PARENT_VALUE}>无（作为根部门）</SelectItem>
+                    {parentOptions.map((opt) => (
+                      <SelectItem key={opt.id} value={opt.id} disabled={opt.disabled}>
+                        {opt.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </ClearableSelect>
             )}
           />
           <FieldError errors={[errors.parent_id]} />
@@ -309,6 +319,7 @@ export function DeptFormDialog({
   });
 
   const isPending = createMutation.isPending || updateMutation.isPending;
+  useSubmitLock(isPending, 'dept-form');
 
   const handleSubmitPayload = async (payload: SaveDeptPayload): Promise<DeptTreeNode | undefined> => {
     if (editingDept) {

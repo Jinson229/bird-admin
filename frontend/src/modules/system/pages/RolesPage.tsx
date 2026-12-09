@@ -4,8 +4,10 @@ import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
+import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
 import { ApiError } from '@/common/http/errors';
+import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsProvider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -95,9 +97,36 @@ function buildVisiblePages(current: number, totalPages: number): number[] {
   return pages;
 }
 
+interface RolesPagePersistedState {
+  readonly codeInput: string;
+  readonly nameInput: string;
+  readonly statusInput: StatusFilterValue;
+  readonly scopeInput: ScopeFilterValue;
+  readonly query: RoleListQuery;
+}
+
+function createInitialRolesPageState(): RolesPagePersistedState {
+  return {
+    codeInput: '',
+    nameInput: '',
+    statusInput: 'all',
+    scopeInput: 'all',
+    query: {
+      page: 1,
+      page_size: 20,
+      code: '',
+      name: '',
+      status: '',
+      data_scope: '',
+      sort_by: 'sort',
+      sort_dir: 'asc',
+    },
+  };
+}
+
 /**
  * 角色与 5 档数据权限管理页面：
- * - 标准分页查询、筛选、排序与 AbortSignal 竞态保护；
+ * - 标准分页查询、筛选、排序与 AbortSignal 竞态保护，按标签实例保存与恢复交互态；
  * - 角色弹窗集成菜单权限树勾选与 5 档数据权限（含自定义部门树勾选）；
  * - 写操作成功后联动失效角色/选项/用户缓存并触发 refreshUser() 刷新当前会话权限。
  */
@@ -105,21 +134,20 @@ export function RolesPage() {
   const { hasPermission, refreshUser } = useAuth();
   const queryClient = useQueryClient();
 
-  const [codeInput, setCodeInput] = useState('');
-  const [nameInput, setNameInput] = useState('');
-  const [statusInput, setStatusInput] = useState<StatusFilterValue>('all');
-  const [scopeInput, setScopeInput] = useState<ScopeFilterValue>('all');
+  const [pageState, setPageState] = useTabPageState('/system/roles', createInitialRolesPageState);
+  const { codeInput, nameInput, statusInput, scopeInput, query } = pageState;
 
-  const [query, setQuery] = useState<RoleListQuery>({
-    page: 1,
-    page_size: 20,
-    code: '',
-    name: '',
-    status: '',
-    data_scope: '',
-    sort_by: 'sort',
-    sort_dir: 'asc',
-  });
+  const setCodeInput = (val: string) => setPageState((prev) => ({ ...prev, codeInput: val }));
+  const setNameInput = (val: string) => setPageState((prev) => ({ ...prev, nameInput: val }));
+  const setStatusInput = (val: StatusFilterValue) =>
+    setPageState((prev) => ({ ...prev, statusInput: val }));
+  const setScopeInput = (val: ScopeFilterValue) =>
+    setPageState((prev) => ({ ...prev, scopeInput: val }));
+  const setQuery = (updater: RoleListQuery | ((prev: RoleListQuery) => RoleListQuery)) =>
+    setPageState((prev) => ({
+      ...prev,
+      query: typeof updater === 'function' ? updater(prev.query) : updater,
+    }));
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingRole, setEditingRole] = useState<RoleRecord | null>(null);
@@ -129,6 +157,8 @@ export function RolesPage() {
     queryKey: ['system', 'roles', query] as const,
     queryFn: ({ signal }) => listSystemRoles(query, signal),
   });
+
+  useRestoreTabScroll('/system/roles', !rolesQuery.isPending);
 
   const canCreate = hasPermission('system:role:create');
   const canUpdate = hasPermission('system:role:update') && hasPermission('system:role:view');
@@ -226,52 +256,64 @@ export function RolesPage() {
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
             />
-            <Select
-              items={SCOPE_FILTER_ITEMS}
-              value={scopeInput}
-              onValueChange={(val) => {
-                if (
-                  val === 'all' ||
-                  val === '1' ||
-                  val === '2' ||
-                  val === '3' ||
-                  val === '4' ||
-                  val === '5'
-                ) {
-                  setScopeInput(val);
-                }
-              }}
+            <ClearableSelect
+              hasValue={scopeInput !== 'all'}
+              clearLabel="清除数据范围筛选"
+              onClear={() => setScopeInput('all')}
             >
-              <SelectTrigger aria-label="按数据范围筛选" className="w-36">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部数据范围</SelectItem>
-                <SelectItem value="1">全部数据</SelectItem>
-                <SelectItem value="2">本部门及以下</SelectItem>
-                <SelectItem value="3">仅本部门</SelectItem>
-                <SelectItem value="4">仅本人</SelectItem>
-                <SelectItem value="5">自定义部门</SelectItem>
-              </SelectContent>
-            </Select>
-            <Select
-              items={STATUS_FILTER_ITEMS}
-              value={statusInput}
-              onValueChange={(val) => {
-                if (val === 'all' || val === '1' || val === '0') {
-                  setStatusInput(val);
-                }
-              }}
+              <Select
+                items={SCOPE_FILTER_ITEMS}
+                value={scopeInput}
+                onValueChange={(val) => {
+                  if (
+                    val === 'all' ||
+                    val === '1' ||
+                    val === '2' ||
+                    val === '3' ||
+                    val === '4' ||
+                    val === '5'
+                  ) {
+                    setScopeInput(val);
+                  }
+                }}
+              >
+                <SelectTrigger aria-label="按数据范围筛选" className="w-36">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部数据范围</SelectItem>
+                  <SelectItem value="1">全部数据</SelectItem>
+                  <SelectItem value="2">本部门及以下</SelectItem>
+                  <SelectItem value="3">仅本部门</SelectItem>
+                  <SelectItem value="4">仅本人</SelectItem>
+                  <SelectItem value="5">自定义部门</SelectItem>
+                </SelectContent>
+              </Select>
+            </ClearableSelect>
+            <ClearableSelect
+              hasValue={statusInput !== 'all'}
+              clearLabel="清除状态筛选"
+              onClear={() => setStatusInput('all')}
             >
-              <SelectTrigger aria-label="按状态筛选" className="w-28">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部状态</SelectItem>
-                <SelectItem value="1">启用</SelectItem>
-                <SelectItem value="0">禁用</SelectItem>
-              </SelectContent>
-            </Select>
+              <Select
+                items={STATUS_FILTER_ITEMS}
+                value={statusInput}
+                onValueChange={(val) => {
+                  if (val === 'all' || val === '1' || val === '0') {
+                    setStatusInput(val);
+                  }
+                }}
+              >
+                <SelectTrigger aria-label="按状态筛选" className="w-28">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部状态</SelectItem>
+                  <SelectItem value="1">启用</SelectItem>
+                  <SelectItem value="0">禁用</SelectItem>
+                </SelectContent>
+              </Select>
+            </ClearableSelect>
             <Select
               items={SORT_FIELD_ITEMS}
               value={query.sort_by ?? 'sort'}
@@ -542,6 +584,9 @@ export function RolesPage() {
       <ConfirmActionDialog
         open={deleteTarget !== null}
         title="确认删除角色"
+        mutationKey={
+          deleteTarget ? ['system', 'roles', 'delete', String(deleteTarget.id)] : ['system', 'roles', 'delete']
+        }
         description={
           deleteTarget
             ? `确定永久删除角色「${deleteTarget.name} (${deleteTarget.code})」吗？若仍有管理员绑定该角色，操作将被安全拦截。`

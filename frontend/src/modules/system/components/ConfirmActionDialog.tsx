@@ -3,6 +3,7 @@ import { AlertCircle } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { ApiError } from '@/common/http/errors';
+import { useSubmitLock } from '@/common/navigation/TabsProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -25,6 +26,8 @@ export interface ConfirmActionDialogProps {
   confirmLabel: string;
   successMessage?: string;
   destructive?: boolean;
+  /** 按模块/资源动作区分的 mutationKey，防止不同资源间误互锁，同时在重新挂载时维持同操作防重。 */
+  mutationKey?: readonly unknown[];
   onOpenChange: (open: boolean) => void;
   onConfirm: () => Promise<void>;
 }
@@ -32,7 +35,7 @@ export interface ConfirmActionDialogProps {
 /**
  * 高危操作（删除、强制下线、禁用/启用）二次确认弹窗：
  * 基于标准 shadcn AlertDialog 与 TanStack Query useMutation 实现防重复提交锁定、
- * 提交期间关闭拦截、错误保留回显与成功 Toast 反馈。
+ * 提交期间关闭与离页拦截、错误保留回显与成功 Toast 反馈。
  */
 export function ConfirmActionDialog({
   open,
@@ -41,6 +44,7 @@ export function ConfirmActionDialog({
   confirmLabel,
   successMessage,
   destructive = false,
+  mutationKey = CONFIRM_ACTION_MUTATION_KEY,
   onOpenChange,
   onConfirm,
 }: ConfirmActionDialogProps) {
@@ -48,11 +52,12 @@ export function ConfirmActionDialog({
   const [actionError, setActionError] = useState<string | null>(null);
 
   const confirmMutation = useMutation({
-    mutationKey: CONFIRM_ACTION_MUTATION_KEY,
+    mutationKey,
     mutationFn: () => onConfirm(),
   });
 
   const isPending = confirmMutation.isPending;
+  useSubmitLock(isPending, `confirm:${JSON.stringify(mutationKey)}`);
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen && isPending) {
@@ -65,10 +70,7 @@ export function ConfirmActionDialog({
   };
 
   const handleConfirm = async () => {
-    if (
-      isPending ||
-      queryClient.isMutating({ mutationKey: CONFIRM_ACTION_MUTATION_KEY }) > 0
-    ) {
+    if (isPending || queryClient.isMutating({ mutationKey }) > 0) {
       return;
     }
     setActionError(null);

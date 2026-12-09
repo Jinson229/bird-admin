@@ -10,11 +10,14 @@ import {
   Sun,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
-import { Fragment, useState } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth, type AuthMenuNode } from '@/common/auth/AuthProvider';
 import { MenuIcon } from '@/common/components/MenuIcon';
+import { normalizeRoutePath } from '@/common/module/registry';
 import type { ModuleRegistry } from '@/common/module/types';
+import { TabsBar } from '@/common/navigation/TabsBar';
+import { useTabsOptional } from '@/common/navigation/TabsProvider';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -34,6 +37,9 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Separator } from '@/components/ui/separator';
@@ -55,6 +61,7 @@ import {
   SidebarProvider,
   SidebarRail,
   SidebarTrigger,
+  useSidebar,
 } from '@/components/ui/sidebar';
 
 export interface AdminLayoutProps {
@@ -84,11 +91,12 @@ function resolveSafeMenuPath(routePath: string | null): string {
 
 /** 判断指定菜单节点或其子孙是否命中当前路由路径，用于自动展开所属目录。 */
 function containsActivePath(node: AuthMenuNode, pathname: string): boolean {
-  if (node.type === 2 && node.routePath === pathname) {
+  const normalizedCurrent = normalizeRoutePath(pathname);
+  if (node.type === 2 && node.routePath && normalizeRoutePath(node.routePath) === normalizedCurrent) {
     return true;
   }
   for (const child of node.children) {
-    if (containsActivePath(child, pathname)) {
+    if (containsActivePath(child, normalizedCurrent)) {
       return true;
     }
   }
@@ -100,12 +108,13 @@ export function findMenuBreadcrumbTrail(
   nodes: readonly AuthMenuNode[],
   pathname: string
 ): readonly string[] {
+  const normalizedCurrent = normalizeRoutePath(pathname);
   for (const node of nodes) {
-    if (node.type === 2 && node.routePath === pathname) {
+    if (node.type === 2 && node.routePath && normalizeRoutePath(node.routePath) === normalizedCurrent) {
       return [node.title];
     }
     if (node.children.length > 0) {
-      const subTrail = findMenuBreadcrumbTrail(node.children, pathname);
+      const subTrail = findMenuBreadcrumbTrail(node.children, normalizedCurrent);
       if (subTrail.length > 0) {
         return [node.title, ...subTrail];
       }
@@ -114,17 +123,48 @@ export function findMenuBreadcrumbTrail(
   return [];
 }
 
+function DynamicMenuCollapsible({
+  isActiveBranch,
+  pathname,
+  className,
+  children,
+}: {
+  isActiveBranch: boolean;
+  pathname: string;
+  className: string;
+  children: ReactNode;
+}) {
+  const [state, setState] = useState({ pathname, isActiveBranch, open: isActiveBranch });
+
+  // 路由或菜单归属变化时展开当前目录，保留其他目录的手动展开状态。
+  if (state.pathname !== pathname || state.isActiveBranch !== isActiveBranch) {
+    setState({ pathname, isActiveBranch, open: state.open || isActiveBranch });
+  }
+
+  return (
+    <Collapsible
+      open={state.open}
+      onOpenChange={(open) => setState({ pathname, isActiveBranch, open })}
+      className={className}
+    >
+      {children}
+    </Collapsible>
+  );
+}
+
 function DynamicMenuSubBranch({
   node,
   pathname,
+  onGuardedLinkClick,
 }: {
   node: AuthMenuNode;
   pathname: string;
+  onGuardedLinkClick?: (event: React.MouseEvent<HTMLElement>, targetPath: string) => void;
 }) {
   if (node.type === 1) {
     const isActiveBranch = containsActivePath(node, pathname);
     return (
-      <Collapsible defaultOpen={isActiveBranch} className="group/sub-collapsible">
+      <DynamicMenuCollapsible isActiveBranch={isActiveBranch} pathname={pathname} className="group/sub-collapsible">
         <SidebarMenuSubItem>
           <CollapsibleTrigger
             render={
@@ -141,19 +181,32 @@ function DynamicMenuSubBranch({
           <CollapsibleContent>
             <SidebarMenuSub>
               {node.children.map((child) => (
-                <DynamicMenuSubBranch key={child.code} node={child} pathname={pathname} />
+                <DynamicMenuSubBranch
+                  key={child.code}
+                  node={child}
+                  pathname={pathname}
+                  onGuardedLinkClick={onGuardedLinkClick}
+                />
               ))}
             </SidebarMenuSub>
           </CollapsibleContent>
         </SidebarMenuSubItem>
-      </Collapsible>
+      </DynamicMenuCollapsible>
     );
   }
 
   const targetPath = resolveSafeMenuPath(node.routePath);
   return (
     <SidebarMenuSubItem>
-      <SidebarMenuSubButton isActive={pathname === targetPath} render={<Link to={targetPath} />}>
+      <SidebarMenuSubButton
+        isActive={normalizeRoutePath(pathname) === normalizeRoutePath(targetPath)}
+        render={
+          <Link
+            to={targetPath}
+            onClick={(event) => onGuardedLinkClick?.(event, targetPath)}
+          />
+        }
+      >
         <MenuIcon name={node.icon} className="size-4" />
         <span>{node.title}</span>
       </SidebarMenuSubButton>
@@ -161,17 +214,107 @@ function DynamicMenuSubBranch({
   );
 }
 
+/**
+ * 侧边栏图标收起态下的多级悬浮菜单内容：递归渲染子目录（DropdownMenuSub）与页面项，
+ * 点击页面项走受提交锁保护的导航回调。
+ */
+function CollapsedMenuDropdownItems({
+  nodes,
+  pathname,
+  onNavigateGuarded,
+}: {
+  nodes: readonly AuthMenuNode[];
+  pathname: string;
+  onNavigateGuarded: (targetPath: string) => void;
+}) {
+  return (
+    <>
+      {nodes.map((child) => {
+        if (child.type === 1) {
+          return (
+            <DropdownMenuSub key={child.code}>
+              <DropdownMenuSubTrigger>
+                <MenuIcon name={child.icon} className="size-4" />
+                <span>{child.title}</span>
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="min-w-44">
+                <CollapsedMenuDropdownItems
+                  nodes={child.children}
+                  pathname={pathname}
+                  onNavigateGuarded={onNavigateGuarded}
+                />
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+          );
+        }
+
+        const targetPath = resolveSafeMenuPath(child.routePath);
+        const isCurrent = normalizeRoutePath(pathname) === normalizeRoutePath(targetPath);
+        return (
+          <DropdownMenuItem
+            key={child.code}
+            onClick={() => onNavigateGuarded(targetPath)}
+            className={isCurrent ? 'bg-accent font-medium text-accent-foreground' : undefined}
+          >
+            <MenuIcon name={child.icon} className="size-4" />
+            <span>{child.title}</span>
+          </DropdownMenuItem>
+        );
+      })}
+    </>
+  );
+}
+
 function DynamicTopLevelMenuNode({
   node,
   pathname,
+  onGuardedLinkClick,
+  onNavigateGuarded,
 }: {
   node: AuthMenuNode;
   pathname: string;
+  onGuardedLinkClick?: (event: React.MouseEvent<HTMLElement>, targetPath: string) => void;
+  onNavigateGuarded: (targetPath: string) => void;
 }) {
+  const { state, isMobile } = useSidebar();
+  const isIconCollapsed = state === 'collapsed' && !isMobile;
+
   if (node.type === 1) {
     const isActiveBranch = containsActivePath(node, pathname);
+
+    // 桌面侧边栏收起为图标模式时，目录节点改为右侧悬浮 DropdownMenu（同时支持鼠标悬停与点击），
+    // 移除同侧 Tooltip 防止与右侧悬浮菜单重叠，保证子级与多级目录始终顺畅查看与打开
+    if (isIconCollapsed) {
+      return (
+        <SidebarMenuItem>
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger
+              openOnHover
+              delay={80}
+              closeDelay={150}
+              render={<SidebarMenuButton isActive={isActiveBranch} aria-label={node.title} />}
+            >
+              <MenuIcon name={node.icon} />
+              <span>{node.title}</span>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="right" align="start" sideOffset={8} className="min-w-48">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>{node.title}</DropdownMenuLabel>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+              <CollapsedMenuDropdownItems
+                nodes={node.children}
+                pathname={pathname}
+                onNavigateGuarded={onNavigateGuarded}
+              />
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </SidebarMenuItem>
+      );
+    }
+
     return (
-      <Collapsible defaultOpen={isActiveBranch} className="group/collapsible">
+      <DynamicMenuCollapsible isActiveBranch={isActiveBranch} pathname={pathname} className="group/collapsible">
         <SidebarMenuItem>
           <CollapsibleTrigger
             render={<SidebarMenuButton tooltip={node.title} />}
@@ -186,12 +329,17 @@ function DynamicTopLevelMenuNode({
           <CollapsibleContent>
             <SidebarMenuSub>
               {node.children.map((child) => (
-                <DynamicMenuSubBranch key={child.code} node={child} pathname={pathname} />
+                <DynamicMenuSubBranch
+                  key={child.code}
+                  node={child}
+                  pathname={pathname}
+                  onGuardedLinkClick={onGuardedLinkClick}
+                />
               ))}
             </SidebarMenuSub>
           </CollapsibleContent>
         </SidebarMenuItem>
-      </Collapsible>
+      </DynamicMenuCollapsible>
     );
   }
 
@@ -199,9 +347,14 @@ function DynamicTopLevelMenuNode({
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
-        isActive={pathname === targetPath}
+        isActive={normalizeRoutePath(pathname) === normalizeRoutePath(targetPath)}
         tooltip={node.title}
-        render={<Link to={targetPath} />}
+        render={
+          <Link
+            to={targetPath}
+            onClick={(event) => onGuardedLinkClick?.(event, targetPath)}
+          />
+        }
       >
         <MenuIcon name={node.icon} />
         <span>{node.title}</span>
@@ -221,19 +374,40 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
   const { resolvedTheme, setTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
+  const tabsCtx = useTabsOptional();
   const [openActionKey, setOpenActionKey] = useState<string | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
+  const normalizedPathname = normalizeRoutePath(location.pathname);
   const hasDynamicMenus = user?.menus !== undefined;
   const dynamicMenus = user?.menus ?? [];
   const staticMenus = hasDynamicMenus ? [] : registry.getAccessibleMenus(hasPermission);
 
-  const breadcrumbTrail: readonly string[] = hasDynamicMenus
-    ? findMenuBreadcrumbTrail(dynamicMenus, location.pathname)
-    : (() => {
-        const matched = staticMenus.find((item) => item.path === location.pathname);
-        return matched ? [matched.label] : [];
-      })();
+  const breadcrumbTrail: readonly string[] = (() => {
+    if (hasDynamicMenus) {
+      const dynamicTrail = findMenuBreadcrumbTrail(dynamicMenus, normalizedPathname);
+      if (dynamicTrail.length > 0) {
+        return dynamicTrail;
+      }
+      if (normalizedPathname !== '/' && tabsCtx && tabsCtx.activeMeta.kind === 'protected') {
+        return [tabsCtx.activeMeta.title];
+      }
+      return [];
+    }
+    const matched = staticMenus.find(
+      (item) => normalizeRoutePath(item.path) === normalizedPathname
+    );
+    return matched ? [matched.label] : [];
+  })();
+
+  const guardedLinkClick = tabsCtx?.handleGuardedLinkClick;
+  const handleNavigateGuarded = (targetPath: string) => {
+    if (tabsCtx) {
+      tabsCtx.navigateGuarded(targetPath);
+    } else {
+      void navigate(targetPath);
+    }
+  };
 
   const displayName = user
     ? user.nickname && user.nickname !== ''
@@ -260,7 +434,10 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
         <SidebarHeader>
           <SidebarMenu>
             <SidebarMenuItem>
-              <SidebarMenuButton size="lg" render={<Link to="/" />}>
+              <SidebarMenuButton
+                size="lg"
+                render={<Link to="/" onClick={(event) => guardedLinkClick?.(event, '/')} />}
+              >
                 <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
                   <Shield className="size-4" aria-hidden="true" />
                 </div>
@@ -283,9 +460,9 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
               <SidebarMenu aria-label="主导航">
                 <SidebarMenuItem>
                   <SidebarMenuButton
-                    isActive={location.pathname === '/'}
+                    isActive={normalizedPathname === '/'}
                     tooltip="控制台"
-                    render={<Link to="/" />}
+                    render={<Link to="/" onClick={(event) => guardedLinkClick?.(event, '/')} />}
                   >
                     <LayoutDashboard aria-hidden="true" />
                     <span>控制台</span>
@@ -297,15 +474,22 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                       <DynamicTopLevelMenuNode
                         key={node.code}
                         node={node}
-                        pathname={location.pathname}
+                        pathname={normalizedPathname}
+                        onGuardedLinkClick={guardedLinkClick}
+                        onNavigateGuarded={handleNavigateGuarded}
                       />
                     ))
                   : staticMenus.map((item) => (
                       <SidebarMenuItem key={item.key}>
                         <SidebarMenuButton
-                          isActive={location.pathname === item.path}
+                          isActive={normalizedPathname === normalizeRoutePath(item.path)}
                           tooltip={item.label}
-                          render={<Link to={item.path} />}
+                          render={
+                            <Link
+                              to={item.path}
+                              onClick={(event) => guardedLinkClick?.(event, item.path)}
+                            />
+                          }
                         >
                           <FolderKanban aria-hidden="true" />
                           <span>{item.label}</span>
@@ -411,7 +595,7 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
         <SidebarRail />
       </Sidebar>
 
-      <SidebarInset>
+      <SidebarInset className="h-svh overflow-hidden">
         <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-4">
           <div className="flex items-center gap-2">
             <SidebarTrigger className="-ml-1" aria-label="切换侧边栏" />
@@ -421,7 +605,11 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                 {breadcrumbTrail.length > 0 ? (
                   <>
                     <BreadcrumbItem className="hidden md:block">
-                      <BreadcrumbLink render={<Link to="/" />}>控制台</BreadcrumbLink>
+                      <BreadcrumbLink
+                        render={<Link to="/" onClick={(event) => guardedLinkClick?.(event, '/')} />}
+                      >
+                        控制台
+                      </BreadcrumbLink>
                     </BreadcrumbItem>
                     {breadcrumbTrail.map((crumb, idx) => {
                       const isLast = idx === breadcrumbTrail.length - 1;
@@ -477,7 +665,13 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
           </DropdownMenu>
         </header>
 
-        <main className="flex-1 p-6">
+        <TabsBar />
+
+        <main
+          ref={tabsCtx?.bindScrollContainer}
+          data-slot="admin-main-scroll"
+          className="flex-1 overflow-y-auto px-6 pt-3 pb-6"
+        >
           <Outlet />
         </main>
       </SidebarInset>

@@ -14,16 +14,22 @@ export const opsPermissions: readonly string[] = [
 export const opsRoutes: readonly AppRouteDefinition[] = [
   {
     path: '/ops/login-logs',
+    title: '登录日志',
+    icon: 'KeyRound',
     permission: 'ops:login-log:list',
     element: <LoginLogsPage />,
   },
   {
     path: '/ops/operation-logs',
+    title: '操作日志',
+    icon: 'ClipboardList',
     permission: 'ops:operation-log:list',
     element: <OperationLogsPage />,
   },
   {
     path: '/ops/server',
+    title: '服务监控',
+    icon: 'Database',
     permission: 'ops:server:view',
     element: <ServerMonitorPage />,
   },

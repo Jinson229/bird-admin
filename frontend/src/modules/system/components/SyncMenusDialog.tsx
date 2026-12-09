@@ -3,6 +3,7 @@ import { AlertCircle } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { ApiError } from '@/common/http/errors';
+import { useSubmitLock } from '@/common/navigation/TabsProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -44,6 +45,7 @@ export function SyncMenusDialog({ open, onOpenChange, onSynced }: SyncMenusDialo
   });
 
   const isPending = syncMutation.isPending;
+  useSubmitLock(isPending, 'sync-menus');
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen && isPending) {
