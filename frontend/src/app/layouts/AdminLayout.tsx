@@ -6,11 +6,12 @@ import {
   LayoutDashboard,
   LogOut,
   Moon,
+  Search,
   Shield,
   Sun,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth, type AuthMenuNode } from '@/common/auth/AuthProvider';
 import { MenuIcon } from '@/common/components/MenuIcon';
@@ -18,6 +19,16 @@ import { normalizeRoutePath } from '@/common/module/registry';
 import type { ModuleRegistry } from '@/common/module/types';
 import { TabsBar } from '@/common/navigation/TabsBar';
 import { useTabsOptional } from '@/common/navigation/TabsProvider';
+import {
+  GlobalSearchDialog,
+  hasOpenExternalModalDialog,
+  isApplePlatform,
+} from '@/common/search/GlobalSearchDialog';
+import {
+  buildMenuSearchItems,
+  canAccessRegisteredMenuPath,
+  createMenuSearchProvider,
+} from '@/common/search/menuSearch';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import {
@@ -370,18 +381,101 @@ function DynamicTopLevelMenuNode({
  * - 侧边栏底部 NavUser DropdownMenu 承载部门归属展示、模块注册表聚合账号操作与退出登录。
  */
 export function AdminLayout({ registry }: AdminLayoutProps) {
-  const { hasPermission, user, logout } = useAuth();
+  const { hasPermission, user, logout, sessionEpoch } = useAuth();
   const { resolvedTheme, setTheme } = useTheme();
   const location = useLocation();
   const navigate = useNavigate();
   const tabsCtx = useTabsOptional();
   const [openActionKey, setOpenActionKey] = useState<string | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [searchDialogState, setSearchDialogState] = useState<{ epoch: number; open: boolean }>({
+    epoch: sessionEpoch,
+    open: false,
+  });
+
+  const isSearchOpen = searchDialogState.epoch === sessionEpoch && searchDialogState.open;
+  const setSearchOpen = useCallback(
+    (nextOpen: boolean) => {
+      setSearchDialogState({ epoch: sessionEpoch, open: nextOpen });
+    },
+    [sessionEpoch]
+  );
 
   const normalizedPathname = normalizeRoutePath(location.pathname);
   const hasDynamicMenus = user?.menus !== undefined;
-  const dynamicMenus = user?.menus ?? [];
-  const staticMenus = hasDynamicMenus ? [] : registry.getAccessibleMenus(hasPermission);
+  const dynamicMenus = useMemo(() => user?.menus ?? [], [user?.menus]);
+  const staticMenus = useMemo(
+    () => (hasDynamicMenus ? [] : registry.getAccessibleMenus(hasPermission)),
+    [hasDynamicMenus, registry, hasPermission]
+  );
+
+  // 实时构建与侧边栏同源且经过路由注册与权限双重校验的菜单搜索源
+  const menuSearchItems = useMemo(
+    () =>
+      buildMenuSearchItems({
+        userMenus: user?.menus,
+        staticMenus,
+        routes: registry.routes,
+        hasPermission,
+      }),
+    [user?.menus, staticMenus, registry.routes, hasPermission]
+  );
+
+  const accessibleSearchPaths = useMemo(
+    () => new Set(menuSearchItems.map((item) => item.path)),
+    [menuSearchItems]
+  );
+
+  const searchProviders = useMemo(
+    () => [createMenuSearchProvider(menuSearchItems)],
+    [menuSearchItems]
+  );
+
+  const canSelectSearchPath = useCallback(
+    (path: string) =>
+      accessibleSearchPaths.has(normalizeRoutePath(path)) &&
+      canAccessRegisteredMenuPath({
+        path,
+        routes: registry.routes,
+        hasPermission,
+      }),
+    [accessibleSearchPaths, registry.routes, hasPermission]
+  );
+
+  const shortcutHint = useMemo(() => (isApplePlatform() ? '⌘K' : 'Ctrl K'), []);
+
+  // 全局 Ctrl+K / ⌘+K 快捷键监听：仅在后台壳层挂载时生效，防输入法组合态与已有模态弹窗叠加
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.isComposing || event.repeat) {
+        return;
+      }
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) {
+        return;
+      }
+      if (event.key.toLowerCase() !== 'k') {
+        return;
+      }
+
+      if (isSearchOpen) {
+        event.preventDefault();
+        setSearchOpen(false);
+        return;
+      }
+
+      if (hasOpenExternalModalDialog()) {
+        return;
+      }
+
+      event.preventDefault();
+      setSearchOpen(true);
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isSearchOpen, setSearchOpen]);
 
   const breadcrumbTrail: readonly string[] = (() => {
     if (hasDynamicMenus) {
@@ -401,13 +495,16 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
   })();
 
   const guardedLinkClick = tabsCtx?.handleGuardedLinkClick;
-  const handleNavigateGuarded = (targetPath: string) => {
-    if (tabsCtx) {
-      tabsCtx.navigateGuarded(targetPath);
-    } else {
+  const handleNavigateGuarded = useCallback(
+    (targetPath: string): boolean => {
+      if (tabsCtx) {
+        return tabsCtx.navigateGuarded(targetPath);
+      }
       void navigate(targetPath);
-    }
-  };
+      return true;
+    },
+    [tabsCtx, navigate]
+  );
 
   const displayName = user
     ? user.nickname && user.nickname !== ''
@@ -597,7 +694,7 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
 
       <SidebarInset className="h-svh overflow-hidden">
         <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-4">
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
             <SidebarTrigger className="-ml-1" aria-label="切换侧边栏" />
             <Separator orientation="vertical" className="mr-2 data-vertical:h-4" />
             <Breadcrumb>
@@ -636,33 +733,52 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
             </Breadcrumb>
           </div>
 
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={
-                <Button type="button" variant="ghost" size="icon" aria-label="切换主题" />
-              }
+          <div className="flex shrink-0 items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label="搜索菜单"
+              onClick={() => setSearchOpen(true)}
+              className="h-8 gap-2 px-2 text-muted-foreground hover:text-foreground sm:w-52 sm:justify-between sm:px-2.5"
             >
-              {resolvedTheme === 'dark' ? (
-                <Sun className="size-4" aria-hidden="true" />
-              ) : (
-                <Moon className="size-4" aria-hidden="true" />
-              )}
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => setTheme('light')}>
-                <Sun aria-hidden="true" />
-                <span>浅色</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setTheme('dark')}>
-                <Moon aria-hidden="true" />
-                <span>深色</span>
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => setTheme('system')}>
-                <Laptop aria-hidden="true" />
-                <span>跟随系统</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+              <span className="inline-flex items-center gap-2">
+                <Search className="size-4 shrink-0" aria-hidden="true" />
+                <span className="hidden text-xs sm:inline">搜索菜单...</span>
+              </span>
+              <kbd className="hidden rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground sm:inline-block">
+                {shortcutHint}
+              </kbd>
+            </Button>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button type="button" variant="ghost" size="icon" aria-label="切换主题" />
+                }
+              >
+                {resolvedTheme === 'dark' ? (
+                  <Sun className="size-4" aria-hidden="true" />
+                ) : (
+                  <Moon className="size-4" aria-hidden="true" />
+                )}
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => setTheme('light')}>
+                  <Sun aria-hidden="true" />
+                  <span>浅色</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setTheme('dark')}>
+                  <Moon aria-hidden="true" />
+                  <span>深色</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setTheme('system')}>
+                  <Laptop aria-hidden="true" />
+                  <span>跟随系统</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </header>
 
         <TabsBar />
@@ -675,6 +791,15 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
           <Outlet />
         </main>
       </SidebarInset>
+
+      <GlobalSearchDialog
+        open={isSearchOpen}
+        sessionEpoch={sessionEpoch}
+        providers={searchProviders}
+        onOpenChange={setSearchOpen}
+        canSelectPath={canSelectSearchPath}
+        onSelectPath={handleNavigateGuarded}
+      />
 
       {registry.accountActions.map((action) => (
         <div key={action.key}>
