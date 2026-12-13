@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useAuthOptional } from '@/common/auth/AuthProvider';
 import { notify } from '@/common/feedback/notify';
 import { ApiError } from '@/common/http/errors';
 import { useSubmitLock } from '@/common/navigation/TabsProvider';
@@ -48,8 +49,17 @@ export function ConfirmActionDialog({
   onOpenChange,
   onConfirm,
 }: ConfirmActionDialogProps) {
+  const auth = useAuthOptional();
   const queryClient = useQueryClient();
   const [actionError, setActionError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const confirmMutation = useMutation({
     mutationKey,
@@ -73,15 +83,24 @@ export function ConfirmActionDialog({
     if (isPending || queryClient.isMutating({ mutationKey }) > 0) {
       return;
     }
+    const startEpoch = auth?.getSessionEpoch() ?? 0;
+    const isStale = () => !mountedRef.current || (auth?.getSessionEpoch() ?? 0) !== startEpoch;
+
     setActionError(null);
     try {
       await confirmMutation.mutateAsync();
+      if (isStale()) {
+        return;
+      }
       setActionError(null);
       if (successMessage) {
         notify.success(successMessage);
       }
       onOpenChange(false);
     } catch (err: unknown) {
+      if (isStale()) {
+        return;
+      }
       if (err instanceof ApiError) {
         setActionError(err.message || '操作失败，请重试。');
         return;

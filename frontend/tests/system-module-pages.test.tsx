@@ -134,7 +134,7 @@ describe('System module LoginPage and ChangePasswordDialog', () => {
     expect(window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBe('super-token-123');
   });
 
-  it('opens ChangePasswordDialog from account dropdown menu, maps 422 errors, and clears session + cache on success', async () => {
+  it('navigates to ProfilePage from account dropdown menu, maps password 422 errors, and clears session + cache on success', async () => {
     const user = userEvent.setup();
     const registry = createModuleRegistry(appModules);
     const queryClient = new QueryClient();
@@ -143,6 +143,41 @@ describe('System module LoginPage and ChangePasswordDialog', () => {
     let pwdCalls = 0;
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/api/v1/auth/profile')) {
+        return Promise.resolve(
+          jsonResponse({
+            code: 0,
+            msg: 'ok',
+            data: {
+              id: 1,
+              username: 'admin',
+              nickname: '总管理员',
+              email: 'admin@example.com',
+              phone: '13800138000',
+              remark: '系统负责人',
+              dept_id: null,
+              dept_name: null,
+              status: 1,
+              is_super_admin: true,
+              roles: [],
+              data_scope: { all: true, self_only: false, dept_ids: [] },
+              last_login_at: '2026-12-13T10:00:00+08:00',
+              last_login_ip: '127.0.0.1',
+              created_at: '2026-12-01T08:00:00+08:00',
+              updated_at: '2026-12-13T10:00:00+08:00',
+            },
+          })
+        );
+      }
+      if (url.endsWith('/api/v1/auth/sessions')) {
+        return Promise.resolve(
+          jsonResponse({
+            code: 0,
+            msg: 'ok',
+            data: { items: [] },
+          })
+        );
+      }
       if (url.endsWith('/api/v1/auth/password')) {
         pwdCalls += 1;
         if (pwdCalls === 1) {
@@ -178,13 +213,14 @@ describe('System module LoginPage and ChangePasswordDialog', () => {
     );
 
     await user.click(screen.getByRole('button', { name: '账号菜单' }));
-    await user.click(await screen.findByRole('menuitem', { name: '修改密码' }));
-    expect(await screen.findByText('修改个人密码')).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: '修改密码' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('menuitem', { name: '个人中心' }));
+    expect(await screen.findByRole('heading', { name: '个人中心' })).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText('当前密码'), 'WrongOld#1');
+    await user.type(await screen.findByLabelText('当前密码'), 'WrongOld#1');
     await user.type(screen.getByLabelText('新密码'), 'NewStrong#2026');
     await user.type(screen.getByLabelText('确认新密码'), 'NewStrong#2026');
-    await user.click(screen.getByRole('button', { name: '确认修改' }));
+    await user.click(screen.getByRole('button', { name: '确认修改密码' }));
 
     // 首次返回 422 字段回填
     expect(await screen.findByText('原密码不正确')).toBeInTheDocument();
@@ -192,7 +228,7 @@ describe('System module LoginPage and ChangePasswordDialog', () => {
     // 修正后再次提交成功，清理会话与查询缓存并跳登录页
     await user.clear(screen.getByLabelText('当前密码'));
     await user.type(screen.getByLabelText('当前密码'), 'CorrectOld#1');
-    await user.click(screen.getByRole('button', { name: '确认修改' }));
+    await user.click(screen.getByRole('button', { name: '确认修改密码' }));
 
     expect(await screen.findByText('bird-admin 管理后台登录')).toBeInTheDocument();
     expect(queryClient.getQueryData(['system', 'users'])).toBeUndefined();

@@ -28,13 +28,30 @@ export interface AccountActionDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-/** 顶栏账号菜单扩展操作项（如修改个人密码），由业务模块注册、布局壳层统一消费，避免 app 直引业务模块。 */
-export interface AccountActionDefinition {
+/** 账号菜单路由跳转型操作项（点击时走受提交锁保护的站内导航）。 */
+export interface AccountLinkActionDefinition {
   key: string;
   label: string;
+  icon?: string;
   order?: number;
+  to: string;
+  renderDialog?: never;
+}
+
+/** 账号菜单弹窗型操作项（点击时打开模块自带弹窗）。 */
+export interface AccountDialogActionDefinition {
+  key: string;
+  label: string;
+  icon?: string;
+  order?: number;
+  to?: never;
   renderDialog: (props: AccountActionDialogProps) => ReactNode;
 }
+
+/** 账号菜单扩展操作项（路由跳转或弹窗），由业务模块注册、布局壳层统一消费，避免 app 直引业务模块。 */
+export type AccountActionDefinition =
+  | AccountLinkActionDefinition
+  | AccountDialogActionDefinition;
 
 export interface ModuleDefinition {
   name: string;

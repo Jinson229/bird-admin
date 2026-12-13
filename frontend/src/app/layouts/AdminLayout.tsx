@@ -497,15 +497,18 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
       if (dynamicTrail.length > 0) {
         return dynamicTrail;
       }
-      if (normalizedPathname !== '/' && tabsCtx && tabsCtx.activeMeta.kind === 'protected') {
-        return [tabsCtx.activeMeta.title];
+    } else {
+      const matched = staticMenus.find(
+        (item) => normalizeRoutePath(item.path) === normalizedPathname
+      );
+      if (matched) {
+        return [matched.label];
       }
-      return [];
     }
-    const matched = staticMenus.find(
-      (item) => normalizeRoutePath(item.path) === normalizedPathname
-    );
-    return matched ? [matched.label] : [];
+    if (normalizedPathname !== '/' && tabsCtx && tabsCtx.activeMeta.kind === 'protected') {
+      return [tabsCtx.activeMeta.title];
+    }
+    return [];
   })();
 
   const guardedLinkClick = tabsCtx?.handleGuardedLinkClick;
@@ -692,9 +695,18 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                           {registry.accountActions.map((action) => (
                             <DropdownMenuItem
                               key={action.key}
-                              onClick={() => setOpenActionKey(action.key)}
+                              onClick={() => {
+                                if ('to' in action && typeof action.to === 'string') {
+                                  handleNavigateGuarded(action.to);
+                                  return;
+                                }
+                                setOpenActionKey(action.key);
+                              }}
                             >
-                              {action.label}
+                              {action.icon ? (
+                                <MenuIcon name={action.icon} className="size-4" />
+                              ) : null}
+                              <span>{action.label}</span>
                             </DropdownMenuItem>
                           ))}
                         </DropdownMenuGroup>
@@ -856,16 +868,18 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
         onSelectPath={handleNavigateGuarded}
       />
 
-      {registry.accountActions.map((action) => (
-        <div key={action.key}>
-          {action.renderDialog({
-            open: openActionKey === action.key,
-            onOpenChange: (nextOpen) => {
-              setOpenActionKey(nextOpen ? action.key : null);
-            },
-          })}
-        </div>
-      ))}
+      {registry.accountActions.map((action) =>
+        action.renderDialog ? (
+          <div key={action.key}>
+            {action.renderDialog({
+              open: openActionKey === action.key,
+              onOpenChange: (nextOpen) => {
+                setOpenActionKey(nextOpen ? action.key : null);
+              },
+            })}
+          </div>
+        ) : null
+      )}
     </SidebarProvider>
   );
 }

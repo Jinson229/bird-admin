@@ -28,6 +28,26 @@ Route::put('/api/v1/auth/password', [AuthController::class, 'changePassword'])
     ->name('system.auth.password')
     ->setParams(['auth_only' => true]);
 
+Route::get('/api/v1/auth/profile', [AuthController::class, 'profile'])
+    ->name('system.auth.profile.show')
+    ->setParams(['auth_only' => true]);
+
+Route::put('/api/v1/auth/profile', [AuthController::class, 'updateProfile'])
+    ->name('system.auth.profile.update')
+    ->setParams(['auth_only' => true]);
+
+Route::get('/api/v1/auth/sessions', [AuthController::class, 'sessions'])
+    ->name('system.auth.sessions.index')
+    ->setParams(['auth_only' => true]);
+
+Route::post('/api/v1/auth/sessions/revoke-others', [AuthController::class, 'revokeOtherSessions'])
+    ->name('system.auth.sessions.revoke-others')
+    ->setParams(['auth_only' => true]);
+
+Route::delete('/api/v1/auth/sessions/{sessionId:[0-9a-f]{32}}', [AuthController::class, 'revokeSession'])
+    ->name('system.auth.sessions.revoke')
+    ->setParams(['auth_only' => true]);
+
 // 管理员账号管理接口（路径 ID 由 FastRoute 正则约束为正整数）
 Route::get('/api/v1/system/users', [UserController::class, 'index'])
     ->name('system.users.index')

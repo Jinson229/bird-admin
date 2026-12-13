@@ -160,6 +160,19 @@ final class UserTable extends BaseTable
         self::UPDATED_AT,
     ];
 
+    /**
+     * 个人中心自助修改白名单：严禁纳入 username、password_hash、dept_id、status、is_super_admin 与 session_version。
+     *
+     * @var list<string>
+     */
+    public const array PROFILE_WRITABLE_COLUMNS = [
+        self::NICKNAME,
+        self::EMAIL,
+        self::PHONE,
+        self::REMARK,
+        self::UPDATED_AT,
+    ];
+
     /** @var list<string> */
     public const array SORTABLE_COLUMNS = [
         self::ID,
@@ -454,6 +467,46 @@ final class UserTable extends BaseTable
                 self::UPDATED_AT => $updatedAt,
             ]
         );
+    }
+
+    /**
+     * 仅按 PROFILE_WRITABLE_COLUMNS 白名单更新启用态管理员的个人基础资料，绝不触碰权限/状态/会话版本列。
+     *
+     * @param array<string, mixed> $data
+     */
+    public static function updateProfile(int $id, array $data): int
+    {
+        $allowed = array_flip(self::PROFILE_WRITABLE_COLUMNS);
+        $filtered = [];
+        foreach ($data as $column => $value) {
+            if (isset($allowed[$column])) {
+                $filtered[$column] = $value;
+            }
+        }
+
+        if ($filtered === []) {
+            return 0;
+        }
+
+        $affected = self::updateTrustedWhere(
+            [
+                self::ID => $id,
+                self::STATUS => UserStatus::ENABLED->value,
+            ],
+            $filtered
+        );
+
+        if ($affected > 0) {
+            return $affected;
+        }
+
+        // MySQL 同秒同值更新返回 0 时复核账号是否仍存在且启用
+        $stillMatches = self::query([self::ID])
+            ->where(self::ID, $id)
+            ->where(self::STATUS, UserStatus::ENABLED->value)
+            ->exists();
+
+        return $stillMatches ? 1 : 0;
     }
 
     /**

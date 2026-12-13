@@ -14,6 +14,7 @@ import {
   Settings,
   Shield,
   SlidersHorizontal,
+  User,
   Users,
 } from 'lucide-react';
 
@@ -33,6 +34,8 @@ export function MenuIcon({ name, className }: MenuIconProps) {
       return <Settings className={className} aria-hidden="true" />;
     case 'Users':
       return <Users className={className} aria-hidden="true" />;
+    case 'User':
+      return <User className={className} aria-hidden="true" />;
     case 'Building2':
       return <Building2 className={className} aria-hidden="true" />;
     case 'Menu':

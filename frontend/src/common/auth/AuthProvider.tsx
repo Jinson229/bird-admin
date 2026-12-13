@@ -166,6 +166,8 @@ export interface AuthContextValue {
   isAuthenticated: boolean;
   /** 认证会话世代（每次退出、401 清理或切换账号递增），用于标签与页面状态严格隔离旧会话写回。 */
   sessionEpoch: number;
+  /** 同步读取当前权威会话世代，供跨 await 异步写回调在执行副作用前实时校验会话是否已失效。 */
+  getSessionEpoch: () => number;
   hydrateError: HydrateErrorInfo | null;
   hasPermission: (code?: string) => boolean;
   setSession: (token: string, user: AuthUser) => void;
@@ -547,6 +549,8 @@ export function AuthProvider(props: AuthProviderProps) {
     [user]
   );
 
+  const getSessionEpoch = useCallback((): number => sessionEpochRef.current, []);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       status,
@@ -554,6 +558,7 @@ export function AuthProvider(props: AuthProviderProps) {
       user,
       isAuthenticated: status === 'authenticated' && Boolean(token && user),
       sessionEpoch,
+      getSessionEpoch,
       hydrateError,
       hasPermission,
       setSession,
@@ -567,6 +572,7 @@ export function AuthProvider(props: AuthProviderProps) {
       token,
       user,
       sessionEpoch,
+      getSessionEpoch,
       hydrateError,
       hasPermission,
       setSession,

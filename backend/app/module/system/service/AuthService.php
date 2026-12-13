@@ -8,6 +8,7 @@ use app\common\auth\AuthContext;
 use app\common\database\TransactionManager;
 use app\common\event\EventBus;
 use app\common\exception\AuthException;
+use app\common\exception\NotFoundException;
 use app\common\exception\TooManyRequestsException;
 use app\common\exception\ValidationException;
 use app\common\http\JsonSerializer;
@@ -17,6 +18,8 @@ use app\module\system\event\AdminLoggedOutEvent;
 use app\module\system\event\AdminLoginFailedEvent;
 use app\module\system\event\AdminLoginSucceededEvent;
 use app\module\system\table\DeptTable;
+use app\module\system\table\RoleTable;
+use app\module\system\table\UserRoleTable;
 use app\module\system\table\UserTable;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -31,6 +34,8 @@ use Webman\Config;
  * 单端登出、行锁保护的个人改密强一致全量吊销以及非阻断认证事件派发。
  *
  * @phpstan-import-type NormalizedDataScope from RbacResolver
+ * @phpstan-import-type RoleSummaryRow from RoleTable
+ * @phpstan-import-type ActiveSessionItem from RedisSessionStore
  * @phpstan-type AuthUserPayload array{
  *     id: int,
  *     username: string,
@@ -45,6 +50,24 @@ use Webman\Config;
  *     data_scope: NormalizedDataScope,
  *     menus: list<array<string, mixed>>,
  *     last_login_at: string|null
+ * }
+ * @phpstan-type ProfilePayload array{
+ *     id: int,
+ *     username: string,
+ *     nickname: string,
+ *     email: string|null,
+ *     phone: string|null,
+ *     remark: string,
+ *     dept_id: int|null,
+ *     dept_name: string|null,
+ *     status: int,
+ *     is_super_admin: bool,
+ *     roles: list<RoleSummaryRow>,
+ *     data_scope: NormalizedDataScope,
+ *     last_login_at: string|null,
+ *     last_login_ip: string|null,
+ *     created_at: string|null,
+ *     updated_at: string|null
  * }
  */
 final class AuthService
@@ -292,6 +315,194 @@ final class AuthService
     }
 
     /**
+     * 获取当前登录管理员的完整脱敏个人资料与归属概览（含启用态角色、数据范围、自我简介与最近登录 IP）。
+     *
+     * @return ProfilePayload
+     */
+    public function profile(AuthContext $authContext): array
+    {
+        $userId = (int) $authContext->userId();
+        $store = null;
+        $expectedVersion = null;
+        if ($authContext->tokenHash() !== null) {
+            $store = $this->resolveSessionStore();
+            $token = $store->getTokenPayload($authContext->tokenHash());
+            if ($token === null || $token['user_id'] !== $userId) {
+                throw new AuthException('Invalid or expired access token');
+            }
+            $expectedVersion = $token['session_version'];
+        }
+
+        return $this->resolveRbacResolver()->withStableUserContext(
+            $userId,
+            function (array $row, array $context) use ($userId): array {
+                $normalized = UserTable::normalizeRow($row);
+                $deptName = null;
+                if ($normalized['dept_id'] !== null) {
+                    $deptNames = DeptTable::findNamesByIds([$normalized['dept_id']]);
+                    $deptName = $deptNames[$normalized['dept_id']] ?? null;
+                }
+
+                $enabledRoles = [];
+                $roleIds = UserRoleTable::findRoleIdsByUserId($userId);
+                if ($roleIds !== []) {
+                    $summaries = RoleTable::findSummariesByIds($roleIds);
+                    foreach ($summaries as $summary) {
+                        if ($summary['status'] === UserStatus::ENABLED->value) {
+                            $enabledRoles[] = $summary;
+                        }
+                    }
+                }
+
+                $dataScope = RbacResolver::normalizeDataScope(
+                    $context['data_scope'],
+                    $normalized['is_super_admin']
+                );
+
+                return [
+                    'id' => $normalized['id'],
+                    'username' => $normalized['username'],
+                    'nickname' => $normalized['nickname'],
+                    'email' => $normalized['email'],
+                    'phone' => $normalized['phone'],
+                    'remark' => $normalized['remark'],
+                    'dept_id' => $normalized['dept_id'],
+                    'dept_name' => $deptName,
+                    'status' => $normalized['status'],
+                    'is_super_admin' => $normalized['is_super_admin'],
+                    'roles' => $enabledRoles,
+                    'data_scope' => $dataScope,
+                    'last_login_at' => $normalized['last_login_at'],
+                    'last_login_ip' => $normalized['last_login_ip'],
+                    'created_at' => $normalized['created_at'],
+                    'updated_at' => $normalized['updated_at'],
+                ];
+            },
+            $store,
+            $expectedVersion
+        );
+    }
+
+    /**
+     * 在排他行锁事务内自助更新当前登录管理员基础资料（仅写白名单，不递增 session_version）。
+     *
+     * @param array{
+     *     nickname: string,
+     *     has_email: bool,
+     *     email: string|null,
+     *     has_phone: bool,
+     *     phone: string|null,
+     *     has_remark: bool,
+     *     remark: string
+     * } $validated
+     * @return ProfilePayload
+     */
+    public function updateProfile(AuthContext $authContext, array $validated): array
+    {
+        $userId = (int) $authContext->userId();
+        $expectedVersion = null;
+        if ($authContext->tokenHash() !== null) {
+            $token = $this->resolveSessionStore()->getTokenPayload($authContext->tokenHash());
+            if ($token === null || $token['user_id'] !== $userId) {
+                throw new AuthException('Invalid or expired access token');
+            }
+            $expectedVersion = $token['session_version'];
+        }
+
+        $nowDb = $this->nowDateTime()->format('Y-m-d H:i:s');
+        $updateData = [
+            UserTable::NICKNAME => $validated['nickname'],
+            UserTable::UPDATED_AT => $nowDb,
+        ];
+        if ($validated['has_email']) {
+            $updateData[UserTable::EMAIL] = $validated['email'];
+        }
+        if ($validated['has_phone']) {
+            $updateData[UserTable::PHONE] = $validated['phone'];
+        }
+        if ($validated['has_remark']) {
+            $updateData[UserTable::REMARK] = $validated['remark'];
+        }
+
+        TransactionManager::run(static function () use ($userId, $expectedVersion, $updateData): void {
+            $lockedRow = UserTable::findByIdForUpdate($userId);
+            if ($lockedRow === null) {
+                throw new AuthException('Account does not exist');
+            }
+
+            if ((int) ($lockedRow[UserTable::STATUS] ?? 0) !== UserStatus::ENABLED->value) {
+                throw new AuthException('Account is disabled');
+            }
+
+            if ($expectedVersion !== null && (int) ($lockedRow[UserTable::SESSION_VERSION] ?? 0) !== $expectedVersion) {
+                throw new AuthException('Session has been revoked');
+            }
+
+            $affected = UserTable::updateProfile($userId, $updateData);
+            if ($affected !== 1) {
+                throw new AuthException('Account state changed concurrently');
+            }
+        });
+
+        return $this->profile($authContext);
+    }
+
+    /**
+     * 查询当前账号所有仍在有效期内且会话版本匹配的在线设备列表。
+     *
+     * @return array{items: list<ActiveSessionItem>}
+     */
+    public function listSessions(AuthContext $authContext): array
+    {
+        $userId = (int) $authContext->userId();
+        $activeVersion = $this->resolveAuthoritativeSessionVersion($authContext);
+        $items = $this->resolveSessionStore()->listActiveSessions(
+            $userId,
+            $activeVersion,
+            $authContext->tokenHash()
+        );
+
+        return ['items' => $items];
+    }
+
+    /**
+     * 下线当前账号的其他单个在线设备；当前设备返 422，不存在或非本人会话返 404。
+     */
+    public function revokeSession(AuthContext $authContext, string $sessionId): void
+    {
+        $userId = (int) $authContext->userId();
+        $activeVersion = $this->resolveAuthoritativeSessionVersion($authContext);
+        $revoked = $this->resolveSessionStore()->revokeSessionById(
+            $userId,
+            $activeVersion,
+            $sessionId,
+            $authContext->tokenHash()
+        );
+
+        if (!$revoked) {
+            throw new NotFoundException('Online session not found');
+        }
+    }
+
+    /**
+     * 批量下线当前账号除当前设备外的全部在线会话并保留当前会话不变。
+     *
+     * @return array{revoked_count: int}
+     */
+    public function revokeOtherSessions(AuthContext $authContext): array
+    {
+        $userId = (int) $authContext->userId();
+        $activeVersion = $this->resolveAuthoritativeSessionVersion($authContext);
+        $revokedCount = $this->resolveSessionStore()->revokeOtherSessions(
+            $userId,
+            $activeVersion,
+            $authContext->tokenHash()
+        );
+
+        return ['revoked_count' => $revokedCount];
+    }
+
+    /**
      * 精准吊销当前请求所用单端令牌，并派发非阻断登出事件。
      */
     public function logout(AuthContext $authContext, string $clientIp, string $userAgent): void
@@ -473,6 +684,34 @@ final class AuthService
         $resolved = Container::get(RbacResolver::class);
 
         return $resolved instanceof RbacResolver ? $resolved : new RbacResolver();
+    }
+
+    private function resolveAuthoritativeSessionVersion(AuthContext $authContext): int
+    {
+        $userId = (int) $authContext->userId();
+        $expectedVersion = null;
+        if ($authContext->tokenHash() !== null) {
+            $token = $this->resolveSessionStore()->getTokenPayload($authContext->tokenHash());
+            if ($token === null || $token['user_id'] !== $userId) {
+                throw new AuthException('Invalid or expired access token');
+            }
+            $expectedVersion = $token['session_version'];
+        }
+
+        $row = UserTable::findForAuthContext($userId);
+        if ($row === null) {
+            throw new AuthException('Account does not exist');
+        }
+        if ((int) ($row[UserTable::STATUS] ?? 0) !== UserStatus::ENABLED->value) {
+            throw new AuthException('Account is disabled');
+        }
+
+        $activeVersion = (int) ($row[UserTable::SESSION_VERSION] ?? 1);
+        if ($expectedVersion !== null && $activeVersion !== $expectedVersion) {
+            throw new AuthException('Session has been revoked');
+        }
+
+        return $activeVersion;
     }
 
     private function isAuthoritativeVersionUnchanged(int $userId, int $expectedVersion): bool

@@ -11,6 +11,7 @@ use app\common\http\JsonResponder;
 use app\module\system\service\AuthService;
 use app\module\system\validator\ChangePasswordValidator;
 use app\module\system\validator\LoginValidator;
+use app\module\system\validator\ProfileValidator;
 use support\Container;
 use support\Response;
 use Webman\Http\Request;
@@ -84,6 +85,53 @@ final class AuthController
         );
 
         return JsonResponder::success(null, 'Password updated');
+    }
+
+    public function profile(Request $request): Response
+    {
+        $auth = self::requireAuthContext();
+        $data = $this->resolveService()->profile($auth);
+
+        return JsonResponder::success($data);
+    }
+
+    #[AuditLog('修改个人资料')]
+    public function updateProfile(Request $request): Response
+    {
+        $auth = self::requireAuthContext();
+        $post = $request->post();
+        /** @var array<string, mixed> $body */
+        $body = is_array($post) ? $post : [];
+        $validated = ProfileValidator::validateUpdate($body);
+        $data = $this->resolveService()->updateProfile($auth, $validated);
+
+        return JsonResponder::success($data, 'Profile updated');
+    }
+
+    public function sessions(Request $request): Response
+    {
+        $auth = self::requireAuthContext();
+        $data = $this->resolveService()->listSessions($auth);
+
+        return JsonResponder::success($data);
+    }
+
+    #[AuditLog('下线其他在线会话')]
+    public function revokeSession(Request $request, string $sessionId): Response
+    {
+        $auth = self::requireAuthContext();
+        $this->resolveService()->revokeSession($auth, strtolower(trim($sessionId)));
+
+        return JsonResponder::success(null, 'Session revoked');
+    }
+
+    #[AuditLog('下线其他全部会话')]
+    public function revokeOtherSessions(Request $request): Response
+    {
+        $auth = self::requireAuthContext();
+        $data = $this->resolveService()->revokeOtherSessions($auth);
+
+        return JsonResponder::success($data, 'Other sessions revoked');
     }
 
     private static function requireAuthContext(): AuthContext

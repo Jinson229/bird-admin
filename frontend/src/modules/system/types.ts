@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import type { AuthUser, BackendAuthUser } from '@/common/auth/AuthProvider';
+import type {
+  AuthUser,
+  BackendAuthDataScope,
+  BackendAuthUser,
+} from '@/common/auth/AuthProvider';
 
 /** 管理员关联的角色摘要（与后端 RoleSummaryRow 对齐）。 */
 export interface UserRoleSummary {
@@ -90,6 +94,51 @@ export interface ChangePasswordPayload {
   current_password: string;
   new_password: string;
   new_password_confirmation: string;
+}
+
+/** 个人中心完整脱敏资料载荷（对应 GET/PUT /api/v1/auth/profile）。 */
+export interface ProfileRecord {
+  id: number | string;
+  username: string;
+  nickname: string;
+  email: string | null;
+  phone: string | null;
+  remark: string;
+  dept_id: number | string | null;
+  dept_name: string | null;
+  status: number;
+  is_super_admin: boolean;
+  roles: readonly UserRoleSummary[];
+  data_scope: BackendAuthDataScope;
+  last_login_at: string | null;
+  last_login_ip: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface UpdateProfilePayload {
+  nickname: string;
+  email: string | null;
+  phone: string | null;
+  remark: string;
+}
+
+/** 当前账号活跃在线设备会话项（对应 GET /api/v1/auth/sessions）。 */
+export interface OnlineSessionRecord {
+  session_id: string;
+  is_current: boolean;
+  ip: string;
+  user_agent: string;
+  issued_at: string | null;
+  expires_at: string | null;
+}
+
+export interface OnlineSessionListResponse {
+  items: readonly OnlineSessionRecord[];
+}
+
+export interface RevokeOtherSessionsResult {
+  revoked_count: number;
 }
 
 /** 组织部门树节点（对应 GET /api/v1/system/depts）。 */
@@ -285,6 +334,24 @@ export const loginFormSchema = z.object({
   password: z.string().min(1, '请输入密码').max(128, '密码不能超过 128 个字符'),
 });
 export type LoginFormValues = z.infer<typeof loginFormSchema>;
+
+export const profileFormSchema = z.object({
+  nickname: z.string().trim().min(1, '请输入昵称').max(64, '昵称不能超过 64 个字符'),
+  email: z
+    .string()
+    .trim()
+    .refine((val) => val === '' || (val.length <= 128 && z.string().email().safeParse(val).success), {
+      message: '请输入有效邮箱地址（不超过 128 个字符）',
+    }),
+  phone: z
+    .string()
+    .trim()
+    .refine((val) => val === '' || PHONE_PATTERN.test(val), {
+      message: '联系电话需为 6-32 位数字、空格、+ 或 -',
+    }),
+  remark: z.string().trim().max(255, '自我简介不能超过 255 个字符'),
+});
+export type ProfileFormValues = z.infer<typeof profileFormSchema>;
 
 export const changePasswordSchema = z
   .object({

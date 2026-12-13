@@ -3,10 +3,10 @@ import type {
   AppRouteDefinition,
   MenuItemDefinition,
 } from '@/common/module/types';
-import { ChangePasswordDialog } from './components/ChangePasswordDialog';
 import { DeptsPage } from './pages/DeptsPage';
 import { LoginPage } from './pages/LoginPage';
 import { MenusPage } from './pages/MenusPage';
+import { ProfilePage } from './pages/ProfilePage';
 import { RolesPage } from './pages/RolesPage';
 import { UsersPage } from './pages/UsersPage';
 
@@ -74,6 +74,12 @@ export const systemRoutes: readonly AppRouteDefinition[] = [
     permission: 'system:menu:list',
     element: <MenusPage />,
   },
+  {
+    path: '/profile',
+    title: '个人中心',
+    icon: 'User',
+    element: <ProfilePage />,
+  },
 ];
 
 export const systemMenus: readonly MenuItemDefinition[] = [
@@ -109,9 +115,10 @@ export const systemMenus: readonly MenuItemDefinition[] = [
 
 export const systemAccountActions: readonly AccountActionDefinition[] = [
   {
-    key: 'system-change-password',
-    label: '修改密码',
+    key: 'system-profile',
+    label: '个人中心',
+    icon: 'User',
     order: 10,
-    renderDialog: (props) => <ChangePasswordDialog {...props} />,
+    to: '/profile',
   },
 ];

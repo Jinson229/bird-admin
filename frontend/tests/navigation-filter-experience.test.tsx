@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/app/providers/AppProviders';
@@ -515,5 +516,114 @@ describe('End-to-end navigation state preservation, scroll clamping, clearable f
 
     expect(screen.queryByRole('button', { name: '清除上级菜单' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '清空权限选择' })).not.toBeInTheDocument();
+  });
+
+  it('aborts in-flight read-only query, stops inactive page queries, hides open detail modal on tab switch, and restores list state without reopening modal on return', async () => {
+    const user = userEvent.setup();
+    let detailSignal: AbortSignal | undefined;
+    let opListFetchCount = 0;
+
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+
+      if (url.startsWith('/api/v1/ops/operation-logs/9001')) {
+        detailSignal = init?.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        });
+      }
+
+      if (url.startsWith('/api/v1/ops/operation-logs')) {
+        opListFetchCount += 1;
+        return Promise.resolve(
+          okEnvelope({
+            items: [
+              {
+                id: '9001',
+                user_id: '1',
+                username: 'alice',
+                nickname: 'Alice',
+                method: 'PUT',
+                path: '/api/v1/auth/profile',
+                route_name: 'system.auth.profile.update',
+                permission_code: null,
+                action_label: '修改个人资料',
+                http_status: 200,
+                response_code: 0,
+                duration_ms: 12,
+                client_ip: '127.0.0.1',
+                request_id: 'req-op-9001',
+                created_at: '2026-12-13T10:00:00+08:00',
+              },
+            ],
+            total: 1,
+            page: 1,
+            page_size: 20,
+          })
+        );
+      }
+
+      if (url.startsWith('/api/v1/ops/login-logs')) {
+        return Promise.resolve(
+          okEnvelope({
+            items: [],
+            total: 0,
+            page: 1,
+            page_size: 20,
+          })
+        );
+      }
+
+      return Promise.resolve(okEnvelope(null));
+    }) as typeof fetch;
+
+    const registry = createModuleRegistry(appModules);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <AppProviders
+        queryClient={queryClient}
+        initialSession={{ token: 'tok-inactive-side-effects', user: makeFullSuperUser() }}
+      >
+        <MemoryRouter initialEntries={['/ops/login-logs']}>
+          <AppRoutes registry={registry} />
+        </MemoryRouter>
+      </AppProviders>
+    );
+
+    // 先打开登录日志与操作日志两个标签
+    expect(await screen.findByText('暂无登录日志')).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: '操作日志' }));
+
+    // 1. 在操作日志页应用筛选条件「alice」，并打开详情弹窗挂起只读详情请求
+    expect(await screen.findByText('修改个人资料')).toBeInTheDocument();
+    const usernameInput = screen.getByLabelText('操作人');
+    await user.type(usernameInput, 'alice');
+    await user.click(screen.getByRole('button', { name: '查询' }));
+    await waitFor(() => expect(opListFetchCount).toBeGreaterThanOrEqual(2));
+
+    await user.click(screen.getByRole('button', { name: '详情' }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    await waitFor(() => expect(detailSignal).toBeDefined());
+    expect(detailSignal?.aborted).toBe(false);
+
+    const opListFetchesBeforeLeave = opListFetchCount;
+
+    // 2. 切回「登录日志」标签（模拟在打开详情弹窗期间切换标签离开原页）
+    fireEvent.click(screen.getByRole('tab', { name: '登录日志', hidden: true }));
+    expect(await screen.findByText('暂无登录日志')).toBeInTheDocument();
+
+    // 断言：原页挂起只读请求被主动取消、原详情弹窗不再出现在新页、非活动页停止继续查询
+    expect(detailSignal?.aborted).toBe(true);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(opListFetchCount).toBe(opListFetchesBeforeLeave);
+
+    // 3. 切回「操作日志」标签：恢复已应用的列表筛选状态，且原详情弹窗不自动重开
+    await user.click(screen.getByRole('tab', { name: '操作日志' }));
+    expect(await screen.findByText('修改个人资料')).toBeInTheDocument();
+    expect(screen.getByLabelText('操作人')).toHaveValue('alice');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
