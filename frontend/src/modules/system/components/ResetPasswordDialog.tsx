@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { toast } from 'sonner';
+import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
 import { useSubmitLock } from '@/common/navigation/TabsProvider';
@@ -73,7 +73,7 @@ function ResetPasswordForm({
       if (!executed) {
         return;
       }
-      toast.success(`已重置「${targetUser.username}」的密码`);
+      notify.success(`已重置「${targetUser.username}」的密码`);
       onSuccess();
       onClose();
     } catch (err: unknown) {

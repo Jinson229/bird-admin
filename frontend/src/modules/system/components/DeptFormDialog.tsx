@@ -3,8 +3,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import { toast } from 'sonner';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
+import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
 import { useSubmitLock } from '@/common/navigation/TabsProvider';
@@ -136,7 +136,7 @@ function DeptFormBody({
       if (!saved) {
         return;
       }
-      toast.success(editingDept ? '部门信息已更新' : '部门创建成功');
+      notify.success(editingDept ? '部门信息已更新' : '部门创建成功');
       onSaved(saved);
       onClose();
     } catch (err: unknown) {

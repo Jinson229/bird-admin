@@ -5,16 +5,20 @@ import {
   Laptop,
   LayoutDashboard,
   LogOut,
+  Maximize,
+  Minimize,
   Moon,
   Search,
   Sun,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
-import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import brandLogoUrl from '@/common/assets/icons/apple-touch-icon.png';
 import { useAuth, type AuthMenuNode } from '@/common/auth/AuthProvider';
 import { MenuIcon } from '@/common/components/MenuIcon';
+import { notify } from '@/common/feedback/notify';
+import { useFullscreen } from '@/common/hooks/use-fullscreen';
 import { normalizeRoutePath } from '@/common/module/registry';
 import type { ModuleRegistry } from '@/common/module/types';
 import { TabsBar } from '@/common/navigation/TabsBar';
@@ -53,6 +57,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Kbd } from '@/components/ui/kbd';
 import { Separator } from '@/components/ui/separator';
 import {
   Sidebar,
@@ -74,6 +79,7 @@ import {
   SidebarTrigger,
   useSidebar,
 } from '@/components/ui/sidebar';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 
 export interface AdminLayoutProps {
   registry: ModuleRegistry;
@@ -383,11 +389,19 @@ function DynamicTopLevelMenuNode({
 export function AdminLayout({ registry }: AdminLayoutProps) {
   const { hasPermission, user, logout, sessionEpoch } = useAuth();
   const { resolvedTheme, setTheme } = useTheme();
+  const { isFullscreen, toggleFullscreen } = useFullscreen();
   const location = useLocation();
   const navigate = useNavigate();
   const tabsCtx = useTabsOptional();
   const [openActionKey, setOpenActionKey] = useState<string | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [searchDialogState, setSearchDialogState] = useState<{ epoch: number; open: boolean }>({
     epoch: sessionEpoch,
     open: false,
@@ -512,17 +526,32 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
       : user.username
     : null;
 
-  const handleLogout = async () => {
+  const handleToggleFullscreen = async () => {
+    const result = await toggleFullscreen();
+    if (!mountedRef.current) {
+      return;
+    }
+    if (result === 'unsupported') {
+      notify.warning('当前浏览器环境不支持全屏模式', { id: 'fullscreen-status' });
+    } else if (result === 'failed') {
+      notify.warning('切换全屏失败，当前环境可能限制了全屏权限', { id: 'fullscreen-status' });
+    }
+  };
+
+  const handleLogout = () => {
     if (isLoggingOut) {
       return;
     }
     setIsLoggingOut(true);
-    try {
-      await logout();
-      void navigate('/login', { replace: true });
-    } finally {
-      setIsLoggingOut(false);
-    }
+    // logout() 会同步清空本地会话、递增 sessionEpoch 并立即触发服务端吊销请求；
+    // 提示与跳转随本地退出同步执行，严禁在慢登出请求返回后再触发，防止串入后续新登录会话。
+    notify.success('已退出登录', { id: 'auth-logout' });
+    void logout().finally(() => {
+      if (mountedRef.current) {
+        setIsLoggingOut(false);
+      }
+    });
+    void navigate('/login', { replace: true });
   };
 
   return (
@@ -678,7 +707,7 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                         <DropdownMenuItem
                           variant="destructive"
                           disabled={isLoggingOut}
-                          onClick={() => void handleLogout()}
+                          onClick={handleLogout}
                         >
                           <LogOut aria-hidden="true" />
                           <span>退出登录</span>
@@ -736,23 +765,46 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
             </Breadcrumb>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             <Button
               type="button"
               variant="outline"
               size="sm"
               aria-label="搜索菜单"
               onClick={() => setSearchOpen(true)}
-              className="h-8 gap-2 px-2 text-muted-foreground hover:text-foreground sm:w-52 sm:justify-between sm:px-2.5"
+              className="mr-0.5 h-8 gap-2 px-2 text-muted-foreground hover:text-foreground sm:w-52 sm:justify-between sm:px-2.5"
             >
               <span className="inline-flex items-center gap-2">
                 <Search className="size-4 shrink-0" aria-hidden="true" />
                 <span className="hidden text-xs sm:inline">搜索菜单...</span>
               </span>
-              <kbd className="hidden rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground sm:inline-block">
-                {shortcutHint}
-              </kbd>
+              <Kbd className="hidden sm:inline-flex">{shortcutHint}</Kbd>
             </Button>
+
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    data-slot="fullscreen-trigger"
+                    aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
+                    aria-pressed={isFullscreen}
+                    onClick={() => void handleToggleFullscreen()}
+                  />
+                }
+              >
+                {isFullscreen ? (
+                  <Minimize className="size-4" aria-hidden="true" />
+                ) : (
+                  <Maximize className="size-4" aria-hidden="true" />
+                )}
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {isFullscreen ? '退出全屏' : '全屏显示'}
+              </TooltipContent>
+            </Tooltip>
 
             <DropdownMenu>
               <DropdownMenuTrigger

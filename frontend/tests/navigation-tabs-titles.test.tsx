@@ -394,11 +394,13 @@ describe('Group 1 & 2: pure page titles, multi-tab lifecycle, auth boundaries & 
     const tablist = screen.getByRole('tablist', { name: '已打开页面标签' });
     expect(within(tablist).getAllByRole('tab')).toHaveLength(2);
 
-    // 键盘方向键切换焦点
+    // 键盘方向键切换焦点（Base UI Tabs CompositeRoot 通过微任务移动焦点）
     const firstTab = within(tablist).getByRole('tab', { name: '动态管理员页' });
-    firstTab.focus();
+    await userEvent.setup().click(firstTab);
     fireEvent.keyDown(firstTab, { key: 'ArrowRight' });
-    expect(document.activeElement).toBe(within(tablist).getByRole('tab', { name: '角色管理' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(tablist).getByRole('tab', { name: '角色管理' }))
+    );
 
     // 切换到角色页，点击刷新菜单与权限：标签标题实时更新且失去权限的登录日志被移除
     fireEvent.click(within(tablist).getByRole('tab', { name: '角色管理' }));

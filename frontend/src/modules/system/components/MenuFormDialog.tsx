@@ -3,9 +3,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
-import { toast } from 'sonner';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { MenuIcon } from '@/common/components/MenuIcon';
+import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
 import { MENU_ICON_LABELS, MENU_ICON_NAMES } from '@/common/module/iconMap';
@@ -251,7 +251,7 @@ function MenuFormBody({
       if (!saved) {
         return;
       }
-      toast.success(editingMenu ? '菜单节点已更新' : '菜单节点创建成功');
+      notify.success(editingMenu ? '菜单节点已更新' : '菜单节点创建成功');
       onSaved();
       onClose();
     } catch (err: unknown) {

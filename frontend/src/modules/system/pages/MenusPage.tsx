@@ -9,12 +9,13 @@ import {
   WandSparkles,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { toast } from 'sonner';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { MenuIcon } from '@/common/components/MenuIcon';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
+import { notify } from '@/common/feedback/notify';
+import { useManualRefetch } from '@/common/hooks/use-manual-refetch';
 import { ApiError } from '@/common/http/errors';
 import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsProvider';
 import { Badge } from '@/components/ui/badge';
@@ -165,9 +166,18 @@ export function MenusPage() {
   const [defaultParent, setDefaultParent] = useState<MenuTreeNode | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MenuTreeNode | null>(null);
 
+  const menusQueryKey = ['system', 'menus', appliedQuery] as const;
+
   const menusQuery = useQuery({
-    queryKey: ['system', 'menus', appliedQuery],
+    queryKey: menusQueryKey,
     queryFn: ({ signal }) => listSystemMenus(appliedQuery, signal),
+  });
+
+  const handleManualRefresh = useManualRefetch(menusQuery.refetch, {
+    queryKey: menusQueryKey,
+    id: 'refresh-menus',
+    successMessage: '菜单树已刷新',
+    errorMessage: '刷新菜单树失败',
   });
 
   useRestoreTabScroll('/system/menus', !menusQuery.isPending);
@@ -208,7 +218,7 @@ export function MenusPage() {
   const syncNavigationAfterMenuMutation = () => {
     void queryClient.invalidateQueries({ queryKey: ['system', 'menus'] });
     void refreshUser().catch(() => {
-      toast.warning('菜单已保存，但刷新侧边栏导航失败，请手动刷新页面。');
+      notify.warning('菜单已保存，但刷新侧边栏导航失败，请手动刷新页面。');
     });
   };
 
@@ -354,7 +364,7 @@ export function MenusPage() {
                 variant="ghost"
                 size="icon"
                 aria-label="刷新菜单树"
-                onClick={() => void menusQuery.refetch()}
+                onClick={() => void handleManualRefresh()}
               >
                 <RefreshCw
                   className={menusQuery.isFetching ? 'size-4 animate-spin' : 'size-4'}

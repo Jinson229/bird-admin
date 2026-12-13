@@ -636,7 +636,9 @@ describe('GlobalSearchDialog & AdminLayout end-to-end integration (Task 3.1)', (
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true });
     const input = await screen.findByRole('combobox', { name: '搜索菜单输入框' });
     fireEvent.keyDown(input, { key: 'End' });
-    expect(input.getAttribute('aria-activedescendant')).toContain('operation-logs');
+    expect(input.getAttribute('aria-activedescendant')).toBe(
+      screen.getByRole('option', { name: /操作日志/ }).id
+    );
 
     triggerRefresh();
     await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(2));

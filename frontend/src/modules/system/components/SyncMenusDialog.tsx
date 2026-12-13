@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { useState } from 'react';
-import { toast } from 'sonner';
+import { notify } from '@/common/feedback/notify';
 import { ApiError } from '@/common/http/errors';
 import { useSubmitLock } from '@/common/navigation/TabsProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -66,7 +66,7 @@ export function SyncMenusDialog({ open, onOpenChange, onSynced }: SyncMenusDialo
     setSyncError(null);
     try {
       const result = await syncMutation.mutateAsync({ reset: resetDisplayMeta });
-      toast.success(
+      notify.success(
         `菜单同步完成：新增 ${String(result.created)} 项，更新 ${String(result.updated)} 项，跳过 ${String(result.skipped)} 项`
       );
       setSyncError(null);

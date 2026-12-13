@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { MoreHorizontal, Plus, RefreshCw, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { toast } from 'sonner';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
+import { notify } from '@/common/feedback/notify';
+import { useManualRefetch } from '@/common/hooks/use-manual-refetch';
 import { ApiError } from '@/common/http/errors';
 import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsProvider';
 import { Badge } from '@/components/ui/badge';
@@ -153,9 +154,18 @@ export function RolesPage() {
   const [editingRole, setEditingRole] = useState<RoleRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RoleRecord | null>(null);
 
+  const rolesQueryKey = ['system', 'roles', query] as const;
+
   const rolesQuery = useQuery({
-    queryKey: ['system', 'roles', query] as const,
+    queryKey: rolesQueryKey,
     queryFn: ({ signal }) => listSystemRoles(query, signal),
+  });
+
+  const handleManualRefresh = useManualRefetch(rolesQuery.refetch, {
+    queryKey: rolesQueryKey,
+    id: 'refresh-roles',
+    successMessage: '角色列表已刷新',
+    errorMessage: '刷新角色列表失败',
   });
 
   useRestoreTabScroll('/system/roles', !rolesQuery.isPending);
@@ -193,7 +203,7 @@ export function RolesPage() {
     void queryClient.invalidateQueries({ queryKey: ['system', 'roles'] });
     void queryClient.invalidateQueries({ queryKey: ['system', 'users'] });
     void refreshUser().catch(() => {
-      toast.warning('角色已变更，但刷新当前账号权限与菜单失败，请手动刷新页面。');
+      notify.warning('角色已变更，但刷新当前账号权限与菜单失败，请手动刷新页面。');
     });
   };
 
@@ -372,7 +382,7 @@ export function RolesPage() {
                 variant="ghost"
                 size="icon"
                 aria-label="刷新"
-                onClick={() => void rolesQuery.refetch()}
+                onClick={() => void handleManualRefresh()}
                 disabled={rolesQuery.isFetching}
               >
                 <RefreshCw

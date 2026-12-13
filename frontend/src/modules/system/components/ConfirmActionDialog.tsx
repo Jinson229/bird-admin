@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { useState } from 'react';
-import { toast } from 'sonner';
+import { notify } from '@/common/feedback/notify';
 import { ApiError } from '@/common/http/errors';
 import { useSubmitLock } from '@/common/navigation/TabsProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -78,7 +78,7 @@ export function ConfirmActionDialog({
       await confirmMutation.mutateAsync();
       setActionError(null);
       if (successMessage) {
-        toast.success(successMessage);
+        notify.success(successMessage);
       }
       onOpenChange(false);
     } catch (err: unknown) {

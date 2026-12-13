@@ -4,8 +4,8 @@ import { AlertCircle } from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useNavigate } from 'react-router';
-import { toast } from 'sonner';
 import { useAuth } from '@/common/auth/AuthProvider';
+import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
 import type { AccountActionDialogProps } from '@/common/module/types';
@@ -82,7 +82,7 @@ export function ChangePasswordDialog({ open, onOpenChange }: AccountActionDialog
       reset();
       setFormError(null);
       onOpenChange(false);
-      toast.success('密码修改成功，请重新登录');
+      notify.success('密码修改成功，请重新登录');
       clearSession();
       void navigate('/login', { replace: true });
     } catch (err: unknown) {

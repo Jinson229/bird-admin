@@ -181,14 +181,17 @@ describe('ops module pages (end-to-end through httpClient & real /api/v1/ops/* U
     expect(screen.getByLabelText('Go to previous page')).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByLabelText('Go to next page')).toHaveAttribute('aria-disabled', 'true');
 
-    // 3. 起止时间倒挂在前端直接拦截，不发请求
-    fireEvent.change(screen.getByLabelText('开始时间'), { target: { value: '2026-12-07T12:00' } });
-    fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '2026-12-07T09:00' } });
+    // 3. 起止时间倒挂在前端直接拦截，不发请求（同日微调开始时间晚于结束时间）
+    fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '昨天' }));
+    fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
+    fireEvent.change(await screen.findByLabelText('开始时间'), { target: { value: '12:00:00' } });
+    fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '09:00:00' } });
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
     fireEvent.click(screen.getByRole('button', { name: '查询' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('结束时间不能早于开始时间');
     expect(requestedUrls).toHaveLength(2);
-    fireEvent.change(screen.getByLabelText('开始时间'), { target: { value: '' } });
-    fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: '清空时间范围' }));
 
     // 4. 在途乱序竞态：先触发 R1 (slow_old) 悬而未决，紧接着触发 R2 (fresh_winner) 快速返回
     fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'slow_old' } });

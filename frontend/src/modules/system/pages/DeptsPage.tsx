@@ -8,11 +8,12 @@ import {
   Search,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { toast } from 'sonner';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
+import { notify } from '@/common/feedback/notify';
+import { useManualRefetch } from '@/common/hooks/use-manual-refetch';
 import { ApiError } from '@/common/http/errors';
 import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsProvider';
 import { formatDateTime } from '@/common/utils/dateTime';
@@ -136,9 +137,18 @@ export function DeptsPage() {
   const [defaultParentId, setDefaultParentId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DeptTreeNode | null>(null);
 
+  const deptsQueryKey = ['system', 'depts', appliedQuery] as const;
+
   const deptsQuery = useQuery({
-    queryKey: ['system', 'depts', appliedQuery],
+    queryKey: deptsQueryKey,
     queryFn: ({ signal }) => listSystemDepts(appliedQuery, signal),
+  });
+
+  const handleManualRefresh = useManualRefetch(deptsQuery.refetch, {
+    queryKey: deptsQueryKey,
+    id: 'refresh-depts',
+    successMessage: '部门树已刷新',
+    errorMessage: '刷新部门树失败',
   });
 
   useRestoreTabScroll('/system/depts', !deptsQuery.isPending);
@@ -177,7 +187,7 @@ export function DeptsPage() {
       String(affectedDeptId) === String(currentUser.deptId)
     ) {
       void refreshUser().catch(() => {
-        toast.warning('部门信息已更新，但刷新当前账号所属部门显示失败，请手动刷新页面。');
+        notify.warning('部门信息已更新，但刷新当前账号所属部门显示失败，请手动刷新页面。');
       });
     }
   };
@@ -295,7 +305,7 @@ export function DeptsPage() {
                 variant="ghost"
                 size="icon"
                 aria-label="刷新部门树"
-                onClick={() => void deptsQuery.refetch()}
+                onClick={() => void handleManualRefresh()}
               >
                 <RefreshCw
                   className={deptsQuery.isFetching ? 'size-4 animate-spin' : 'size-4'}

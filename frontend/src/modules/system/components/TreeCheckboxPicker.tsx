@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 
 export interface TreeCheckboxNode {
   id: string;
@@ -150,12 +151,15 @@ export function TreeCheckboxPicker({
               disabled={disabled || node.selectable === false}
               onCheckedChange={(val) => handleToggleNode(node, Boolean(val))}
             />
-            <label htmlFor={checkboxId} className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-x-2 gap-y-0.5 select-none">
+            <Label
+              htmlFor={checkboxId}
+              className="min-w-0 flex-1 cursor-pointer flex-wrap gap-x-2 gap-y-0.5 font-normal"
+            >
               <span className="break-words">{node.label}</span>
               {node.meta ? (
                 <span className="break-all font-mono text-xs text-muted-foreground">{node.meta}</span>
               ) : null}
-            </label>
+            </Label>
           </div>
           {hasChildren && !isCollapsed ? renderBranch(node.children, depth + 1) : null}
         </div>

@@ -3,8 +3,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import { toast } from 'sonner';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
+import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
 import { useSubmitLock } from '@/common/navigation/TabsProvider';
@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/dialog';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
@@ -115,9 +116,9 @@ function RoleCheckboxList({
                 onChange(Array.from(next));
               }}
             />
-            <label htmlFor={cbId} className="cursor-pointer truncate select-none">
+            <Label htmlFor={cbId} className="cursor-pointer truncate font-normal">
               {opt.label}
-            </label>
+            </Label>
           </div>
         );
       })}
@@ -197,7 +198,7 @@ function CreateUserForm({
       if (!created) {
         return;
       }
-      toast.success('管理员创建成功');
+      notify.success('管理员创建成功');
       onSaved();
       onClose();
     } catch (err: unknown) {
@@ -509,7 +510,7 @@ function UpdateUserForm({
       if (!updated) {
         return;
       }
-      toast.success('管理员信息已更新');
+      notify.success('管理员信息已更新');
       onSaved();
       onClose();
     } catch (err: unknown) {

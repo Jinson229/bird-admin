@@ -2,8 +2,8 @@
  * 日志时间范围快捷计算、严格本地日历校验与整秒带时区 ISO 8601 序列化纯函数：
  * - 整秒截断采用纯毫秒时间戳取整（Math.floor(ms / 1000) * 1000），在夏令时（DST）秋季重复小时中
  *   完整保留原始真实 UTC 时刻与偏移（例如 America/New_York 2026-11-01T01:30:45-05:00 绝不退化为 -04:00）；
- * - 快捷范围同时返回用于 datetime-local 显示的本地字符串及精确整秒带偏移 ISO 锚点（startIso/endIso），
- *   仅在用户手改某端本地文本时才重新按本地日历解析该端；
+ * - 快捷范围同时返回用于日期时间范围选择器展示的本地字符串及精确整秒带偏移 ISO 锚点（startIso/endIso），
+ *   仅在用户手改某端日期或时间时才重新按本地日历解析该端；
  * - 过去完整周期（昨天/上周/上月）结束边界采用下一周期起点减 1 秒（正常日末 23:59:59）；
  * - 最近 N 天包含今天（today - (N - 1) 日 00:00:00 至 now）。
  */
@@ -35,9 +35,9 @@ export const DATE_RANGE_PRESETS: readonly DateRangePresetOption[] = [
 ];
 
 export interface LocalDateRangeStrings {
-  /** 供秒级 datetime-local 展示的本地开始时间（YYYY-MM-DDTHH:mm:ss）。 */
+  /** 供日期时间范围选择器展示与编辑的本地开始时间（YYYY-MM-DDTHH:mm:ss）。 */
   readonly start: string;
-  /** 供秒级 datetime-local 展示的本地结束时间（YYYY-MM-DDTHH:mm:ss）。 */
+  /** 供日期时间范围选择器展示与编辑的本地结束时间（YYYY-MM-DDTHH:mm:ss）。 */
   readonly end: string;
   /** 快捷计算时保留真实时刻与夏令时偏移的精确整秒 ISO 8601 开始时间。 */
   readonly startIso: string;
@@ -66,9 +66,121 @@ function subtractOneSecond(date: Date): Date {
   return new Date(date.getTime() - 1000);
 }
 
+/** 将本地 Date 格式化为日历日期字符串（YYYY-MM-DD）。 */
+export function formatLocalDate(date: Date): string {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
 /** 将本地 Date 格式化为秒级 datetime-local 输入值（YYYY-MM-DDTHH:mm:ss）。 */
 export function formatLocalDateTimeInput(date: Date): string {
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+  return `${formatLocalDate(date)}T${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
+}
+
+/** 校验并归一化时间文本（HH:mm 或 HH:mm:ss[.SSS]）为标准 HH:mm:ss。 */
+export function normalizeLocalTimeInput(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed === '') {
+    return null;
+  }
+  const match = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?$/.exec(trimmed);
+  if (!match) {
+    return null;
+  }
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  const second = match[3] !== undefined ? Number(match[3]) : 0;
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) {
+    return null;
+  }
+  return `${pad2(hour)}:${pad2(minute)}:${pad2(second)}`;
+}
+
+/** 从本地日期或日期时间字符串中严格解析本地日历日期（零点 Date），供日历组件高亮回显。 */
+export function parseLocalDateOnly(raw: string): Date | null {
+  const trimmed = raw.trim();
+  if (trimmed === '') {
+    return null;
+  }
+  const match = /^(\d{4})-(\d{2})-(\d{2})(?:[T ]|$)/.exec(trimmed);
+  if (!match) {
+    return null;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return null;
+  }
+  const parsed = new Date(year, month - 1, day, 0, 0, 0, 0);
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.getFullYear() !== year ||
+    parsed.getMonth() !== month - 1 ||
+    parsed.getDate() !== day
+  ) {
+    return null;
+  }
+  return parsed;
+}
+
+/** 提取本地日期时间字符串中的标准日历日期（YYYY-MM-DD）。 */
+export function extractLocalDatePart(raw: string): string | null {
+  const date = parseLocalDateOnly(raw);
+  return date ? formatLocalDate(date) : null;
+}
+
+/** 提取本地日期时间字符串中的标准时分秒（HH:mm:ss）。 */
+export function extractLocalTimePart(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed === '') {
+    return null;
+  }
+  const match = /^\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?)$/.exec(trimmed);
+  if (!match?.[1]) {
+    return null;
+  }
+  return normalizeLocalTimeInput(match[1]);
+}
+
+/** 将日历日期（Date 或 YYYY-MM-DD）与时分秒（HH:mm[:ss]）组合为 YYYY-MM-DDTHH:mm:ss。 */
+export function combineLocalDateAndTime(date: Date | string, time: string): string | null {
+  const dateStr = typeof date === 'string' ? extractLocalDatePart(date) : formatLocalDate(date);
+  const normalizedTime = normalizeLocalTimeInput(time);
+  if (!dateStr || !normalizedTime) {
+    return null;
+  }
+  return `${dateStr}T${normalizedTime}`;
+}
+
+function formatTriggerEndpoint(value: string, isBad?: boolean): string | null {
+  if (isBad) {
+    return '时间格式无效';
+  }
+  const trimmed = value.trim();
+  if (trimmed === '') {
+    return null;
+  }
+  const datePart = extractLocalDatePart(trimmed);
+  const timePart = extractLocalTimePart(trimmed);
+  if (datePart && timePart) {
+    return `${datePart} ${timePart}`;
+  }
+  return trimmed;
+}
+
+/** 格式化日期范围选择器触发按钮展示文案（完整呈现具体秒级起止时间）。 */
+export function formatDateRangeTriggerLabel(options: {
+  readonly start: string;
+  readonly end: string;
+  readonly startBadInput?: boolean;
+  readonly endBadInput?: boolean;
+}): string {
+  const startLabel = formatTriggerEndpoint(options.start, options.startBadInput);
+  const endLabel = formatTriggerEndpoint(options.end, options.endBadInput);
+  if (!startLabel && !endLabel) {
+    return '选择日期范围';
+  }
+  return `${startLabel ?? '不限'} ~ ${endLabel ?? '不限'}`;
 }
 
 /**

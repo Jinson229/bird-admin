@@ -5,6 +5,7 @@ import { PermissionGuard } from '@/common/auth/PermissionGuard';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { DateRangeFilter, type DateRangeFilterHandle } from '@/common/components/DateRangeFilter';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
+import { useManualRefetch } from '@/common/hooks/use-manual-refetch';
 import { ApiError } from '@/common/http/errors';
 import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsProvider';
 import { validateAndSerializeDateRange } from '@/common/utils/dateRange';
@@ -12,6 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
 import {
   Pagination,
   PaginationContent,
@@ -115,10 +117,19 @@ export function LoginLogsPage() {
   const [detailLogId, setDetailLogId] = useState<OpsId | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
 
+  const listQueryKey = ['ops', 'login-logs', pageState.appliedQuery] as const;
+
   const listQuery = useQuery({
-    queryKey: ['ops', 'login-logs', pageState.appliedQuery],
+    queryKey: listQueryKey,
     queryFn: ({ signal }) => listOpsLoginLogs(pageState.appliedQuery, signal),
     placeholderData: (previousData) => previousData,
+  });
+
+  const handleManualRefresh = useManualRefetch(listQuery.refetch, {
+    queryKey: listQueryKey,
+    id: 'refresh-login-logs',
+    successMessage: '登录日志已刷新',
+    errorMessage: '刷新登录日志失败',
   });
 
   useRestoreTabScroll('/ops/login-logs', !listQuery.isPending);
@@ -135,6 +146,17 @@ export function LoginLogsPage() {
       endBadInput: draft?.endBadInput ?? pageState.endBadInput,
     });
     if (!validation.ok) {
+      if (draft) {
+        setPageState((prev) => ({
+          ...prev,
+          startTimeInput: draft.start,
+          endTimeInput: draft.end,
+          startTimeIso: draft.startIso,
+          endTimeIso: draft.endIso,
+          startBadInput: draft.startBadInput,
+          endBadInput: draft.endBadInput,
+        }));
+      }
       setRangeError(validation.error);
       return;
     }
@@ -142,6 +164,16 @@ export function LoginLogsPage() {
     setRangeError(null);
     setPageState((prev) => ({
       ...prev,
+      ...(draft
+        ? {
+            startTimeInput: draft.start,
+            endTimeInput: draft.end,
+            startTimeIso: draft.startIso,
+            endTimeIso: draft.endIso,
+            startBadInput: draft.startBadInput,
+            endBadInput: draft.endBadInput,
+          }
+        : {}),
       appliedQuery: {
         page: 1,
         page_size: PAGE_SIZE,
@@ -176,18 +208,19 @@ export function LoginLogsPage() {
       <Card>
         <CardContent className="space-y-4 pt-6">
           <form noValidate onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
-            <div className="relative w-44">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
+            <InputGroup className="w-44">
+              <InputGroupAddon>
+                <Search aria-hidden="true" />
+              </InputGroupAddon>
+              <InputGroupInput
                 aria-label="用户名"
                 placeholder="用户名"
                 value={pageState.usernameInput}
                 onChange={(e) =>
                   setPageState((prev) => ({ ...prev, usernameInput: e.target.value }))
                 }
-                className="pl-8"
               />
-            </div>
+            </InputGroup>
 
             <Input
               aria-label="客户端 IP"
@@ -296,9 +329,7 @@ export function LoginLogsPage() {
               size="icon"
               aria-label="刷新列表"
               className="ml-auto"
-              onClick={() => {
-                void listQuery.refetch();
-              }}
+              onClick={() => void handleManualRefresh()}
             >
               <RefreshCw className={`size-4 ${listQuery.isFetching ? 'animate-spin' : ''}`} />
             </Button>

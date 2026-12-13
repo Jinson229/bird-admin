@@ -5,6 +5,7 @@ import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
+import { useManualRefetch } from '@/common/hooks/use-manual-refetch';
 import { ApiError } from '@/common/http/errors';
 import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsProvider';
 import { formatDateTime } from '@/common/utils/dateTime';
@@ -164,9 +165,18 @@ export function UsersPage() {
   const [resetTarget, setResetTarget] = useState<SystemUserRecord | null>(null);
   const [confirmAction, setConfirmAction] = useState<PendingConfirmAction | null>(null);
 
+  const usersQueryKey = ['system', 'users', query] as const;
+
   const usersQuery = useQuery({
-    queryKey: ['system', 'users', query] as const,
+    queryKey: usersQueryKey,
     queryFn: ({ signal }) => listSystemUsers(query, signal),
+  });
+
+  const handleManualRefresh = useManualRefetch(usersQuery.refetch, {
+    queryKey: usersQueryKey,
+    id: 'refresh-users',
+    successMessage: '管理员列表已刷新',
+    errorMessage: '刷新管理员列表失败',
   });
 
   useRestoreTabScroll('/system/users', !usersQuery.isPending);
@@ -491,7 +501,7 @@ export function UsersPage() {
                 variant="ghost"
                 size="icon"
                 aria-label="刷新"
-                onClick={() => void usersQuery.refetch()}
+                onClick={() => void handleManualRefresh()}
                 disabled={usersQuery.isFetching}
               >
                 <RefreshCw

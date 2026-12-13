@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { notify } from '@/common/feedback/notify';
 import { bindHttpAuthBridge, type HttpAuthBridgeBinding } from '@/common/http/authBridge';
 import { httpClient } from '@/common/http/client';
 import { ApiAuthError, ApiError } from '@/common/http/errors';
@@ -447,6 +448,7 @@ export function AuthProvider(props: AuthProviderProps) {
       ) {
         // 仅当触发 401 的是当前会话最新一次刷新请求时才清理凭证，防止旧刷新迟到 401 误踢已成功的新会话
         clearSession();
+        notify.warning('登录状态已过期，请重新登录', { id: 'auth-session-expired' });
       }
       // 网络故障或 5xx 保留当前已认证状态与本地令牌，原样向上抛出供调用方弹非阻塞告警
       throw err;
@@ -494,6 +496,7 @@ export function AuthProvider(props: AuthProviderProps) {
           setHydrateError(null);
           setStatus('unauthenticated');
           onSessionChangeRef.current?.();
+          notify.warning('登录状态已过期，请重新登录', { id: 'auth-session-expired' });
           return;
         }
 
@@ -522,6 +525,7 @@ export function AuthProvider(props: AuthProviderProps) {
           return;
         }
         clearSessionRef.current();
+        notify.warning('登录状态已过期，请重新登录', { id: 'auth-session-expired' });
       },
     };
     return bindHttpAuthBridge(binding);
@@ -582,4 +586,8 @@ export function useAuth(): AuthContextValue {
     throw new Error('useAuth must be used inside AuthProvider');
   }
   return ctx;
+}
+
+export function useAuthOptional(): AuthContextValue | null {
+  return useContext(AuthContext);
 }

@@ -345,13 +345,17 @@ describe('Audit W1-W7 regressions: logout cleanup, scroll 0/history/StrictMode, 
     );
 
     expect(await screen.findByText('暂无登录日志')).toBeInTheDocument();
-    const startInput = screen.getByLabelText('开始时间') as HTMLInputElement;
-    // 模拟浏览器原生 datetime-local 坏输入（value 为空但 validity.badInput === true，通过 input 事件同步）
+    // 先选定今天再打开弹窗，使开始/结束时间输入框可用，模拟浏览器原生 time 控件坏输入
+    fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '今天' }));
+    fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
+    const startInput = (await screen.findByLabelText('开始时间')) as HTMLInputElement;
     Object.defineProperty(startInput, 'validity', {
       value: { badInput: true },
       configurable: true,
     });
     fireEvent.input(startInput);
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
 
     const countBeforeSubmit = fetchedUrls.filter((u) => u.startsWith('/api/v1/ops/login-logs')).length;
     fireEvent.click(screen.getByRole('button', { name: '查询' }));
@@ -456,7 +460,10 @@ describe('Audit W1-W7 regressions: logout cleanup, scroll 0/history/StrictMode, 
     );
     await screen.findByText(title === '登录日志' ? '暂无登录日志' : '暂无操作日志');
     fireEvent.change(screen.getByLabelText(usernameLabel), { target: { value: 'draft' } });
-    const start = screen.getByLabelText('开始时间') as HTMLInputElement;
+    fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '今天' }));
+    fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
+    const start = (await screen.findByLabelText('开始时间')) as HTMLInputElement;
     Object.defineProperty(start, 'validity', { configurable: true, value: { badInput: true } });
     const before = fetchedUrls.length;
     fireEvent.click(screen.getByRole('button', { name: '查询' }));
@@ -471,7 +478,10 @@ describe('Audit W1-W7 regressions: logout cleanup, scroll 0/history/StrictMode, 
     fireEvent.click(screen.getByRole('button', { name: '查询' }));
     expect(screen.getByRole('alert')).toHaveTextContent('开始时间格式无效');
     fireEvent.click(screen.getByRole('button', { name: '清空时间范围' }));
-    const end = screen.getByLabelText('结束时间') as HTMLInputElement;
+    fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '今天' }));
+    fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
+    const end = (await screen.findByLabelText('结束时间')) as HTMLInputElement;
     Object.defineProperty(end, 'validity', { configurable: true, value: { badInput: true } });
     // fireEvent.click 不发 blur，模拟直接编程式离页；卸载必须补存未上报的坏输入。
     fireEvent.click(screen.getByRole('tab', { name: otherTitle }));
@@ -495,7 +505,10 @@ describe('Audit W1-W7 regressions: logout cleanup, scroll 0/history/StrictMode, 
       </AppProviders>
     );
     await screen.findByText(emptyText);
-    const start = screen.getByLabelText('开始时间') as HTMLInputElement;
+    fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '今天' }));
+    fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
+    const start = (await screen.findByLabelText('开始时间')) as HTMLInputElement;
     let nativeBad = true;
     Object.defineProperties(start, {
       validity: { configurable: true, get: () => ({ badInput: nativeBad }) },
@@ -509,7 +522,17 @@ describe('Audit W1-W7 regressions: logout cleanup, scroll 0/history/StrictMode, 
     fireEvent.change(screen.getByLabelText(usernameLabel), { target: { value: 'cleared' } });
     fireEvent.click(screen.getByRole('button', { name: '查询' }));
     await waitFor(() => expect(fetchedUrls.some((url) => url.includes('username=cleared'))).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '今天' }));
+    fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
+    const startAgain = (await screen.findByLabelText('开始时间')) as HTMLInputElement;
     nativeBad = true;
+    Object.defineProperties(startAgain, {
+      validity: { configurable: true, get: () => ({ badInput: nativeBad }) },
+      value: { configurable: true, get: () => '', set: (value: string) => { if (value === '') nativeBad = false; } },
+    });
+    fireEvent.input(startAgain);
     fireEvent.click(screen.getByRole('button', { name: '重置' }));
     expect(nativeBad).toBe(false);
     fireEvent.change(screen.getByLabelText(usernameLabel), { target: { value: 'reset' } });

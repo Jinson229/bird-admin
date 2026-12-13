@@ -1,10 +1,11 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useNavigate } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppProviders } from '@/app/providers/AppProviders';
 import { AppRoutes } from '@/app/router';
 import { mapBackendAuthMenus } from '@/common/auth/AuthProvider';
+import { notify } from '@/common/feedback/notify';
 import { createModuleRegistry } from '@/common/module/registry';
 
 const menus = mapBackendAuthMenus([
@@ -110,5 +111,262 @@ describe('dynamic navigation expansion', () => {
     await user.click(nav.getByRole('link', { name: '操作日志' }));
     await waitFor(() => expect(screen.getByRole('heading', { name: '操作日志页面' })).toBeInTheDocument());
     expect(nav.getByRole('button', { name: '系统管理' })).toHaveAttribute('aria-expanded', 'true');
+  });
+});
+
+describe('top-right header fullscreen toggle', () => {
+  afterEach(() => {
+    notify.dismiss();
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('toggles document fullscreen on click, syncs external Escape exit via fullscreenchange, and warns gracefully when unsupported', async () => {
+    const user = userEvent.setup();
+    let currentFullscreenEl: Element | null = null;
+
+    const origFsEl = Object.getOwnPropertyDescriptor(document, 'fullscreenElement');
+    const origFsEnabled = Object.getOwnPropertyDescriptor(document, 'fullscreenEnabled');
+    const origRequest = Object.getOwnPropertyDescriptor(document.documentElement, 'requestFullscreen');
+    const origExit = Object.getOwnPropertyDescriptor(document, 'exitFullscreen');
+
+    const requestFullscreen = vi.fn(async () => {
+      currentFullscreenEl = document.documentElement;
+      document.dispatchEvent(new Event('fullscreenchange'));
+    });
+    const exitFullscreen = vi.fn(async () => {
+      currentFullscreenEl = null;
+      document.dispatchEvent(new Event('fullscreenchange'));
+    });
+
+    Object.defineProperty(document, 'fullscreenElement', {
+      configurable: true,
+      get: () => currentFullscreenEl,
+    });
+    Object.defineProperty(document, 'fullscreenEnabled', {
+      configurable: true,
+      get: () => true,
+    });
+    Object.defineProperty(document.documentElement, 'requestFullscreen', {
+      configurable: true,
+      value: requestFullscreen,
+    });
+    Object.defineProperty(document, 'exitFullscreen', {
+      configurable: true,
+      value: exitFullscreen,
+    });
+
+    try {
+      renderNavigation('/system/users');
+
+      // 1. 位于顶栏右上角，与明暗主题切换按钮处于同一操作组
+      const enterBtn = screen.getByRole('button', { name: '进入全屏' });
+      const themeBtn = screen.getByRole('button', { name: '切换主题' });
+      expect(enterBtn).toHaveAttribute('aria-pressed', 'false');
+      expect(enterBtn.closest('header')).not.toBeNull();
+      expect(enterBtn.parentElement).toBe(themeBtn.parentElement);
+
+      // 2. 点击一键进入全屏 -> 按钮切换为「退出全屏」
+      await user.click(enterBtn);
+      expect(requestFullscreen).toHaveBeenCalledTimes(1);
+      const exitBtn = await screen.findByRole('button', { name: '退出全屏' });
+      expect(exitBtn).toHaveAttribute('aria-pressed', 'true');
+
+      // 3. 再次点击恢复窗口 -> 调用 exitFullscreen 并切回「进入全屏」
+      await user.click(exitBtn);
+      expect(exitFullscreen).toHaveBeenCalledTimes(1);
+      expect(await screen.findByRole('button', { name: '进入全屏' })).toHaveAttribute(
+        'aria-pressed',
+        'false'
+      );
+
+      // 4. 再次进入全屏后，模拟浏览器原生 Esc 退出触发 fullscreenchange -> 状态自动同步恢复
+      await user.click(screen.getByRole('button', { name: '进入全屏' }));
+      expect(await screen.findByRole('button', { name: '退出全屏' })).toBeInTheDocument();
+      act(() => {
+        currentFullscreenEl = null;
+        document.dispatchEvent(new Event('fullscreenchange'));
+      });
+      expect(await screen.findByRole('button', { name: '进入全屏' })).toHaveAttribute(
+        'aria-pressed',
+        'false'
+      );
+
+      // 5. 浏览器不支持全屏时给出友好提示且不抛异常
+      Object.defineProperty(document, 'fullscreenEnabled', {
+        configurable: true,
+        get: () => false,
+      });
+      await user.click(screen.getByRole('button', { name: '进入全屏' }));
+      expect(await screen.findByText('当前浏览器环境不支持全屏模式')).toBeInTheDocument();
+    } finally {
+      if (origFsEl) {
+        Object.defineProperty(document, 'fullscreenElement', origFsEl);
+      } else {
+        delete (document as unknown as Record<string, unknown>)['fullscreenElement'];
+      }
+      if (origFsEnabled) {
+        Object.defineProperty(document, 'fullscreenEnabled', origFsEnabled);
+      } else {
+        delete (document as unknown as Record<string, unknown>)['fullscreenEnabled'];
+      }
+      if (origRequest) {
+        Object.defineProperty(document.documentElement, 'requestFullscreen', origRequest);
+      } else {
+        delete (document.documentElement as unknown as Record<string, unknown>)['requestFullscreen'];
+      }
+      if (origExit) {
+        Object.defineProperty(document, 'exitFullscreen', origExit);
+      } else {
+        delete (document as unknown as Record<string, unknown>)['exitFullscreen'];
+      }
+    }
+  });
+
+  it('determines WebKit void fullscreen enter/exit outcome from webkitfullscreenchange and webkitfullscreenerror events', async () => {
+    const user = userEvent.setup();
+    let webkitFullscreenEl: Element | null = null;
+
+    const origFsEnabled = Object.getOwnPropertyDescriptor(document, 'fullscreenEnabled');
+    const origRequest = Object.getOwnPropertyDescriptor(document.documentElement, 'requestFullscreen');
+    const origExit = Object.getOwnPropertyDescriptor(document, 'exitFullscreen');
+    const origWebkitEl = Object.getOwnPropertyDescriptor(document, 'webkitFullscreenElement');
+    const origWebkitEnabled = Object.getOwnPropertyDescriptor(document, 'webkitFullscreenEnabled');
+    const origWebkitReq = Object.getOwnPropertyDescriptor(
+      document.documentElement,
+      'webkitRequestFullscreen'
+    );
+    const origWebkitExit = Object.getOwnPropertyDescriptor(document, 'webkitExitFullscreen');
+
+    // 模拟仅支持 void 返回值 WebKit 全屏 API 的浏览器环境
+    Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, get: () => false });
+    Object.defineProperty(document.documentElement, 'requestFullscreen', {
+      configurable: true,
+      value: undefined,
+    });
+    Object.defineProperty(document, 'exitFullscreen', {
+      configurable: true,
+      value: undefined,
+    });
+    Object.defineProperty(document, 'webkitFullscreenElement', {
+      configurable: true,
+      get: () => webkitFullscreenEl,
+    });
+    Object.defineProperty(document, 'webkitFullscreenEnabled', {
+      configurable: true,
+      get: () => true,
+    });
+
+    let nextEnterShouldFail = true;
+    let nextExitShouldFail = true;
+
+    const webkitRequestFullscreen = vi.fn(() => {
+      // 返回 void（undefined），随后异步派发 webkitfullscreenerror 或 webkitfullscreenchange
+      queueMicrotask(() => {
+        if (nextEnterShouldFail) {
+          document.dispatchEvent(new Event('webkitfullscreenerror'));
+        } else {
+          webkitFullscreenEl = document.documentElement;
+          document.dispatchEvent(new Event('webkitfullscreenchange'));
+        }
+      });
+    });
+
+    const webkitExitFullscreen = vi.fn(() => {
+      queueMicrotask(() => {
+        if (nextExitShouldFail) {
+          document.dispatchEvent(new Event('webkitfullscreenerror'));
+        } else {
+          webkitFullscreenEl = null;
+          document.dispatchEvent(new Event('webkitfullscreenchange'));
+        }
+      });
+    });
+
+    Object.defineProperty(document.documentElement, 'webkitRequestFullscreen', {
+      configurable: true,
+      value: webkitRequestFullscreen,
+    });
+    Object.defineProperty(document, 'webkitExitFullscreen', {
+      configurable: true,
+      value: webkitExitFullscreen,
+    });
+
+    const warningSpy = vi.spyOn(notify, 'warning');
+
+    try {
+      renderNavigation('/system/users');
+
+      // 1. WebKit 进入全屏返回 void 后异步派发 webkitfullscreenerror -> 必须判定失败并弹出告警提示
+      await user.click(screen.getByRole('button', { name: '进入全屏' }));
+      expect(webkitRequestFullscreen).toHaveBeenCalledTimes(1);
+      expect(
+        await screen.findByText('切换全屏失败，当前环境可能限制了全屏权限')
+      ).toBeInTheDocument();
+      expect(warningSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('button', { name: '进入全屏' })).toHaveAttribute(
+        'aria-pressed',
+        'false'
+      );
+
+      notify.dismiss();
+      warningSpy.mockClear();
+
+      // 2. WebKit 进入全屏返回 void 后异步派发 webkitfullscreenchange -> 正确进入全屏且不弹错误提示
+      nextEnterShouldFail = false;
+      await user.click(screen.getByRole('button', { name: '进入全屏' }));
+      const exitBtn = await screen.findByRole('button', { name: '退出全屏' });
+      expect(exitBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(warningSpy).not.toHaveBeenCalled();
+      await waitFor(() => {
+        expect(
+          screen.queryByText('切换全屏失败，当前环境可能限制了全屏权限')
+        ).not.toBeInTheDocument();
+      });
+
+      // 3. WebKit 退出全屏返回 void 后异步派发 webkitfullscreenerror -> 弹出失败提示且保持全屏状态
+      await user.click(exitBtn);
+      expect(webkitExitFullscreen).toHaveBeenCalledTimes(1);
+      expect(
+        await screen.findByText('切换全屏失败，当前环境可能限制了全屏权限')
+      ).toBeInTheDocument();
+      expect(warningSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole('button', { name: '退出全屏' })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      );
+
+      notify.dismiss();
+      warningSpy.mockClear();
+
+      // 4. WebKit 退出全屏返回 void 后异步派发 webkitfullscreenchange -> 正常恢复窗口且不弹错误提示
+      nextExitShouldFail = false;
+      await user.click(screen.getByRole('button', { name: '退出全屏' }));
+      expect(await screen.findByRole('button', { name: '进入全屏' })).toHaveAttribute(
+        'aria-pressed',
+        'false'
+      );
+      expect(warningSpy).not.toHaveBeenCalled();
+    } finally {
+      warningSpy.mockRestore();
+      const restore = (
+        target: object,
+        key: string,
+        desc: PropertyDescriptor | undefined
+      ) => {
+        if (desc) {
+          Object.defineProperty(target, key, desc);
+        } else {
+          delete (target as Record<string, unknown>)[key];
+        }
+      };
+      restore(document, 'fullscreenEnabled', origFsEnabled);
+      restore(document.documentElement, 'requestFullscreen', origRequest);
+      restore(document, 'exitFullscreen', origExit);
+      restore(document, 'webkitFullscreenElement', origWebkitEl);
+      restore(document, 'webkitFullscreenEnabled', origWebkitEnabled);
+      restore(document.documentElement, 'webkitRequestFullscreen', origWebkitReq);
+      restore(document, 'webkitExitFullscreen', origWebkitExit);
+    }
   });
 });

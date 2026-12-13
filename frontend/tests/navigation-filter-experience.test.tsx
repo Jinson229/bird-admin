@@ -334,20 +334,21 @@ describe('End-to-end navigation state preservation, scroll clamping, clearable f
     expect(await screen.findByText('alice')).toBeInTheDocument();
     expect(screen.getByLabelText('按用户名筛选')).toHaveValue('');
 
-    // 5. 登录日志页：点击快捷范围「今天」不自动请求 -> 点「查询」发送带时区整秒 ISO 8601
+    // 5. 登录日志页：打开范围选择器点击快捷范围「今天」不自动请求 -> 点「查询」发送带时区整秒 ISO 8601
     fireEvent.click(within(mainNav).getByRole('button', { name: '运维管理' }));
     fireEvent.click(await within(mainNav).findByRole('link', { name: '登录日志' }));
     expect(await screen.findByText('superadmin')).toBeInTheDocument();
     const loginUrlsBeforePreset = requestedUrls.filter((u) => u.startsWith('/api/v1/ops/login-logs')).length;
 
-    fireEvent.click(screen.getByRole('button', { name: '快捷范围' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: '今天' }));
+    fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
+    fireEvent.click(await screen.findByRole('button', { name: '今天' }));
     // 快捷选择仅改草稿，不自动发请求
     expect(requestedUrls.filter((u) => u.startsWith('/api/v1/ops/login-logs'))).toHaveLength(
       loginUrlsBeforePreset
     );
 
-    const savedStartVal = (screen.getByLabelText('开始时间') as HTMLInputElement).value;
+    const savedRangeText = screen.getByRole('button', { name: /日期时间范围/ }).textContent ?? '';
+    expect(savedRangeText).toMatch(/^\d{4}-\d{2}-\d{2} 00:00:00 ~ \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
     fireEvent.click(screen.getByRole('button', { name: '查询' }));
     await waitFor(() => {
       const loginUrls = requestedUrls.filter((u) => u.startsWith('/api/v1/ops/login-logs'));
@@ -365,7 +366,7 @@ describe('End-to-end navigation state preservation, scroll clamping, clearable f
     expect(await screen.findByText('暂无操作日志')).toBeInTheDocument();
     fireEvent.click(within(tablist).getByRole('tab', { name: '登录日志' }));
     expect(await screen.findByText('superadmin')).toBeInTheDocument();
-    expect((screen.getByLabelText('开始时间') as HTMLInputElement).value).toBe(savedStartVal);
+    expect(screen.getByRole('button', { name: /日期时间范围/ })).toHaveTextContent(savedRangeText);
   });
 
   it('clears optional form selects to explicit null while forbidding clear on non-super-admin disabled fields and button required fields', async () => {

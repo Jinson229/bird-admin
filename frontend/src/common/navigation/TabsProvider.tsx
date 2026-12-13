@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { toast } from 'sonner';
+import { notify } from '@/common/feedback/notify';
 import { useAuth, type AuthMenuNode, type AuthStatus } from '@/common/auth/AuthProvider';
 import { normalizeRoutePath } from '@/common/module/registry';
 import type { ModuleRegistry } from '@/common/module/types';
@@ -584,7 +584,7 @@ export function TabsProvider({
     (to: string, options?: { replace?: boolean }): boolean => {
       const targetKey = extractNormalizedPathname(to);
       if (targetKey !== activeKey && store.isLocked(activeKey)) {
-        toast.warning(SUBMIT_LOCK_TOAST_MESSAGE);
+        notify.warning(SUBMIT_LOCK_TOAST_MESSAGE);
         return false;
       }
 
@@ -612,7 +612,7 @@ export function TabsProvider({
       const targetKey = extractNormalizedPathname(targetPath);
       if (targetKey !== activeKey && store.isLocked(activeKey)) {
         event.preventDefault();
-        toast.warning(SUBMIT_LOCK_TOAST_MESSAGE);
+        notify.warning(SUBMIT_LOCK_TOAST_MESSAGE);
         return;
       }
       if (targetKey !== activeKey) {
@@ -643,7 +643,7 @@ export function TabsProvider({
 
       const closingActive = tabKey === activeKey;
       if (closingActive && store.isLocked(activeKey)) {
-        toast.warning(SUBMIT_LOCK_TOAST_MESSAGE);
+        notify.warning(SUBMIT_LOCK_TOAST_MESSAGE);
         return;
       }
 
@@ -683,7 +683,7 @@ export function TabsProvider({
 
       const closingActive = keepTabKey !== activeKey;
       if (closingActive && store.isLocked(activeKey)) {
-        toast.warning(SUBMIT_LOCK_TOAST_MESSAGE);
+        notify.warning(SUBMIT_LOCK_TOAST_MESSAGE);
         return;
       }
 
@@ -701,7 +701,7 @@ export function TabsProvider({
 
   const closeAllTabs = useCallback(() => {
     if (store.isLocked(activeKey)) {
-      toast.warning(SUBMIT_LOCK_TOAST_MESSAGE);
+      notify.warning(SUBMIT_LOCK_TOAST_MESSAGE);
       return;
     }
 

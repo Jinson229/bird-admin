@@ -4,8 +4,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { DateRangeFilter, type DateRangeFilterHandle } from '@/common/components/DateRangeFilter';
 import {
+  combineLocalDateAndTime,
   computeDateRangePreset,
+  extractLocalDatePart,
+  extractLocalTimePart,
+  formatDateRangeTriggerLabel,
   formatIsoWithLocalOffset,
+  normalizeLocalTimeInput,
+  parseLocalDateOnly,
   parseStrictLocalDateTime,
   validateAndSerializeDateRange,
 } from '@/common/utils/dateRange';
@@ -181,7 +187,38 @@ describe('ClearableSelect & DateRange utilities/component (Tasks 4.1, 5.1, 5.2)'
     ).toBe(false);
   });
 
-  it('keeps preset ISO anchors when native datetime-local omits zero seconds', () => {
+  it('extracts, normalizes, combines date/time parts and formats range trigger labels cleanly', () => {
+    expect(parseLocalDateOnly('2026-02-30T10:00:00')).toBeNull();
+    expect(parseLocalDateOnly('2026-12-08T14:30:45')).toEqual(new Date(2026, 11, 8, 0, 0, 0, 0));
+    expect(extractLocalDatePart('2026-12-08T14:30:45')).toBe('2026-12-08');
+    expect(extractLocalTimePart('2026-12-08T14:30')).toBe('14:30:00');
+    expect(normalizeLocalTimeInput('09:05')).toBe('09:05:00');
+    expect(normalizeLocalTimeInput('25:00:00')).toBeNull();
+    expect(combineLocalDateAndTime(new Date(2026, 11, 8), '08:15')).toBe('2026-12-08T08:15:00');
+
+    expect(formatDateRangeTriggerLabel({ start: '', end: '' })).toBe('选择日期范围');
+    expect(
+      formatDateRangeTriggerLabel({
+        start: '2026-12-02T00:00:00',
+        end: '2026-12-08T14:30:45',
+      })
+    ).toBe('2026-12-02 00:00:00 ~ 2026-12-08 14:30:45');
+    expect(
+      formatDateRangeTriggerLabel({
+        start: '2026-12-08T00:00:00',
+        end: '',
+      })
+    ).toBe('2026-12-08 00:00:00 ~ 不限');
+    expect(
+      formatDateRangeTriggerLabel({
+        start: '2026-12-08T00:00:00',
+        end: '2026-12-08T23:59:59',
+        startBadInput: true,
+      })
+    ).toBe('时间格式无效 ~ 2026-12-08 23:59:59');
+  });
+
+  it('keeps preset ISO anchors when native time input inside popover omits zero seconds', async () => {
     const onChange = vi.fn();
     const initial = {
       start: '2026-11-01T00:00:00',
@@ -194,27 +231,50 @@ describe('ClearableSelect & DateRange utilities/component (Tasks 4.1, 5.1, 5.2)'
     const observed: { draft?: ReturnType<DateRangeFilterHandle['readDraft']> } = {};
     function Harness() {
       const ref = useRef<DateRangeFilterHandle | null>(null);
-      return <>
-        <DateRangeFilter ref={ref} startValue={initial.start} endValue={initial.end}
-          startIso={initial.startIso} endIso={initial.endIso} onChange={onChange} />
-        <button onClick={() => { observed.draft = ref.current?.readDraft(); }}>读取真实范围</button>
-      </>;
+      return (
+        <>
+          <DateRangeFilter
+            ref={ref}
+            startValue={initial.start}
+            endValue={initial.end}
+            startIso={initial.startIso}
+            endIso={initial.endIso}
+            onChange={onChange}
+          />
+          <button
+            type="button"
+            onClick={() => {
+              observed.draft = ref.current?.readDraft();
+            }}
+          >
+            读取真实范围
+          </button>
+        </>
+      );
     }
     render(<Harness />);
-    const end = screen.getByLabelText('结束时间') as HTMLInputElement;
-    end.value = '2026-11-01T01:30';
+    fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
+    const end = (await screen.findByLabelText('结束时间')) as HTMLInputElement;
+    end.value = '01:30';
     fireEvent.blur(end);
     fireEvent.click(screen.getByRole('button', { name: '读取真实范围' }));
     expect(onChange).not.toHaveBeenCalled();
     expect(observed.draft).toEqual(initial);
   });
 
-  it('DateRangeFilter sets both ends on preset click and clears without submitting parent form', async () => {
+  it('DateRangeFilter supports dual-month calendar range selection, footer HH:mm:ss time editing, integrated presets, and clearing without submitting parent form', async () => {
     const onSubmit = vi.fn((e: React.FormEvent) => e.preventDefault());
     const fixedNow = new Date(2026, 11, 8, 14, 30, 45, 0);
 
     function Harness() {
-      const [range, setRange] = useState({
+      const [range, setRange] = useState<{
+        start: string;
+        end: string;
+        startIso?: string;
+        endIso?: string;
+        startBadInput: boolean;
+        endBadInput: boolean;
+      }>({
         start: '',
         end: '',
         startBadInput: false,
@@ -225,6 +285,8 @@ describe('ClearableSelect & DateRange utilities/component (Tasks 4.1, 5.1, 5.2)'
           <DateRangeFilter
             startValue={range.start}
             endValue={range.end}
+            startIso={range.startIso}
+            endIso={range.endIso}
             startBadInput={range.startBadInput}
             endBadInput={range.endBadInput}
             getNow={() => fixedNow}
@@ -237,21 +299,133 @@ describe('ClearableSelect & DateRange utilities/component (Tasks 4.1, 5.1, 5.2)'
     }
 
     render(<Harness />);
+    const trigger = screen.getByRole('button', { name: /日期时间范围/ });
+    expect(trigger).toHaveTextContent('选择日期范围');
     expect(screen.queryByRole('button', { name: '清空时间范围' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '快捷范围' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: '最近 7 天' }));
+    // 1. 打开范围选择器弹窗：展示双月日历（上月 2026年11月 + 本月 2026年12月）及左侧快捷范围
+    fireEvent.click(trigger);
+    expect(await screen.findByText('2026年11月')).toBeInTheDocument();
+    expect(screen.getByText('2026年12月')).toBeInTheDocument();
 
+    // 2. 点击左侧快捷项「最近 7 天」：写入具体秒级范围并自动关闭弹窗，不提交表单
+    fireEvent.click(screen.getByRole('button', { name: '最近 7 天' }));
     expect(screen.getByTestId('range-start')).toHaveTextContent('2026-12-02T00:00:00');
     expect(screen.getByTestId('range-end')).toHaveTextContent('2026-12-08T14:30:45');
-    expect((screen.getByLabelText('结束时间') as HTMLInputElement).value).toMatch(
-      /^2026-12-08T14:30:45(?:\.000)?$/
+    expect(screen.getByRole('button', { name: /日期时间范围/ })).toHaveTextContent(
+      '2026-12-02 00:00:00 ~ 2026-12-08 14:30:45'
     );
     expect(onSubmit).not.toHaveBeenCalled();
 
+    // 3. 重新打开弹窗微调底部开始/结束秒级时间，仅清除编辑侧锚点并更新草稿
+    fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
+    const startTimeInput = (await screen.findByLabelText('开始时间')) as HTMLInputElement;
+    const endTimeInput = screen.getByLabelText('结束时间') as HTMLInputElement;
+    expect(startTimeInput.value).toMatch(/^00:00:00(?:\.000)?$/);
+    expect(endTimeInput.value).toMatch(/^14:30:45(?:\.000)?$/);
+
+    fireEvent.change(startTimeInput, { target: { value: '08:15:30' } });
+    fireEvent.change(endTimeInput, { target: { value: '18:45:10' } });
+    expect(screen.getByTestId('range-start')).toHaveTextContent('2026-12-02T08:15:30');
+    expect(screen.getByTestId('range-end')).toHaveTextContent('2026-12-08T18:45:10');
+
+    // 4. 在日历中点选新范围（12月3日 -> 12月6日）：resetOnSelect 重置新起点，二次点击补全终点默认 23:59:59
+    const dec3Cell = document.querySelector<HTMLButtonElement>(
+      `[data-day="${new Date(2026, 11, 3).toLocaleDateString('zh-CN')}"]`
+    );
+    const dec6Cell = document.querySelector<HTMLButtonElement>(
+      `[data-day="${new Date(2026, 11, 6).toLocaleDateString('zh-CN')}"]`
+    );
+    expect(dec3Cell).not.toBeNull();
+    expect(dec6Cell).not.toBeNull();
+    fireEvent.click(dec3Cell!);
+    expect(screen.getByTestId('range-start')).toHaveTextContent('2026-12-03T00:00:00');
+    expect(screen.getByTestId('range-end')).toHaveTextContent('');
+    expect(screen.getByLabelText('结束时间')).toBeDisabled();
+
+    fireEvent.click(dec6Cell!);
+    expect(screen.getByTestId('range-start')).toHaveTextContent('2026-12-03T00:00:00');
+    expect(screen.getByTestId('range-end')).toHaveTextContent('2026-12-06T23:59:59');
+    expect(screen.getByLabelText('结束时间')).not.toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: '完成' }));
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    // 5. 点击外部清空按钮清空草稿、不提交表单且焦点归位触发器
     fireEvent.click(screen.getByRole('button', { name: '清空时间范围' }));
     expect(screen.getByTestId('range-start')).toHaveTextContent('');
     expect(screen.getByTestId('range-end')).toHaveTextContent('');
+    expect(screen.getByRole('button', { name: /日期时间范围/ })).toHaveTextContent('选择日期范围');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /日期时间范围/ }));
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('DateRangeFilter handles single-day double click, reverse range selection, inline inversion hint, and in-popover clear keeping popover open', async () => {
+    const fixedNow = new Date(2026, 11, 8, 14, 30, 45, 0);
+
+    function Harness() {
+      const [range, setRange] = useState<{
+        start: string;
+        end: string;
+        startIso?: string;
+        endIso?: string;
+        startBadInput: boolean;
+        endBadInput: boolean;
+      }>({
+        start: '',
+        end: '',
+        startBadInput: false,
+        endBadInput: false,
+      });
+      return (
+        <div>
+          <DateRangeFilter
+            startValue={range.start}
+            endValue={range.end}
+            startIso={range.startIso}
+            endIso={range.endIso}
+            startBadInput={range.startBadInput}
+            endBadInput={range.endBadInput}
+            getNow={() => fixedNow}
+            onChange={setRange}
+          />
+          <span data-testid="range-start">{range.start}</span>
+          <span data-testid="range-end">{range.end}</span>
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
+    expect(await screen.findByText('2026年12月')).toBeInTheDocument();
+
+    const dayBtn = (day: number) =>
+      document.querySelector<HTMLButtonElement>(
+        `[data-day="${new Date(2026, 11, day).toLocaleDateString('zh-CN')}"]`
+      )!;
+
+    // 1. 同一天连续点两次 -> 选中单日全天 00:00:00 ~ 23:59:59
+    fireEvent.click(dayBtn(5));
+    fireEvent.click(dayBtn(5));
+    expect(screen.getByTestId('range-start')).toHaveTextContent('2026-12-05T00:00:00');
+    expect(screen.getByTestId('range-end')).toHaveTextContent('2026-12-05T23:59:59');
+
+    // 2. 同日把开始时间调晚于结束时间 -> 弹窗底部给出即时倒挂提示
+    fireEvent.change(screen.getByLabelText('开始时间'), { target: { value: '18:00:00' } });
+    fireEvent.change(screen.getByLabelText('结束时间'), { target: { value: '09:00:00' } });
+    expect(screen.getByText('结束时间不能早于开始时间')).toBeInTheDocument();
+
+    // 3. 反向选择（先点 7 日再点 4 日）-> 自动排序为 12-04 ~ 12-07 且清除倒挂提示
+    fireEvent.click(dayBtn(7));
+    fireEvent.click(dayBtn(4));
+    expect(screen.getByTestId('range-start')).toHaveTextContent('2026-12-04T00:00:00');
+    expect(screen.getByTestId('range-end')).toHaveTextContent('2026-12-07T23:59:59');
+    expect(screen.queryByText('结束时间不能早于开始时间')).not.toBeInTheDocument();
+
+    // 4. 点击弹窗底部「清空」：清空起止值但保持弹窗打开以便立即重选
+    fireEvent.click(screen.getByRole('button', { name: '清空' }));
+    expect(screen.getByTestId('range-start')).toHaveTextContent('');
+    expect(screen.getByTestId('range-end')).toHaveTextContent('');
+    expect(screen.getByText('2026年12月')).toBeInTheDocument();
   });
 });

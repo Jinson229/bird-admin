@@ -1,6 +1,7 @@
+import { cn } from 'cn';
 import { X } from 'lucide-react';
 import { useRef, type ReactNode } from 'react';
-import { cn } from 'cn';
+import { Button } from '@/components/ui/button';
 
 export interface ClearableSelectProps {
   /** 是否存在可清除的实际业务选中值（由调用方显式判断，公共组件不推断 all/none 等业务标记）。 */
@@ -54,14 +55,16 @@ export function ClearableSelect({
     >
       <div className="min-w-0 flex-1">{children}</div>
       {showClear ? (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="icon-sm"
           aria-label={clearLabel}
           onClick={handleClear}
-          className="inline-flex size-7 shrink-0 items-center justify-center rounded-md border border-transparent text-muted-foreground outline-none transition-colors hover:border-border hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="shrink-0 text-muted-foreground hover:text-foreground"
         >
           <X className="size-3.5" aria-hidden="true" />
-        </button>
+        </Button>
       ) : null}
     </div>
   );

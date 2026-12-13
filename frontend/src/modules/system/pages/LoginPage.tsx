@@ -6,6 +6,7 @@ import { useForm } from 'react-hook-form';
 import { Navigate, useNavigate, useSearchParams } from 'react-router';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { sanitizeRedirectPath } from '@/common/auth/RouteGuard';
+import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -62,6 +63,9 @@ export function LoginPage() {
     try {
       const result = await loginMutation.mutateAsync(values);
       setSession(result.accessToken, result.user);
+      notify.dismiss('auth-logout');
+      notify.dismiss('auth-session-expired');
+      notify.success('登录成功！欢迎回来', { id: 'auth-login-success' });
       void navigate(redirectTarget, { replace: true });
     } catch (err: unknown) {
       if (applyApiValidationErrors(err, setError)) {

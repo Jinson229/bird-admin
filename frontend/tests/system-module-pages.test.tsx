@@ -129,6 +129,7 @@ describe('System module LoginPage and ChangePasswordDialog', () => {
     );
 
     expect(await screen.findByText('暂无管理员数据')).toBeInTheDocument();
+    expect(await screen.findByText('登录成功！欢迎回来')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /新建管理员/ })).toBeInTheDocument();
     expect(window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)).toBe('super-token-123');
   });

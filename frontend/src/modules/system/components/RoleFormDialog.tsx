@@ -3,8 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
-import { toast } from 'sonner';
 import { ErrorView, LoadingView } from '@/common/components/StateViews';
+import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
 import { useSubmitLock } from '@/common/navigation/TabsProvider';
@@ -148,7 +148,7 @@ function RoleFormBody({
       if (!saved) {
         return;
       }
-      toast.success(editingDetail ? '角色信息与授权已更新' : '角色创建成功');
+      notify.success(editingDetail ? '角色信息与授权已更新' : '角色创建成功');
       onSaved();
       onClose();
     } catch (err: unknown) {

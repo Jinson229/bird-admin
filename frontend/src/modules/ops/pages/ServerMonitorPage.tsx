@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { ErrorView, LoadingView } from '@/common/components/StateViews';
+import { useManualRefetch } from '@/common/hooks/use-manual-refetch';
 import { ApiError } from '@/common/http/errors';
 import { useRestoreTabScroll } from '@/common/navigation/TabsProvider';
 import { formatDateTime } from '@/common/utils/dateTime';
@@ -75,9 +76,18 @@ function DependencyCard({
 
 /** 服务运行态只读监控页：区分当前 Worker 进程指标、宿主机磁盘容量与 MySQL/Redis 实时探活。 */
 export function ServerMonitorPage() {
+  const monitorQueryKey = ['ops', 'server-monitor'] as const;
+
   const monitorQuery = useQuery({
-    queryKey: ['ops', 'server-monitor'],
+    queryKey: monitorQueryKey,
     queryFn: ({ signal }) => getOpsServerStatus(signal),
+  });
+
+  const handleManualRefresh = useManualRefetch(monitorQuery.refetch, {
+    queryKey: monitorQueryKey,
+    id: 'refresh-server-monitor',
+    successMessage: '服务运行态已刷新',
+    errorMessage: '刷新服务运行态失败',
   });
 
   useRestoreTabScroll('/ops/server', !monitorQuery.isPending);
@@ -93,9 +103,7 @@ export function ServerMonitorPage() {
           variant="outline"
           size="sm"
           disabled={monitorQuery.isFetching}
-          onClick={() => {
-            void monitorQuery.refetch();
-          }}
+          onClick={() => void handleManualRefresh()}
         >
           <RefreshCw className={`mr-1.5 size-4 ${monitorQuery.isFetching ? 'animate-spin' : ''}`} />
           刷新
