@@ -18,6 +18,26 @@ export default defineConfig({
   },
   html: {
     title: 'bird-admin',
+    favicon: './public/favicon.ico',
+    appIcon: {
+      name: 'bird-admin',
+      icons: [
+        { src: './src/common/assets/icons/apple-touch-icon.png', size: 180 },
+        { src: './src/common/assets/icons/icon-192.png', size: 192 },
+        { src: './src/common/assets/icons/icon-512.png', size: 512 },
+      ],
+    },
+    tags: [
+      {
+        tag: 'link',
+        attrs: {
+          rel: 'icon',
+          type: 'image/png',
+          sizes: '32x32',
+          href: '/favicon-32x32.png',
+        },
+      },
+    ],
   },
   server: {
     port: Number(process.env.DEV_PORT ?? 3000),

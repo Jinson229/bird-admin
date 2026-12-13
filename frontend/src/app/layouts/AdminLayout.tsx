@@ -7,12 +7,12 @@ import {
   LogOut,
   Moon,
   Search,
-  Shield,
   Sun,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
+import brandLogoUrl from '@/common/assets/icons/apple-touch-icon.png';
 import { useAuth, type AuthMenuNode } from '@/common/auth/AuthProvider';
 import { MenuIcon } from '@/common/components/MenuIcon';
 import { normalizeRoutePath } from '@/common/module/registry';
@@ -535,9 +535,12 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                 size="lg"
                 render={<Link to="/" onClick={(event) => guardedLinkClick?.(event, '/')} />}
               >
-                <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-                  <Shield className="size-4" aria-hidden="true" />
-                </div>
+                <img
+                  src={brandLogoUrl}
+                  alt=""
+                  aria-hidden="true"
+                  className="aspect-square size-8 shrink-0 rounded-lg object-cover"
+                />
                 <div className="grid flex-1 text-left text-sm leading-tight">
                   <span className="truncate font-semibold">bird-admin</span>
                   <span className="truncate text-xs text-muted-foreground">模块化管理后台</span>
