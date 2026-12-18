@@ -55,7 +55,7 @@ describe('Global top-right notifications (notify + Sonner Toaster)', () => {
     window.localStorage.clear();
   });
 
-  it('mounts Toaster at top-right without close button and pops "登录成功！欢迎回来" across login redirect', async () => {
+  it('mounts Toaster at top-right without close button and renders login welcome from backend SSE rather than hardcoded frontend toast', async () => {
     const user = userEvent.setup();
     const registry = createModuleRegistry(appModules);
 
@@ -86,8 +86,30 @@ describe('Global top-right notifications (notify + Sonner Toaster)', () => {
       return Promise.resolve(okEnvelope([]));
     });
 
+    const successSpy = vi.spyOn(notify, 'success');
     render(
-      <AppProviders queryClient={new QueryClient()} disableAutoHydrate>
+      <AppProviders
+        queryClient={new QueryClient()}
+        disableAutoHydrate
+        sseCreateChannel={() => null}
+        sseCreateClient={(opts) => ({
+          start: () => {
+            opts.onNotification?.({
+              id: 'sse-login-welcome-1',
+              level: 'success',
+              title: '登录成功',
+              content: '欢迎回来，总管理员',
+              createdAt: '2026-12-16T11:30:00+08:00',
+              category: '登录提醒',
+              topic: null,
+              durationMs: 4000,
+              progress: null,
+              action: null,
+            });
+          },
+          stop: () => undefined,
+        })}
+      >
         <MemoryRouter initialEntries={['/login']}>
           <AppRoutes registry={registry} />
         </MemoryRouter>
@@ -99,7 +121,13 @@ describe('Global top-right notifications (notify + Sonner Toaster)', () => {
     await user.click(screen.getByRole('button', { name: '登录' }));
 
     expect(await screen.findByText('bird-admin 管理后台基座已就绪')).toBeInTheDocument();
-    expect(await screen.findByText('登录成功！欢迎回来')).toBeInTheDocument();
+    expect(await screen.findByText('欢迎回来，总管理员')).toBeInTheDocument();
+    expect(successSpy).not.toHaveBeenCalledWith('登录成功！欢迎回来', expect.anything());
+
+    act(() => {
+      notify.success('配置已保存');
+    });
+    expect(await screen.findByText('配置已保存')).toBeInTheDocument();
 
     const toaster = document.querySelector('[data-sonner-toaster]');
     expect(toaster).not.toBeNull();
@@ -164,7 +192,6 @@ describe('Global top-right notifications (notify + Sonner Toaster)', () => {
     await user.type(screen.getByLabelText('密码'), 'BobPass#2026');
     await user.click(screen.getByRole('button', { name: '登录' }));
     expect(await screen.findByText('bird-admin 管理后台基座已就绪')).toBeInTheDocument();
-    expect(await screen.findByText('登录成功！欢迎回来')).toBeInTheDocument();
 
     // 3. 旧服务端登出请求此时才慢速完成：绝不能在新会话再次弹出「已退出登录」或把新会话踢回 /login
     successSpy.mockClear();

@@ -65,7 +65,6 @@ export function LoginPage() {
       setSession(result.accessToken, result.user);
       notify.dismiss('auth-logout');
       notify.dismiss('auth-session-expired');
-      notify.success('登录成功！欢迎回来', { id: 'auth-login-success' });
       void navigate(redirectTarget, { replace: true });
     } catch (err: unknown) {
       if (applyApiValidationErrors(err, setError)) {

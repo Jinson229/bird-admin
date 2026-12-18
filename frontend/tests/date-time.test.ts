@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatDateTime } from '@/common/utils/dateTime';
+import { formatDateTime, formatTimeShort } from '@/common/utils/dateTime';
 
 describe('readable date and time display', () => {
   it.each([
@@ -19,5 +19,20 @@ describe('readable date and time display', () => {
     expect(formatDateTime(undefined)).toBe('—');
     expect(formatDateTime(null, '从未登录')).toBe('从未登录');
     expect(formatDateTime('invalid date')).toBe('—');
+  });
+
+  it.each([
+    ['2026-12-15T20:58:12+08:00', 'Asia/Shanghai', '20:58'],
+    ['2026-12-15T20:58:12+08:00', 'UTC', '12:58'],
+    ['2026-12-31T16:05:00Z', 'Asia/Shanghai', '00:05'],
+  ])('formats short 24h HH:mm time for %s in %s', (value, zone, expected) => {
+    expect(formatTimeShort(value, '', zone)).toBe(expected);
+  });
+
+  it('formats local HH:mm time and falls back cleanly on invalid or empty input', () => {
+    expect(formatTimeShort('2026-12-15T20:58:12+08:00')).toMatch(/^\d{2}:\d{2}$/);
+    expect(formatTimeShort(null)).toBe('');
+    expect(formatTimeShort(undefined, '--:--')).toBe('--:--');
+    expect(formatTimeShort('not-a-date', '')).toBe('');
   });
 });

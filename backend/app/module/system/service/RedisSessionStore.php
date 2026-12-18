@@ -221,9 +221,12 @@ final class RedisSessionStore
     }
 
     /**
-     * 同步全量吊销目标账号的全部活跃会话并失效权限缓存（失败抛 503，绝不静默成功）。
+     * 同步全量吊销目标账号的全部活跃会话并失效权限缓存（失败抛 503，绝不静默成功），
+     * 返回本次实际清理的旧令牌哈希列表供 SSE 精准控制断开。
+     *
+     * @return list<string>
      */
-    public function revokeAllForUser(int $userId): void
+    public function revokeAllForUser(int $userId): array
     {
         $indexKey = $this->prefix(self::userTokensKey($userId));
         $ctxKey = $this->prefix(self::userContextKey($userId));
@@ -232,15 +235,19 @@ final class RedisSessionStore
             $conn = $this->connection();
             $rawHashes = $conn->command('zrange', [$indexKey, 0, -1]);
             $keysToDelete = [$indexKey, $ctxKey];
+            $revokedHashes = [];
             if (is_array($rawHashes)) {
                 foreach ($rawHashes as $hash) {
                     $strHash = (string) $hash;
                     if ($strHash !== '') {
                         $keysToDelete[] = $this->prefix(self::tokenKey($strHash));
+                        $revokedHashes[] = $strHash;
                     }
                 }
             }
             $conn->command('del', [$keysToDelete]);
+
+            return $revokedHashes;
         } catch (Throwable $e) {
             $this->failClosed('revokeAllForUser', $e);
         }
@@ -336,6 +343,23 @@ final class RedisSessionStore
         string $sessionId,
         ?string $currentTokenHash = null,
     ): bool {
+        return $this->revokeSessionByIdReturningHash(
+            $userId,
+            $activeSessionVersion,
+            $sessionId,
+            $currentTokenHash,
+        ) !== null;
+    }
+
+    /**
+     * 按派生 session_id 下线当前账号的其他单个在线设备，成功时返回被吊销令牌哈希供 SSE 精准断开。
+     */
+    public function revokeSessionByIdReturningHash(
+        int $userId,
+        int $activeSessionVersion,
+        string $sessionId,
+        ?string $currentTokenHash = null,
+    ): ?string {
         if ($currentTokenHash !== null && hash_equals(self::deriveSessionId($currentTokenHash), $sessionId)) {
             throw new ValidationException('Cannot revoke the current active session; use logout instead.', [
                 'session_id' => ['Cannot revoke the current active session; use logout instead.'],
@@ -351,7 +375,7 @@ final class RedisSessionStore
             $rawHashes = $conn->command('zrange', [$indexKey, 0, -1]);
 
             if (!is_array($rawHashes) || $rawHashes === []) {
-                return false;
+                return null;
             }
 
             foreach ($rawHashes as $rawHash) {
@@ -368,10 +392,10 @@ final class RedisSessionStore
                 $conn->command('del', [[$tokenKey]]);
                 $conn->command('zrem', [$indexKey, $hash]);
 
-                return $decoded !== null && $ttl > 0;
+                return $decoded !== null && $ttl > 0 ? $hash : null;
             }
 
-            return false;
+            return null;
         } catch (Throwable $e) {
             $this->failClosed('revokeSessionById', $e);
         }
@@ -379,13 +403,30 @@ final class RedisSessionStore
 
     /**
      * 批量下线当前账号除当前设备外的全部其他在线会话并清理悬空索引，返回实际吊销的活跃会话数。
-     * 先完成只读扫描并批量 DEL 令牌键，仅在 DEL 成功后才 ZREM 清理索引，避免中途故障导致仍有效会话丢失索引。
      */
     public function revokeOtherSessions(
         int $userId,
         int $activeSessionVersion,
         ?string $currentTokenHash = null,
     ): int {
+        return $this->revokeOtherSessionsWithHashes(
+            $userId,
+            $activeSessionVersion,
+            $currentTokenHash,
+        )['revoked_count'];
+    }
+
+    /**
+     * 批量下线当前账号除当前设备外的全部其他在线会话并清理悬空索引，返回实际吊销数与被吊销令牌哈希列表。
+     * 先完成只读扫描并批量 DEL 令牌键，仅在 DEL 成功后才 ZREM 清理索引，避免中途故障导致仍有效会话丢失索引。
+     *
+     * @return array{revoked_count: int, token_hashes: list<string>}
+     */
+    public function revokeOtherSessionsWithHashes(
+        int $userId,
+        int $activeSessionVersion,
+        ?string $currentTokenHash = null,
+    ): array {
         $indexKey = $this->prefix(self::userTokensKey($userId));
         $now = $this->now();
 
@@ -395,7 +436,7 @@ final class RedisSessionStore
             $rawHashes = $conn->command('zrange', [$indexKey, 0, -1]);
 
             if (!is_array($rawHashes) || $rawHashes === []) {
-                return 0;
+                return ['revoked_count' => 0, 'token_hashes' => []];
             }
 
             $revokedCount = 0;
@@ -431,7 +472,10 @@ final class RedisSessionStore
                 $conn->command('zrem', [$indexKey, $hash]);
             }
 
-            return $revokedCount;
+            return [
+                'revoked_count' => $revokedCount,
+                'token_hashes' => $hashesToRemove,
+            ];
         } catch (Throwable $e) {
             $this->failClosed('revokeOtherSessions', $e);
         }

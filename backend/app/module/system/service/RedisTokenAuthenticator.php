@@ -55,7 +55,8 @@ final class RedisTokenAuthenticator implements AuthenticatorInterface
                     $context['permissions'],
                     $context['data_scope'],
                     $context['is_super_admin'],
-                    $tokenHash
+                    $tokenHash,
+                    $tokenPayload['session_version']
                 ),
                 $store,
                 $tokenPayload['session_version']

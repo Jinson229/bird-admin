@@ -13,6 +13,7 @@ use app\common\exception\TooManyRequestsException;
 use app\common\exception\ValidationException;
 use app\common\http\JsonSerializer;
 use app\common\http\RequestId;
+use app\common\sse\SseNotifier;
 use app\module\system\enum\UserStatus;
 use app\module\system\event\AdminLoggedOutEvent;
 use app\module\system\event\AdminLoginFailedEvent;
@@ -82,18 +83,22 @@ final class AuthService
 
     private ?RbacResolver $rbacResolver;
 
+    private ?SseNotifier $sseNotifier;
+
     public function __construct(
         ?RedisSessionStore $sessionStore = null,
         ?LoginRateLimiter $rateLimiter = null,
         ?EventBus $eventBus = null,
         ?MenuService $menuService = null,
         ?RbacResolver $rbacResolver = null,
+        ?SseNotifier $sseNotifier = null,
     ) {
         $this->sessionStore = $sessionStore;
         $this->rateLimiter = $rateLimiter;
         $this->eventBus = $eventBus;
         $this->menuService = $menuService;
         $this->rbacResolver = $rbacResolver;
+        $this->sseNotifier = $sseNotifier;
     }
 
     /**
@@ -274,6 +279,19 @@ final class AuthService
             $requestId,
             $nowIso
         ));
+
+        // 为本次新签发令牌登记一次性短 TTL 登录欢迎通知，前端建立 SSE 连接后自动接收并消费即焚
+        $displayName = trim($userPayload['nickname']);
+        if ($displayName === '') {
+            $displayName = $userPayload['username'];
+        }
+        $this->resolveSseNotifier()->queuePendingForToken($issued['token_hash'], [
+            'level' => 'success',
+            'title' => '登录成功',
+            'content' => sprintf('欢迎回来，%s', $displayName),
+            'category' => '登录提醒',
+            'duration_ms' => 4000,
+        ]);
 
         return [
             'access_token' => $issued['token'],
@@ -472,16 +490,18 @@ final class AuthService
     {
         $userId = (int) $authContext->userId();
         $activeVersion = $this->resolveAuthoritativeSessionVersion($authContext);
-        $revoked = $this->resolveSessionStore()->revokeSessionById(
+        $revokedTokenHash = $this->resolveSessionStore()->revokeSessionByIdReturningHash(
             $userId,
             $activeVersion,
             $sessionId,
             $authContext->tokenHash()
         );
 
-        if (!$revoked) {
+        if ($revokedTokenHash === null) {
             throw new NotFoundException('Online session not found');
         }
+
+        $this->resolveSseNotifier()->revokeTokenSessions([$revokedTokenHash], 'session_revoked');
     }
 
     /**
@@ -493,13 +513,17 @@ final class AuthService
     {
         $userId = (int) $authContext->userId();
         $activeVersion = $this->resolveAuthoritativeSessionVersion($authContext);
-        $revokedCount = $this->resolveSessionStore()->revokeOtherSessions(
+        $result = $this->resolveSessionStore()->revokeOtherSessionsWithHashes(
             $userId,
             $activeVersion,
             $authContext->tokenHash()
         );
 
-        return ['revoked_count' => $revokedCount];
+        if ($result['token_hashes'] !== []) {
+            $this->resolveSseNotifier()->revokeTokenSessions($result['token_hashes'], 'session_revoked');
+        }
+
+        return ['revoked_count' => $result['revoked_count']];
     }
 
     /**
@@ -512,6 +536,7 @@ final class AuthService
 
         if ($tokenHash !== null) {
             $this->resolveSessionStore()->revokeSingleToken($tokenHash, $userId);
+            $this->resolveSseNotifier()->revokeTokenSessions([$tokenHash], 'logout');
         }
 
         $row = UserTable::find($userId, [UserTable::ID, UserTable::USERNAME]);
@@ -540,7 +565,7 @@ final class AuthService
         $newHash = password_hash($newPassword, PASSWORD_DEFAULT);
         $nowDb = $this->nowDateTime()->format('Y-m-d H:i:s');
 
-        TransactionManager::run(static function () use ($userId, $currentPassword, $newHash, $nowDb): void {
+        $newSessionVersion = TransactionManager::run(static function () use ($userId, $currentPassword, $newHash, $nowDb): int {
             $lockedRow = UserTable::findByIdForUpdate($userId);
             if ($lockedRow === null) {
                 throw new AuthException('Account does not exist');
@@ -569,10 +594,19 @@ final class AuthService
             if ($affected !== 1) {
                 throw new AuthException('Password or session state changed concurrently');
             }
+
+            return $expectedVersion + 1;
         });
 
         // 数据库事务已提交，响应前同步清理 Redis 会话与权限缓存；若存储故障则直接抛 HTTP 503
-        $this->resolveSessionStore()->revokeAllForUser($userId);
+        $revokedHashes = $this->resolveSessionStore()->revokeAllForUser($userId);
+        $this->resolveSseNotifier()->revokeUserSessions(
+            $userId,
+            'password_changed',
+            $newSessionVersion,
+            $revokedHashes,
+            false
+        );
     }
 
     /**
@@ -777,6 +811,17 @@ final class AuthService
     private function resolveEventBus(): EventBus
     {
         return $this->eventBus ?? EventBus::instance();
+    }
+
+    private function resolveSseNotifier(): SseNotifier
+    {
+        if ($this->sseNotifier !== null) {
+            return $this->sseNotifier;
+        }
+
+        $resolved = Container::get(SseNotifier::class);
+
+        return $resolved instanceof SseNotifier ? $resolved : new SseNotifier();
     }
 
     private function nowDateTime(): DateTimeImmutable

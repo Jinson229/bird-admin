@@ -1,11 +1,29 @@
-import { Route, Routes } from 'react-router';
+import { useEffect } from 'react';
+import { Route, Routes, useNavigate } from 'react-router';
 import { RouteGuard } from '@/common/auth/RouteGuard';
 import { EmptyView } from '@/common/components/StateViews';
 import { ModuleRegistryProvider } from '@/common/module/ModuleRegistryContext';
 import type { ModuleRegistry } from '@/common/module/types';
 import { TabsProvider, useRestoreTabScroll } from '@/common/navigation/TabsProvider';
+import { useSseNotificationContextOptional } from '@/common/sse';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { AdminLayout } from './layouts/AdminLayout';
+
+function SseRouterNavigatorBridge() {
+  const navigate = useNavigate();
+  const sseCtx = useSseNotificationContextOptional();
+
+  useEffect(() => {
+    if (!sseCtx) {
+      return;
+    }
+    return sseCtx.registerNavigator((to) => {
+      void navigate(to);
+    });
+  }, [sseCtx, navigate]);
+
+  return null;
+}
 
 export interface AppRoutesProps {
   registry: ModuleRegistry;
@@ -36,6 +54,7 @@ function DashboardOverview({ moduleCount }: { moduleCount: number }) {
 export function AppRoutes({ registry }: AppRoutesProps) {
   return (
     <ModuleRegistryProvider registry={registry}>
+      <SseRouterNavigatorBridge />
       <TabsProvider registry={registry}>
         <Routes>
           {registry.publicRoutes.map((route) => (

@@ -13,6 +13,7 @@ use app\common\exception\ForbiddenException;
 use app\common\exception\NotFoundException;
 use app\common\exception\ValidationException;
 use app\common\http\JsonSerializer;
+use app\common\sse\SseNotifier;
 use app\module\system\enum\DataScopeType;
 use app\module\system\enum\UserStatus;
 use app\module\system\table\DeptTable;
@@ -62,12 +63,16 @@ final class UserService
 
     private ?RoleService $roleService;
 
+    private ?SseNotifier $sseNotifier;
+
     public function __construct(
         ?RedisSessionStore $sessionStore = null,
         ?RoleService $roleService = null,
+        ?SseNotifier $sseNotifier = null,
     ) {
         $this->sessionStore = $sessionStore;
         $this->roleService = $roleService;
+        $this->sseNotifier = $sseNotifier;
     }
 
     /**
@@ -322,7 +327,7 @@ final class UserService
         $probedRoleIds = UserRoleTable::findRoleIdsByUserId($id);
         $roleIdsToLock = array_values(array_unique([...$probedRoleIds, ...$requestedRoleIds]));
 
-        $shouldRevokeAll = TransactionManager::run(static function () use (
+        $minValidVersionAfterDisable = TransactionManager::run(static function () use (
             $actor,
             $id,
             $input,
@@ -333,7 +338,7 @@ final class UserService
             $requestedRoleIds,
             $roleIdsToLock,
             $nowDb,
-        ): bool {
+        ): ?int {
             $departments = !$actor->isSuperAdmin() ? DeptTable::lockAllForShare() : null;
             // 1. 锁序第 1 环：若请求传入非空 dept_id，在获取任何下游锁之前先对目标部门加 FOR SHARE 锁
             $lockedTargetDept = null;
@@ -463,15 +468,27 @@ final class UserService
                     UserTable::incrementSessionVersion($id, $nowDb);
                 }
 
-                return true;
+                $latestRow = UserTable::find($id, [UserTable::SESSION_VERSION]);
+                $minValidVersion = is_array($latestRow)
+                    ? (int) ($latestRow[UserTable::SESSION_VERSION] ?? 1)
+                    : 1;
+
+                return $minValidVersion;
             }
 
-            return false;
+            return null;
         });
 
         // 事务已提交，响应前同步清理 Redis；失败直抛 HTTP 503
-        if ($shouldRevokeAll) {
-            $this->resolveSessionStore()->revokeAllForUser($id);
+        if ($minValidVersionAfterDisable !== null) {
+            $revokedHashes = $this->resolveSessionStore()->revokeAllForUser($id);
+            $this->resolveSseNotifier()->revokeUserSessions(
+                $id,
+                'account_disabled',
+                $minValidVersionAfterDisable,
+                $revokedHashes,
+                false
+            );
         } else {
             $this->resolveSessionStore()->invalidateUserContext($id);
         }
@@ -488,7 +505,7 @@ final class UserService
         $newHash = password_hash($newPassword, PASSWORD_DEFAULT);
 
         $roleIds = UserRoleTable::findRoleIdsByUserId($id);
-        TransactionManager::run(static function () use ($actor, $id, $newHash, $nowDb, $roleIds): void {
+        $newSessionVersion = TransactionManager::run(static function () use ($actor, $id, $newHash, $nowDb, $roleIds): int {
             $departments = !$actor->isSuperAdmin() ? DeptTable::lockAllForShare() : null;
             $lockedMenus = !$actor->isSuperAdmin() ? MenuTable::lockAllForShare() : [];
             $lockedRoles = RoleTable::lockByIdsForShare($roleIds);
@@ -507,9 +524,18 @@ final class UserService
             UserTable::incrementSessionVersion($id, $nowDb, [
                 UserTable::PASSWORD_HASH => $newHash,
             ]);
+
+            return ((int) ($existing[UserTable::SESSION_VERSION] ?? 1)) + 1;
         });
 
-        $this->resolveSessionStore()->revokeAllForUser($id);
+        $revokedHashes = $this->resolveSessionStore()->revokeAllForUser($id);
+        $this->resolveSseNotifier()->revokeUserSessions(
+            $id,
+            'password_reset',
+            $newSessionVersion,
+            $revokedHashes,
+            false
+        );
     }
 
     /**
@@ -520,7 +546,7 @@ final class UserService
         $nowDb = $this->nowDbString();
 
         $roleIds = UserRoleTable::findRoleIdsByUserId($id);
-        TransactionManager::run(static function () use ($actor, $id, $nowDb, $roleIds): void {
+        $newSessionVersion = TransactionManager::run(static function () use ($actor, $id, $nowDb, $roleIds): int {
             $departments = !$actor->isSuperAdmin() ? DeptTable::lockAllForShare() : null;
             $lockedMenus = !$actor->isSuperAdmin() ? MenuTable::lockAllForShare() : [];
             $lockedRoles = RoleTable::lockByIdsForShare($roleIds);
@@ -537,9 +563,18 @@ final class UserService
             self::assertTargetRolesCovered($actor, $id, $currentRoleIds, $lockedRoles, $lockedMenus, $targetDeptId, $departments);
 
             UserTable::incrementSessionVersion($id, $nowDb);
+
+            return ((int) ($existing[UserTable::SESSION_VERSION] ?? 1)) + 1;
         });
 
-        $this->resolveSessionStore()->revokeAllForUser($id);
+        $revokedHashes = $this->resolveSessionStore()->revokeAllForUser($id);
+        $this->resolveSseNotifier()->revokeUserSessions(
+            $id,
+            'kicked',
+            $newSessionVersion,
+            $revokedHashes,
+            false
+        );
     }
 
     /**
@@ -594,7 +629,14 @@ final class UserService
             RbacMetaTable::bumpVersion();
         });
 
-        $this->resolveSessionStore()->revokeAllForUser($id);
+        $revokedHashes = $this->resolveSessionStore()->revokeAllForUser($id);
+        $this->resolveSseNotifier()->revokeUserSessions(
+            $id,
+            'account_deleted',
+            null,
+            $revokedHashes,
+            true
+        );
     }
 
     /**
@@ -787,6 +829,17 @@ final class UserService
         $resolved = Container::get(RoleService::class);
 
         return $resolved instanceof RoleService ? $resolved : new RoleService();
+    }
+
+    private function resolveSseNotifier(): SseNotifier
+    {
+        if ($this->sseNotifier !== null) {
+            return $this->sseNotifier;
+        }
+
+        $resolved = Container::get(SseNotifier::class);
+
+        return $resolved instanceof SseNotifier ? $resolved : new SseNotifier();
     }
 
     private function nowDbString(): string

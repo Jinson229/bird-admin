@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "94262bec890cee6e1911b9a8d9c5eefb",
+    "content-hash": "75f562235d5417fa076e8def573811e0",
     "packages": [
         {
             "name": "brick/math",
@@ -6267,6 +6267,67 @@
             },
             "time": "2026-10-24T05:06:43+00:00",
             "published-time": "2026-10-25T02:55:21+00:00"
+        },
+        {
+            "name": "workerman/redis",
+            "version": "v2.1.1",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/workerman-php/redis.git",
+                "reference": "9473ca8a1ac066af6cc8208d3a6bec1e0359d943"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/workerman-php/redis/zipball/9473ca8a1ac066af6cc8208d3a6bec1e0359d943",
+                "reference": "9473ca8a1ac066af6cc8208d3a6bec1e0359d943",
+                "shasum": ""
+            },
+            "require": {
+                "php": ">=7.2",
+                "workerman/workerman": "^4.1.0||^5.0.0"
+            },
+            "require-dev": {
+                "phpstan/phpstan": ">=2.2.1",
+                "phpunit/phpunit": "^8.5 || ^9.6 || ^10.5 || ^11.5 || ^12.0",
+                "revolt/event-loop": "^1.0"
+            },
+            "suggest": {
+                "revolt/event-loop": "Enables coroutine-style synchronous return values when no callback is provided (requires PHP >=8.1)."
+            },
+            "type": "library",
+            "autoload": {
+                "psr-4": {
+                    "Workerman\\Redis\\": "./src"
+                }
+            },
+            "notification-url": "https://packagist.org/downloads/",
+            "license": [
+                "MIT"
+            ],
+            "authors": [
+                {
+                    "name": "walkor",
+                    "email": "walkor@workerman.net",
+                    "homepage": "https://www.workerman.net",
+                    "role": "Developer"
+                }
+            ],
+            "description": "Asynchronous redis client for Workerman. Supports callback and Revolt-coroutine modes.",
+            "homepage": "http://www.workerman.net",
+            "keywords": [
+                "DragonFly",
+                "async",
+                "coroutine",
+                "non-blocking",
+                "redis",
+                "workerman"
+            ],
+            "support": {
+                "issues": "https://github.com/workerman-php/redis/issues",
+                "source": "https://github.com/workerman-php/redis/tree/v2.1.1"
+            },
+            "time": "2026-11-26T15:27:41+00:00",
+            "published-time": "2026-11-26T15:30:32+00:00"
         },
         {
             "name": "workerman/webman-framework",

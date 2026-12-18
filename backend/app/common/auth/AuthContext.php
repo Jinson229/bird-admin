@@ -26,6 +26,8 @@ final class AuthContext
 
     private ?string $tokenHash;
 
+    private ?int $sessionVersion;
+
     /**
      * @param list<string> $permissions
      * @param array<string, mixed> $dataScope
@@ -36,12 +38,14 @@ final class AuthContext
         array $dataScope = [],
         bool $isSuperAdmin = false,
         ?string $tokenHash = null,
+        ?int $sessionVersion = null,
     ) {
         $this->userId = $userId;
         $this->permissions = array_values(array_unique($permissions));
         $this->dataScope = $dataScope;
         $this->isSuperAdmin = $isSuperAdmin;
         $this->tokenHash = $tokenHash !== null && trim($tokenHash) !== '' ? trim($tokenHash) : null;
+        $this->sessionVersion = $sessionVersion;
     }
 
     public function userId(): int|string
@@ -88,6 +92,14 @@ final class AuthContext
     public function tokenHash(): ?string
     {
         return $this->tokenHash;
+    }
+
+    /**
+     * 返回当前会话令牌签发时对应的持久化 session_version（供 SSE 长连接版本边界防误伤）。
+     */
+    public function sessionVersion(): ?int
+    {
+        return $this->sessionVersion;
     }
 
     public static function bind(self $context): void
