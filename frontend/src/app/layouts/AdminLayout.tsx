@@ -65,7 +65,6 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
@@ -587,7 +586,6 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
 
         <SidebarContent>
           <SidebarGroup>
-            <SidebarGroupLabel>导航菜单</SidebarGroupLabel>
             <SidebarGroupContent>
               <SidebarMenu aria-label="主导航">
                 <SidebarMenuItem>
