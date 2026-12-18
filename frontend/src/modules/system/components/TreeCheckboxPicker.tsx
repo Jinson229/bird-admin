@@ -1,9 +1,9 @@
 import { cn } from 'cn';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { ClearableInput } from '@/common/components/ClearableInput';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
-import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
 export interface TreeCheckboxNode {
@@ -186,13 +186,14 @@ export function TreeCheckboxPicker({
     >
       {searchable ? (
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Input
+          <ClearableInput
             type="search"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             aria-label={`搜索${ariaLabel}`}
             placeholder="搜索名称或权限码"
-            className="min-w-32 flex-1"
+            clearLabel={`清除${ariaLabel}搜索`}
+            wrapperClassName="w-auto min-w-32 flex-1"
             disabled={disabled}
           />
           <Button type="button" variant="outline" size="sm" disabled={disabled || Boolean(query)} onClick={() => setCollapsedIds(new Set())}>

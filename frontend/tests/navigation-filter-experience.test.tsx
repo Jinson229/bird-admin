@@ -152,6 +152,7 @@ describe('End-to-end navigation state preservation, scroll clamping, clearable f
   });
 
   it('preserves Users/Roles/Depts/Logs state & clamped <main> scroll across tab roundtrips, resets on close/reopen, and submits whole-second ISO date ranges', async () => {
+    const user = userEvent.setup();
     const requestedUrls: string[] = [];
 
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
@@ -300,8 +301,24 @@ describe('End-to-end navigation state preservation, scroll clamping, clearable f
     // 1. 管理员页：翻页到第 2 页 + 修改未提交草稿 + 设置 <main> scrollTop = 420
     expect(await screen.findByText('alice')).toBeInTheDocument();
     await waitFor(() => expect(document.title).toBe('管理员管理'));
-    fireEvent.click(screen.getByRole('button', { name: '2' }));
+    fireEvent.click(screen.getByRole('button', { name: '第 2 页' }));
     await waitFor(() => expect(requestedUrls.some((u) => u.includes('page=2'))).toBe(true));
+
+    // 切换每页条数为 50：立即以 page=1&page_size=50 重新查询，后续标签往返保留该条数
+    const usersUrlCount = () =>
+      requestedUrls.filter((u) => u.startsWith('/api/v1/system/users?')).length;
+    const usersRequestsBeforeSwitch = usersUrlCount();
+    const pageSizeSelect = await screen.findByRole('combobox', { name: '每页条数' });
+    await user.click(pageSizeSelect);
+    await user.click(await screen.findByRole('option', { name: '50' }));
+    await waitFor(() => {
+      const usersUrls = requestedUrls.filter((u) => u.startsWith('/api/v1/system/users?'));
+      expect(usersUrls.length).toBeGreaterThan(usersRequestsBeforeSwitch);
+      const lastUsersUrl = usersUrls.at(-1) ?? '';
+      expect(lastUsersUrl).toContain('page=1');
+      expect(lastUsersUrl).toContain('page_size=50');
+    });
+
     fireEvent.change(screen.getByLabelText('按用户名筛选'), { target: { value: 'unsubmitted_draft' } });
 
     const mainScroll = document.querySelector('[data-slot="admin-main-scroll"]') as HTMLElement;
@@ -322,6 +339,7 @@ describe('End-to-end navigation state preservation, scroll clamping, clearable f
     fireEvent.click(within(tablist).getByRole('tab', { name: '管理员管理' }));
     expect(await screen.findByText('alice')).toBeInTheDocument();
     expect(screen.getByLabelText('按用户名筛选')).toHaveValue('unsubmitted_draft');
+    expect(screen.getByRole('combobox', { name: '每页条数' })).toHaveTextContent('50');
     await waitFor(() => expect(mainScroll.scrollTop).toBe(200));
 
     // 切回部门页：收起态依然保留（「研发中心」保持隐藏）
@@ -334,6 +352,7 @@ describe('End-to-end navigation state preservation, scroll clamping, clearable f
     fireEvent.click(within(mainNav).getByRole('link', { name: '管理员管理' }));
     expect(await screen.findByText('alice')).toBeInTheDocument();
     expect(screen.getByLabelText('按用户名筛选')).toHaveValue('');
+    expect(screen.getByRole('combobox', { name: '每页条数' })).toHaveTextContent('20');
 
     // 5. 登录日志页：打开范围选择器点击快捷范围「今天」不自动请求 -> 点「查询」发送带时区整秒 ISO 8601
     fireEvent.click(within(mainNav).getByRole('button', { name: '运维管理' }));

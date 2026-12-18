@@ -10,7 +10,9 @@ import {
 import { useMemo, useState } from 'react';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
+import { ClearableInput } from '@/common/components/ClearableInput';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
+import { DataTableCard } from '@/common/components/DataTableCard';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
 import { notify } from '@/common/feedback/notify';
 import { useManualRefetch } from '@/common/hooks/use-manual-refetch';
@@ -19,7 +21,6 @@ import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsPr
 import { formatDateTime } from '@/common/utils/dateTime';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -27,7 +28,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
 import {
   Select,
   SelectContent,
@@ -250,13 +250,14 @@ export function DeptsPage() {
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardContent className="space-y-4">
+      <DataTableCard
+        toolbar={
           <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
-            <Input
+            <ClearableInput
               aria-label="按部门名称筛选"
               placeholder="部门名称"
-              className="w-48"
+              clearLabel="清除部门名称筛选"
+              wrapperClassName="w-48"
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
             />
@@ -306,6 +307,7 @@ export function DeptsPage() {
                 size="icon"
                 aria-label="刷新部门树"
                 onClick={() => void handleManualRefresh()}
+                disabled={deptsQuery.isFetching}
               >
                 <RefreshCw
                   className={deptsQuery.isFetching ? 'size-4 animate-spin' : 'size-4'}
@@ -320,24 +322,27 @@ export function DeptsPage() {
               </PermissionGuard>
             </div>
           </form>
-
-          {deptsQuery.isPending ? (
-            <LoadingView label="正在加载部门树..." />
-          ) : deptsQuery.isError ? (
-            <ErrorView
-              title="加载部门树失败"
-              message={errorMessage}
-              requestId={requestId}
-              onRetry={() => void deptsQuery.refetch()}
-            />
-          ) : visibleRows.length === 0 ? (
-            <EmptyView
-              title="暂无匹配的部门"
-              description="请尝试调整筛选条件，或点击右上角新建根部门。"
-            />
-          ) : (
-            <div className="rounded-md border">
-              <Table>
+        }
+        isPending={deptsQuery.isPending}
+        isError={deptsQuery.isError}
+        isEmpty={visibleRows.length === 0}
+        loadingView={<LoadingView label="正在加载部门树..." />}
+        errorView={
+          <ErrorView
+            title="加载部门树失败"
+            message={errorMessage}
+            requestId={requestId}
+            onRetry={() => void deptsQuery.refetch()}
+          />
+        }
+        emptyView={
+          <EmptyView
+            title="暂无匹配的部门"
+            description="请尝试调整筛选条件，或点击右上角新建根部门。"
+          />
+        }
+      >
+        <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>部门名称</TableHead>
@@ -381,7 +386,7 @@ export function DeptsPage() {
                         </TableCell>
                         <TableCell>{node.sort}</TableCell>
                         <TableCell>
-                          <Badge variant={node.status === 1 ? 'default' : 'secondary'}>
+                          <Badge variant={node.status === 1 ? 'default' : 'destructive'}>
                             {node.status === 1 ? '启用' : '禁用'}
                           </Badge>
                         </TableCell>
@@ -436,11 +441,8 @@ export function DeptsPage() {
                     );
                   })}
                 </TableBody>
-              </Table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+        </Table>
+      </DataTableCard>
 
       <DeptFormDialog
         open={formOpen}

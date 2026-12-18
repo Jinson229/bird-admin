@@ -72,7 +72,7 @@ describe('DeptsPage: tree interactions, permission hiding, submit lock, 422/409 
             ancestors: '/1/',
             name: '研发中心',
             sort: 1,
-            status: 1,
+            status: 0,
             remark: '技术部',
             created_at: '2026-12-06T08:00:00+08:00',
             updated_at: '2026-12-06T08:00:00+08:00',
@@ -143,6 +143,8 @@ describe('DeptsPage: tree interactions, permission hiding, submit lock, 422/409 
 
     expect(await screen.findByText('总公司')).toBeInTheDocument();
     expect(screen.getByText('研发中心')).toBeInTheDocument();
+    // 禁用态 Badge 统一采用 destructive 红色警示样式
+    expect(screen.getByText('禁用').className).toContain('text-destructive');
 
     // 收起与展开节点
     await user.click(screen.getByRole('button', { name: '收起 总公司' }));
@@ -260,7 +262,7 @@ describe('MenusPage: type-linked form, immutable code, permission-options, and r
             permission_code: 'system:user:list',
             sort: 10,
             visible: true,
-            status: 1,
+            status: 0,
             created_at: null,
             updated_at: null,
             children: [],
@@ -318,6 +320,7 @@ describe('MenusPage: type-linked form, immutable code, permission-options, and r
 
     expect(await screen.findByText('系统管理')).toBeInTheDocument();
     expect(screen.getByText('管理员管理')).toBeInTheDocument();
+    expect(screen.getByText('禁用').className).toContain('text-destructive');
 
     await user.click(screen.getByRole('button', { name: '操作 管理员管理' }));
     await user.click(await screen.findByRole('menuitem', { name: '编辑' }));
@@ -479,6 +482,8 @@ describe('MenusPage: type-linked form, immutable code, permission-options, and r
     await user.click(screen.getByLabelText('快速绑定已注册前端路由'));
     await user.click(await screen.findByRole('option', { name: '部门管理 (/system/depts)' }));
     expect(routePathInput).toHaveValue('/system/depts');
+    // 编程式 setValue 回填后清除按钮显隐与真实字段值同步
+    expect(screen.getByRole('button', { name: '清除路由路径' })).toBeInTheDocument();
     expect(screen.queryByText(/该路径尚未在前端模块路由表注册/)).not.toBeInTheDocument();
     expect(screen.getByLabelText(/绑定权限码/)).toHaveTextContent('system:dept:list');
 

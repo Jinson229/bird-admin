@@ -893,7 +893,16 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
     );
 
     expect(await screen.findByText('Carol')).toBeInTheDocument();
-    expect(screen.getByText('共 45 条记录，第 1 / 3 页')).toBeInTheDocument();
+    expect(screen.getByText('共 45 条，第 1 / 3 页')).toBeInTheDocument();
+
+    // 筛选文本框一键清除仅修改草稿，不自动发起查询请求
+    const usernameInput = screen.getByLabelText('按用户名筛选');
+    fireEvent.change(usernameInput, { target: { value: 'temp_draft' } });
+    expect(usernameInput).toHaveValue('temp_draft');
+    const requestCountBeforeClear = requestedUrls.length;
+    fireEvent.click(screen.getByRole('button', { name: '清除用户名筛选' }));
+    expect(usernameInput).toHaveValue('');
+    expect(requestedUrls).toHaveLength(requestCountBeforeClear);
 
     // 切换 Base UI Select 状态筛选为「禁用」并点击搜索，确认透传 status=0
     await user.click(screen.getByRole('combobox', { name: '按状态筛选' }));
@@ -907,6 +916,33 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
     await user.click(screen.getByRole('button', { name: '下一页' }));
     await waitFor(() => {
       expect(requestedUrls.some((u) => u.includes('page=2'))).toBe(true);
+    });
+
+    // 切换 page_size=50：重置 page=1 并立即按新条数重新查询
+    await user.click(screen.getByRole('combobox', { name: '每页条数' }));
+    await user.click(await screen.findByRole('option', { name: '50' }));
+    await waitFor(() => {
+      const last = new URLSearchParams((requestedUrls.at(-1) ?? '').split('?')[1] ?? '');
+      expect(last.get('page')).toBe('1');
+      expect(last.get('page_size')).toBe('50');
+      expect(last.get('status')).toBe('0');
+    });
+
+    // 点击查询保留当前 page_size=50
+    await user.click(screen.getByRole('button', { name: /查询/ }));
+    await waitFor(() => {
+      const last = new URLSearchParams((requestedUrls.at(-1) ?? '').split('?')[1] ?? '');
+      expect(last.get('page')).toBe('1');
+      expect(last.get('page_size')).toBe('50');
+    });
+
+    // 重置恢复默认 page=1 与 page_size=20 并清空筛选
+    await user.click(screen.getByRole('button', { name: '重置' }));
+    await waitFor(() => {
+      const last = new URLSearchParams((requestedUrls.at(-1) ?? '').split('?')[1] ?? '');
+      expect(last.get('page')).toBe('1');
+      expect(last.get('page_size')).toBe('20');
+      expect(last.get('status')).toBeNull();
     });
   });
 

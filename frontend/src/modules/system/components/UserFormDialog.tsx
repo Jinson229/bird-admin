@@ -3,7 +3,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
+import { ClearableInput } from '@/common/components/ClearableInput';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
+import { ClearableTextarea } from '@/common/components/ClearableTextarea';
 import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
@@ -29,7 +31,6 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
-import { Textarea } from '@/components/ui/textarea';
 import { createSystemUser, updateSystemUser } from '../api/users';
 import {
   createUserFormSchema,
@@ -225,8 +226,9 @@ function CreateUserForm({
 
         <Field data-invalid={Boolean(errors.username) || undefined}>
           <FieldLabel htmlFor="user-create-username">用户名</FieldLabel>
-          <Input
+          <ClearableInput
             id="user-create-username"
+            clearLabel="清除用户名"
             aria-invalid={Boolean(errors.username)}
             disabled={isPending}
             {...register('username')}
@@ -236,9 +238,10 @@ function CreateUserForm({
 
         <Field data-invalid={Boolean(errors.password) || undefined}>
           <FieldLabel htmlFor="user-create-password">初始密码</FieldLabel>
-          <Input
+          <ClearableInput
             id="user-create-password"
             type="password"
+            clearLabel="清除初始密码"
             aria-invalid={Boolean(errors.password)}
             disabled={isPending}
             {...register('password')}
@@ -248,8 +251,9 @@ function CreateUserForm({
 
         <Field data-invalid={Boolean(errors.nickname) || undefined}>
           <FieldLabel htmlFor="user-create-nickname">昵称</FieldLabel>
-          <Input
+          <ClearableInput
             id="user-create-nickname"
+            clearLabel="清除昵称"
             aria-invalid={Boolean(errors.nickname)}
             disabled={isPending}
             {...register('nickname')}
@@ -319,8 +323,9 @@ function CreateUserForm({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field data-invalid={Boolean(errors.email) || undefined}>
             <FieldLabel htmlFor="user-create-email">邮箱（可选）</FieldLabel>
-            <Input
+            <ClearableInput
               id="user-create-email"
+              clearLabel="清除邮箱"
               aria-invalid={Boolean(errors.email)}
               disabled={isPending}
               {...register('email')}
@@ -330,8 +335,9 @@ function CreateUserForm({
 
           <Field data-invalid={Boolean(errors.phone) || undefined}>
             <FieldLabel htmlFor="user-create-phone">联系电话（可选）</FieldLabel>
-            <Input
+            <ClearableInput
               id="user-create-phone"
+              clearLabel="清除联系电话"
               aria-invalid={Boolean(errors.phone)}
               disabled={isPending}
               {...register('phone')}
@@ -371,8 +377,9 @@ function CreateUserForm({
 
         <Field data-invalid={Boolean(errors.remark) || undefined}>
           <FieldLabel htmlFor="user-create-remark">备注</FieldLabel>
-          <Textarea
+          <ClearableTextarea
             id="user-create-remark"
+            clearLabel="清除备注"
             aria-invalid={Boolean(errors.remark)}
             disabled={isPending}
             {...register('remark')}
@@ -542,8 +549,9 @@ function UpdateUserForm({
 
         <Field data-invalid={Boolean(errors.nickname) || undefined}>
           <FieldLabel htmlFor="user-edit-nickname">昵称</FieldLabel>
-          <Input
+          <ClearableInput
             id="user-edit-nickname"
+            clearLabel="清除昵称"
             aria-invalid={Boolean(errors.nickname)}
             disabled={isPending}
             {...register('nickname')}
@@ -616,8 +624,9 @@ function UpdateUserForm({
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field data-invalid={Boolean(errors.email) || undefined}>
             <FieldLabel htmlFor="user-edit-email">邮箱（可选）</FieldLabel>
-            <Input
+            <ClearableInput
               id="user-edit-email"
+              clearLabel="清除邮箱"
               aria-invalid={Boolean(errors.email)}
               disabled={isPending}
               {...register('email')}
@@ -627,8 +636,9 @@ function UpdateUserForm({
 
           <Field data-invalid={Boolean(errors.phone) || undefined}>
             <FieldLabel htmlFor="user-edit-phone">联系电话（可选）</FieldLabel>
-            <Input
+            <ClearableInput
               id="user-edit-phone"
+              clearLabel="清除联系电话"
               aria-invalid={Boolean(errors.phone)}
               disabled={isPending}
               {...register('phone')}
@@ -668,8 +678,9 @@ function UpdateUserForm({
 
         <Field data-invalid={Boolean(errors.remark) || undefined}>
           <FieldLabel htmlFor="user-edit-remark">备注</FieldLabel>
-          <Textarea
+          <ClearableTextarea
             id="user-edit-remark"
+            clearLabel="清除备注"
             aria-invalid={Boolean(errors.remark)}
             disabled={isPending}
             {...register('remark')}

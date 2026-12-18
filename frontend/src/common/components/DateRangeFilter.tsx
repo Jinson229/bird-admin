@@ -462,7 +462,7 @@ export function DateRangeFilter({
   };
 
   return (
-    <div data-slot="date-range-filter" className="inline-flex max-w-full items-center gap-1">
+    <div data-slot="date-range-filter" className="relative inline-flex max-w-full items-center">
       <Popover open={open} onOpenChange={handleOpenChange}>
         <PopoverTrigger
           ref={triggerRef}
@@ -477,7 +477,8 @@ export function DateRangeFilter({
               title={hasAnyValue ? triggerLabel : undefined}
               className={cn(
                 'h-8 min-w-[220px] max-w-full justify-start px-2.5 text-left font-normal tabular-nums',
-                'data-[empty=true]:text-muted-foreground'
+                'data-[empty=true]:text-muted-foreground',
+                hasAnyValue && !disabled && 'pr-8'
               )}
             />
           }
@@ -636,8 +637,13 @@ export function DateRangeFilter({
           variant="ghost"
           size="icon"
           aria-label="清空时间范围"
+          onPointerDown={(event) => event.stopPropagation()}
+          onMouseDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
           onClick={() => clearRange({ keepOpen: false, focusTrigger: true })}
-          className="size-8 shrink-0 text-muted-foreground hover:text-foreground"
+          className="absolute inset-y-0 right-1.5 z-10 my-auto size-5 rounded-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground active:not-aria-[haspopup]:translate-y-0"
         >
           <X className="size-3.5" aria-hidden="true" />
         </Button>

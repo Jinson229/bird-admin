@@ -1,27 +1,23 @@
 import { useQuery } from '@tanstack/react-query';
 import { Eye, RefreshCw, Search } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { PermissionGuard } from '@/common/auth/PermissionGuard';
+import { useAuth } from '@/common/auth/AuthProvider';
+import { ClearableInput } from '@/common/components/ClearableInput';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
+import { DataTableCard } from '@/common/components/DataTableCard';
+import {
+  DataTablePagination,
+  DEFAULT_PAGE_SIZE,
+} from '@/common/components/DataTablePagination';
 import { DateRangeFilter, type DateRangeFilterHandle } from '@/common/components/DateRangeFilter';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
 import { useManualRefetch } from '@/common/hooks/use-manual-refetch';
 import { ApiError } from '@/common/http/errors';
 import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsProvider';
 import { validateAndSerializeDateRange } from '@/common/utils/dateRange';
+import { formatDateTime } from '@/common/utils/dateTime';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
-import {
-  Pagination,
-  PaginationContent,
-  PaginationItem,
-  PaginationLink,
-  PaginationNext,
-  PaginationPrevious,
-} from '@/components/ui/pagination';
 import {
   Select,
   SelectContent,
@@ -56,7 +52,7 @@ const STATUS_FILTER_ITEMS: Record<StatusFilterValue, string> = {
   '0': '失败',
 };
 
-const PAGE_SIZE = 20;
+const PAGE_SIZE = DEFAULT_PAGE_SIZE;
 
 interface LoginLogsPagePersistedState {
   readonly usernameInput: string;
@@ -95,19 +91,10 @@ function createInitialLoginLogsState(): LoginLogsPagePersistedState {
   };
 }
 
-function formatDateTime(value: string | null): string {
-  if (!value) {
-    return '-';
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-  return date.toLocaleString('zh-CN', { hour12: false });
-}
-
 /** 登录审计日志只读查询页（会话内保留筛选草稿/具体时间范围/分页、可清除下拉、快捷日期范围与只读详情弹窗）。 */
 export function LoginLogsPage() {
+  const { hasPermission } = useAuth();
+  const canView = hasPermission('ops:login-log:view');
   const [pageState, setPageState] = useTabPageState(
     '/ops/login-logs',
     createInitialLoginLogsState
@@ -176,7 +163,7 @@ export function LoginLogsPage() {
         : {}),
       appliedQuery: {
         page: 1,
-        page_size: PAGE_SIZE,
+        page_size: prev.appliedQuery.page_size,
         username: prev.usernameInput.trim() || undefined,
         client_ip: prev.clientIpInput.trim() || undefined,
         request_id: prev.requestIdInput.trim() || undefined,
@@ -198,38 +185,35 @@ export function LoginLogsPage() {
 
   const items = listQuery.data?.items ?? [];
   const total = listQuery.data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / pageState.appliedQuery.page_size));
   const currentPage = pageState.appliedQuery.page;
   const queryError = listQuery.error;
   const requestId = queryError instanceof ApiError ? queryError.requestId : null;
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardContent className="space-y-4 pt-6">
+      <DataTableCard
+        toolbar={
           <form noValidate onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
-            <InputGroup className="w-44">
-              <InputGroupAddon>
-                <Search aria-hidden="true" />
-              </InputGroupAddon>
-              <InputGroupInput
-                aria-label="用户名"
-                placeholder="用户名"
-                value={pageState.usernameInput}
-                onChange={(e) =>
-                  setPageState((prev) => ({ ...prev, usernameInput: e.target.value }))
-                }
-              />
-            </InputGroup>
+            <ClearableInput
+              aria-label="用户名"
+              placeholder="用户名"
+              clearLabel="清除用户名筛选"
+              wrapperClassName="w-44"
+              value={pageState.usernameInput}
+              onChange={(e) =>
+                setPageState((prev) => ({ ...prev, usernameInput: e.target.value }))
+              }
+            />
 
-            <Input
+            <ClearableInput
               aria-label="客户端 IP"
               placeholder="客户端 IP"
+              clearLabel="清除客户端 IP 筛选"
+              wrapperClassName="w-36"
               value={pageState.clientIpInput}
               onChange={(e) =>
                 setPageState((prev) => ({ ...prev, clientIpInput: e.target.value }))
               }
-              className="w-36"
             />
 
             <ClearableSelect
@@ -284,14 +268,15 @@ export function LoginLogsPage() {
               </Select>
             </ClearableSelect>
 
-            <Input
+            <ClearableInput
               aria-label="链路 ID"
               placeholder="X-Request-Id"
+              clearLabel="清除链路 ID 筛选"
+              wrapperClassName="w-40"
               value={pageState.requestIdInput}
               onChange={(e) =>
                 setPageState((prev) => ({ ...prev, requestIdInput: e.target.value }))
               }
-              className="w-40"
             />
 
             <DateRangeFilter
@@ -317,6 +302,7 @@ export function LoginLogsPage() {
             />
 
             <Button type="submit" variant="secondary">
+              <Search aria-hidden="true" />
               查询
             </Button>
             <Button type="button" variant="outline" onClick={handleReset}>
@@ -329,35 +315,58 @@ export function LoginLogsPage() {
               size="icon"
               aria-label="刷新列表"
               className="ml-auto"
+              disabled={listQuery.isFetching}
               onClick={() => void handleManualRefresh()}
             >
               <RefreshCw className={`size-4 ${listQuery.isFetching ? 'animate-spin' : ''}`} />
             </Button>
           </form>
-
-          {rangeError ? (
+        }
+        alert={
+          rangeError ? (
             <p role="alert" className="text-xs text-destructive">
               {rangeError}
             </p>
-          ) : null}
-
-          {listQuery.isPending ? (
-            <LoadingView label="正在加载登录日志..." />
-          ) : listQuery.isError ? (
-            <ErrorView
-              title="加载登录日志失败"
-              message={queryError instanceof Error ? queryError.message : '请稍后重试'}
-              requestId={requestId}
-              onRetry={() => {
-                void listQuery.refetch();
-              }}
-            />
-          ) : items.length === 0 ? (
-            <EmptyView title="暂无登录日志" description="当前筛选条件下没有匹配的认证记录。" />
-          ) : (
-            <>
-              <div className="overflow-x-auto rounded-md border">
-                <Table>
+          ) : null
+        }
+        isPending={listQuery.isPending}
+        isError={listQuery.isError}
+        isEmpty={items.length === 0}
+        loadingView={<LoadingView label="正在加载登录日志..." />}
+        errorView={
+          <ErrorView
+            title="加载登录日志失败"
+            message={queryError instanceof Error ? queryError.message : '请稍后重试'}
+            requestId={requestId}
+            onRetry={() => {
+              void listQuery.refetch();
+            }}
+          />
+        }
+        emptyView={
+          <EmptyView title="暂无登录日志" description="当前筛选条件下没有匹配的认证记录。" />
+        }
+        pagination={
+          <DataTablePagination
+            page={currentPage}
+            pageSize={pageState.appliedQuery.page_size}
+            total={total}
+            onPageChange={(nextPage) =>
+              setPageState((prev) => ({
+                ...prev,
+                appliedQuery: { ...prev.appliedQuery, page: nextPage },
+              }))
+            }
+            onPageSizeChange={(nextPageSize) =>
+              setPageState((prev) => ({
+                ...prev,
+                appliedQuery: { ...prev.appliedQuery, page: 1, page_size: nextPageSize },
+              }))
+            }
+          />
+        }
+      >
+        <Table>
                   <TableHeader>
                     <TableRow>
                       <TableHead className="w-20">ID</TableHead>
@@ -367,17 +376,19 @@ export function LoginLogsPage() {
                       <TableHead>原因</TableHead>
                       <TableHead>客户端 IP</TableHead>
                       <TableHead>时间</TableHead>
-                      <TableHead className="w-20 text-right">操作</TableHead>
+                      {canView ? (
+                        <TableHead className="w-20 text-right">操作</TableHead>
+                      ) : null}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {items.map((item) => (
                       <TableRow key={String(item.id)}>
-                        <TableCell className="font-mono text-xs text-muted-foreground">
+                        <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
                           {String(item.id)}
                         </TableCell>
                         <TableCell>
-                          <div className="font-medium">{item.username || '-'}</div>
+                          <div className="font-medium">{item.username || '—'}</div>
                           {item.nickname ? (
                             <div className="text-xs text-muted-foreground">{item.nickname}</div>
                           ) : null}
@@ -389,14 +400,14 @@ export function LoginLogsPage() {
                           </Badge>
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
-                          {item.reason || '-'}
+                          {item.reason || '—'}
                         </TableCell>
-                        <TableCell className="font-mono text-xs">{item.client_ip || '-'}</TableCell>
+                        <TableCell className="font-mono text-xs tabular-nums">{item.client_ip || '—'}</TableCell>
                         <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
                           {formatDateTime(item.created_at)}
                         </TableCell>
-                        <TableCell className="text-right">
-                          <PermissionGuard code="ops:login-log:view">
+                        {canView ? (
+                          <TableCell className="text-right">
                             <Button
                               type="button"
                               variant="ghost"
@@ -409,72 +420,13 @@ export function LoginLogsPage() {
                               <Eye className="mr-1 size-3.5" />
                               详情
                             </Button>
-                          </PermissionGuard>
-                        </TableCell>
+                          </TableCell>
+                        ) : null}
                       </TableRow>
                     ))}
                   </TableBody>
-                </Table>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-                <span>
-                  共 {total} 条，第 {currentPage} / {totalPages} 页
-                </span>
-                <Pagination className="mx-0 w-auto">
-                  <PaginationContent>
-                    <PaginationItem>
-                      <PaginationPrevious
-                        href="#"
-                        aria-disabled={currentPage <= 1}
-                        className={currentPage <= 1 ? 'pointer-events-none opacity-50' : undefined}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          if (currentPage > 1) {
-                            setPageState((prev) => ({
-                              ...prev,
-                              appliedQuery: {
-                                ...prev.appliedQuery,
-                                page: prev.appliedQuery.page - 1,
-                              },
-                            }));
-                          }
-                        }}
-                      />
-                    </PaginationItem>
-                    <PaginationItem>
-                      <PaginationLink href="#" isActive onClick={(e) => e.preventDefault()}>
-                        {currentPage}
-                      </PaginationLink>
-                    </PaginationItem>
-                    <PaginationItem>
-                      <PaginationNext
-                        href="#"
-                        aria-disabled={currentPage >= totalPages}
-                        className={
-                          currentPage >= totalPages ? 'pointer-events-none opacity-50' : undefined
-                        }
-                        onClick={(e) => {
-                          e.preventDefault();
-                          if (currentPage < totalPages) {
-                            setPageState((prev) => ({
-                              ...prev,
-                              appliedQuery: {
-                                ...prev.appliedQuery,
-                                page: prev.appliedQuery.page + 1,
-                              },
-                            }));
-                          }
-                        }}
-                      />
-                    </PaginationItem>
-                  </PaginationContent>
-                </Pagination>
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
+          </Table>
+      </DataTableCard>
 
       <LogDetailDialog
         mode="login"

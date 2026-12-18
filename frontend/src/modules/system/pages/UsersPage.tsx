@@ -3,7 +3,13 @@ import { MoreHorizontal, Plus, RefreshCw, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
+import { ClearableInput } from '@/common/components/ClearableInput';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
+import { DataTableCard } from '@/common/components/DataTableCard';
+import {
+  DataTablePagination,
+  DEFAULT_PAGE_SIZE,
+} from '@/common/components/DataTablePagination';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
 import { useManualRefetch } from '@/common/hooks/use-manual-refetch';
 import { ApiError } from '@/common/http/errors';
@@ -11,7 +17,6 @@ import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsPr
 import { formatDateTime } from '@/common/utils/dateTime';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,15 +24,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
-import {
-  Pagination,
-  PaginationContent,
-  PaginationItem,
-  PaginationLink,
-  PaginationNext,
-  PaginationPrevious,
-} from '@/components/ui/pagination';
 import {
   Select,
   SelectContent,
@@ -88,17 +84,6 @@ type PendingConfirmAction =
   | { type: 'kick'; user: SystemUserRecord }
   | { type: 'toggle-status'; user: SystemUserRecord; nextStatus: 0 | 1 };
 
-function buildVisiblePages(current: number, totalPages: number): number[] {
-  const start = Math.max(1, current - 2);
-  const end = Math.min(totalPages, start + 4);
-  const adjustedStart = Math.max(1, end - 4);
-  const pages: number[] = [];
-  for (let p = adjustedStart; p <= end; p += 1) {
-    pages.push(p);
-  }
-  return pages;
-}
-
 interface UsersPagePersistedState {
   readonly usernameInput: string;
   readonly nicknameInput: string;
@@ -117,7 +102,7 @@ function createInitialUsersPageState(): UsersPagePersistedState {
     roleFilterInput: 'all',
     query: {
       page: 1,
-      page_size: 20,
+      page_size: DEFAULT_PAGE_SIZE,
       username: '',
       nickname: '',
       status: '',
@@ -244,7 +229,7 @@ export function UsersPage() {
     setRoleFilterInput('all');
     setQuery({
       page: 1,
-      page_size: 20,
+      page_size: DEFAULT_PAGE_SIZE,
       username: '',
       nickname: '',
       status: '',
@@ -262,10 +247,7 @@ export function UsersPage() {
   const hasAnyRowAction = canUpdate || canResetPassword || canKick || canDelete;
 
   const total = usersQuery.data?.total ?? 0;
-  const pageSize = usersQuery.data?.page_size ?? query.page_size;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const items = usersQuery.data?.items ?? [];
-  const visiblePages = buildVisiblePages(query.page, totalPages);
 
   const getConfirmMeta = (action: PendingConfirmAction | null) => {
     if (!action) {
@@ -334,8 +316,8 @@ export function UsersPage() {
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardContent className="space-y-4">
+      <DataTableCard
+        toolbar={
           <form
             className="flex flex-wrap items-center gap-2"
             onSubmit={(e) => {
@@ -343,17 +325,19 @@ export function UsersPage() {
               handleSearch();
             }}
           >
-            <Input
+            <ClearableInput
               aria-label="按用户名筛选"
               placeholder="用户名"
-              className="w-36"
+              clearLabel="清除用户名筛选"
+              wrapperClassName="w-36"
               value={usernameInput}
               onChange={(e) => setUsernameInput(e.target.value)}
             />
-            <Input
+            <ClearableInput
               aria-label="按昵称筛选"
               placeholder="昵称"
-              className="w-36"
+              clearLabel="清除昵称筛选"
+              wrapperClassName="w-36"
               value={nicknameInput}
               onChange={(e) => setNicknameInput(e.target.value)}
             />
@@ -523,26 +507,39 @@ export function UsersPage() {
               </PermissionGuard>
             </div>
           </form>
-
-          {usersQuery.isPending ? (
-            <LoadingView label="正在加载管理员列表..." />
-          ) : usersQuery.isError ? (
-            <ErrorView
-              title="加载管理员列表失败"
-              message={
-                usersQuery.error instanceof Error
-                  ? usersQuery.error.message
-                  : '请求失败，请稍后重试。'
-              }
-              requestId={usersQuery.error instanceof ApiError ? usersQuery.error.requestId : null}
-              onRetry={() => void usersQuery.refetch()}
-            />
-          ) : items.length === 0 ? (
-            <EmptyView title="暂无管理员数据" description="当前筛选条件下没有匹配的管理员账号。" />
-          ) : (
-            <>
-              <div className="overflow-hidden rounded-lg border">
-                <Table>
+        }
+        isPending={usersQuery.isPending}
+        isError={usersQuery.isError}
+        isEmpty={items.length === 0}
+        loadingView={<LoadingView label="正在加载管理员列表..." />}
+        errorView={
+          <ErrorView
+            title="加载管理员列表失败"
+            message={
+              usersQuery.error instanceof Error
+                ? usersQuery.error.message
+                : '请求失败，请稍后重试。'
+            }
+            requestId={usersQuery.error instanceof ApiError ? usersQuery.error.requestId : null}
+            onRetry={() => void usersQuery.refetch()}
+          />
+        }
+        emptyView={
+          <EmptyView title="暂无管理员数据" description="当前筛选条件下没有匹配的管理员账号。" />
+        }
+        pagination={
+          <DataTablePagination
+            page={query.page}
+            pageSize={query.page_size}
+            total={total}
+            onPageChange={(nextPage) => setQuery((prev) => ({ ...prev, page: nextPage }))}
+            onPageSizeChange={(nextPageSize) =>
+              setQuery((prev) => ({ ...prev, page: 1, page_size: nextPageSize }))
+            }
+          />
+        }
+      >
+        <Table>
                   <TableHeader>
                     <TableRow>
                       <TableHead>ID</TableHead>
@@ -559,7 +556,9 @@ export function UsersPage() {
                   <TableBody>
                     {items.map((record) => (
                       <TableRow key={String(record.id)}>
-                        <TableCell className="font-mono text-xs">{String(record.id)}</TableCell>
+                        <TableCell className="font-mono text-xs tabular-nums">
+                          {String(record.id)}
+                        </TableCell>
                         <TableCell>
                           <div className="flex items-center gap-2">
                             <span className="font-medium">{record.username}</span>
@@ -576,7 +575,7 @@ export function UsersPage() {
                               record.roles.map((r) => (
                                 <Badge
                                   key={String(r.id)}
-                                  variant={r.status === 1 ? 'outline' : 'secondary'}
+                                  variant={r.status === 1 ? 'outline' : 'destructive'}
                                 >
                                   {r.name}
                                 </Badge>
@@ -587,8 +586,8 @@ export function UsersPage() {
                           </div>
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
-                          <div>{record.email ?? '-'}</div>
-                          <div>{record.phone ?? '-'}</div>
+                          <div>{record.email ?? '—'}</div>
+                          <div>{record.phone ?? '—'}</div>
                         </TableCell>
                         <TableCell>
                           <Badge variant={record.status === 1 ? 'default' : 'destructive'}>
@@ -597,7 +596,9 @@ export function UsersPage() {
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
                           <div>{formatDateTime(record.last_login_at, '从未登录')}</div>
-                          {record.last_login_ip ? <div>{record.last_login_ip}</div> : null}
+                          {record.last_login_ip ? (
+                            <div className="font-mono tabular-nums">{record.last_login_ip}</div>
+                          ) : null}
                         </TableCell>
                         {hasAnyRowAction ? (
                           <TableCell className="text-right">
@@ -668,75 +669,8 @@ export function UsersPage() {
                       </TableRow>
                     ))}
                   </TableBody>
-                </Table>
-              </div>
-
-              <div className="flex flex-col items-center justify-between gap-2 text-sm text-muted-foreground sm:flex-row">
-                <span>
-                  共 {total} 条记录，第 {query.page} / {totalPages} 页
-                </span>
-                <Pagination className="mx-0 w-auto justify-end">
-                  <PaginationContent>
-                    <PaginationItem>
-                      <PaginationPrevious
-                        aria-label="上一页"
-                        text="上一页"
-                        href="#prev"
-                        aria-disabled={query.page <= 1}
-                        tabIndex={query.page <= 1 ? -1 : undefined}
-                        className={query.page <= 1 ? 'pointer-events-none opacity-50' : undefined}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          if (query.page > 1) {
-                            setQuery((prev) => ({ ...prev, page: Math.max(1, prev.page - 1) }));
-                          }
-                        }}
-                      />
-                    </PaginationItem>
-                    {visiblePages.map((pageNum) => (
-                      <PaginationItem key={pageNum}>
-                        <PaginationLink
-                          href={`#page-${pageNum}`}
-                          isActive={pageNum === query.page}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            if (pageNum !== query.page) {
-                              setQuery((prev) => ({ ...prev, page: pageNum }));
-                            }
-                          }}
-                        >
-                          {pageNum}
-                        </PaginationLink>
-                      </PaginationItem>
-                    ))}
-                    <PaginationItem>
-                      <PaginationNext
-                        aria-label="下一页"
-                        text="下一页"
-                        href="#next"
-                        aria-disabled={query.page >= totalPages}
-                        tabIndex={query.page >= totalPages ? -1 : undefined}
-                        className={
-                          query.page >= totalPages ? 'pointer-events-none opacity-50' : undefined
-                        }
-                        onClick={(e) => {
-                          e.preventDefault();
-                          if (query.page < totalPages) {
-                            setQuery((prev) => ({
-                              ...prev,
-                              page: Math.min(totalPages, prev.page + 1),
-                            }));
-                          }
-                        }}
-                      />
-                    </PaginationItem>
-                  </PaginationContent>
-                </Pagination>
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
+        </Table>
+      </DataTableCard>
 
       <UserFormDialog
         open={formOpen}

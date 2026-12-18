@@ -1,6 +1,6 @@
 import { cn } from 'cn';
 import { X } from 'lucide-react';
-import { useRef, type ReactNode } from 'react';
+import { useRef, type MouseEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 
 export interface ClearableSelectProps {
@@ -19,9 +19,10 @@ export interface ClearableSelectProps {
 }
 
 /**
- * 业务可选下拉框一键清除包装器：
- * 将独立清除按钮置于 SelectTrigger 外部但视觉紧邻的同一容器内（杜绝按钮嵌套），
- * 有值且未禁用时显示，支持鼠标与键盘操作且清除后焦点稳定落回触发器。
+ * 业务可选下拉框框内一键清除包装器（参照 Ant Design Select）：
+ * - 采用 relative 容器 + 框内右侧绝对定位独立兄弟按钮（杜绝按钮嵌套、总宽度恒定无抖动）；
+ * - 有值且未禁用时常态保持原下拉箭头，悬停或键盘聚焦时原地切换为 ×（触屏无 hover 直接显示 ×）；
+ * - 点击或键盘触发清除后仅清空值并将焦点归位至下拉触发器，不展开下拉或提交表单。
  */
 export function ClearableSelect({
   hasValue,
@@ -35,15 +36,17 @@ export function ClearableSelect({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const showClear = clearable && hasValue && !disabled;
 
-  const handleClear = (event: React.MouseEvent<HTMLButtonElement>) => {
+  const handleClear = (event: MouseEvent<HTMLButtonElement>) => {
     event.preventDefault();
     event.stopPropagation();
-    if (disabled || !clearable || !hasValue) {
+    if (!showClear) {
       return;
     }
     onClear();
-    // 清除后将焦点稳定归位至相邻的下拉触发器，不触发下拉展开
-    const trigger = containerRef.current?.querySelector<HTMLElement>('[data-slot="select-trigger"]');
+    // 清除后将焦点稳定归位至下拉触发器，不触发下拉展开
+    const trigger = containerRef.current?.querySelector<HTMLElement>(
+      '[data-slot="select-trigger"]'
+    );
     trigger?.focus();
   };
 
@@ -51,17 +54,36 @@ export function ClearableSelect({
     <div
       ref={containerRef}
       data-slot="clearable-select"
-      className={cn('inline-flex items-center gap-1', className)}
+      data-clear-visible={showClear ? 'true' : undefined}
+      className={cn(
+        'group/clearable-select relative inline-flex items-center',
+        // 桌面端悬停或键盘聚焦时隐藏原下拉箭头；触屏无 hover 设备有值时直接隐藏原箭头让位给清除按钮
+        showClear &&
+          'hover:[&_[data-slot=select-icon]]:opacity-0 focus-within:[&_[data-slot=select-icon]]:opacity-0 [@media(hover:none)]:[&_[data-slot=select-icon]]:opacity-0',
+        className
+      )}
     >
       <div className="min-w-0 flex-1">{children}</div>
       {showClear ? (
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
+          size="icon-xs"
           aria-label={clearLabel}
+          onPointerDown={(event) => event.stopPropagation()}
+          onMouseDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+          }}
           onClick={handleClear}
-          className="shrink-0 text-muted-foreground hover:text-foreground"
+          className={cn(
+            'absolute inset-y-0 right-1.5 z-10 my-auto size-5 rounded-sm text-muted-foreground transition-[opacity,color,background-color] hover:bg-muted hover:text-foreground active:not-aria-[haspopup]:translate-y-0',
+            // 常态隐匿不挡点击，悬停/键盘聚焦或无 hover 触屏设备显现并可交互
+            'pointer-events-none opacity-0',
+            'group-hover/clearable-select:pointer-events-auto group-hover/clearable-select:opacity-100',
+            'group-focus-within/clearable-select:pointer-events-auto group-focus-within/clearable-select:opacity-100',
+            '[@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100'
+          )}
         >
           <X className="size-3.5" aria-hidden="true" />
         </Button>

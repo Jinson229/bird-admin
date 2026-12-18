@@ -12,8 +12,8 @@ import { ApiError } from '@/common/http/errors';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ClearableInput } from '@/common/components/ClearableInput';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { loginAdmin } from '../api/auth';
 import { loginFormSchema, type LoginFormValues } from '../types';
@@ -105,10 +105,11 @@ export function LoginPage() {
 
               <Field data-invalid={Boolean(errors.username) || undefined}>
                 <FieldLabel htmlFor="login-username">用户名</FieldLabel>
-                <Input
+                <ClearableInput
                   id="login-username"
                   autoComplete="username"
                   placeholder="请输入用户名"
+                  clearLabel="清除用户名"
                   aria-invalid={Boolean(errors.username)}
                   disabled={isPending}
                   {...register('username')}
@@ -118,11 +119,12 @@ export function LoginPage() {
 
               <Field data-invalid={Boolean(errors.password) || undefined}>
                 <FieldLabel htmlFor="login-password">密码</FieldLabel>
-                <Input
+                <ClearableInput
                   id="login-password"
                   type="password"
                   autoComplete="current-password"
                   placeholder="请输入密码"
+                  clearLabel="清除密码"
                   aria-invalid={Boolean(errors.password)}
                   disabled={isPending}
                   {...register('password')}

@@ -3,7 +3,13 @@ import { MoreHorizontal, Plus, RefreshCw, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
+import { ClearableInput } from '@/common/components/ClearableInput';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
+import { DataTableCard } from '@/common/components/DataTableCard';
+import {
+  DataTablePagination,
+  DEFAULT_PAGE_SIZE,
+} from '@/common/components/DataTablePagination';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
 import { notify } from '@/common/feedback/notify';
 import { useManualRefetch } from '@/common/hooks/use-manual-refetch';
@@ -11,7 +17,6 @@ import { ApiError } from '@/common/http/errors';
 import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsProvider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,15 +24,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Input } from '@/components/ui/input';
-import {
-  Pagination,
-  PaginationContent,
-  PaginationItem,
-  PaginationLink,
-  PaginationNext,
-  PaginationPrevious,
-} from '@/components/ui/pagination';
 import {
   Select,
   SelectContent,
@@ -87,17 +83,6 @@ const SORT_DIR_ITEMS: Record<SortDirection, string> = {
   desc: '降序',
 };
 
-function buildVisiblePages(current: number, totalPages: number): number[] {
-  const start = Math.max(1, current - 2);
-  const end = Math.min(totalPages, start + 4);
-  const adjustedStart = Math.max(1, end - 4);
-  const pages: number[] = [];
-  for (let p = adjustedStart; p <= end; p += 1) {
-    pages.push(p);
-  }
-  return pages;
-}
-
 interface RolesPagePersistedState {
   readonly codeInput: string;
   readonly nameInput: string;
@@ -114,7 +99,7 @@ function createInitialRolesPageState(): RolesPagePersistedState {
     scopeInput: 'all',
     query: {
       page: 1,
-      page_size: 20,
+      page_size: DEFAULT_PAGE_SIZE,
       code: '',
       name: '',
       status: '',
@@ -225,7 +210,7 @@ export function RolesPage() {
     setScopeInput('all');
     setQuery({
       page: 1,
-      page_size: 20,
+      page_size: DEFAULT_PAGE_SIZE,
       code: '',
       name: '',
       status: '',
@@ -237,14 +222,11 @@ export function RolesPage() {
 
   const items = rolesQuery.data?.items ?? [];
   const total = rolesQuery.data?.total ?? 0;
-  const pageSize = rolesQuery.data?.page_size ?? query.page_size;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const visiblePages = buildVisiblePages(query.page, totalPages);
 
   return (
     <div className="space-y-4">
-      <Card>
-        <CardContent className="space-y-4">
+      <DataTableCard
+        toolbar={
           <form
             className="flex flex-wrap items-center gap-2"
             onSubmit={(e) => {
@@ -252,17 +234,19 @@ export function RolesPage() {
               handleSearch();
             }}
           >
-            <Input
+            <ClearableInput
               aria-label="按角色编码筛选"
               placeholder="角色编码"
-              className="w-36"
+              clearLabel="清除角色编码筛选"
+              wrapperClassName="w-36"
               value={codeInput}
               onChange={(e) => setCodeInput(e.target.value)}
             />
-            <Input
+            <ClearableInput
               aria-label="按角色名称筛选"
               placeholder="角色名称"
-              className="w-36"
+              clearLabel="清除角色名称筛选"
+              wrapperClassName="w-36"
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
             />
@@ -404,26 +388,39 @@ export function RolesPage() {
               </PermissionGuard>
             </div>
           </form>
-
-          {rolesQuery.isPending ? (
-            <LoadingView label="正在加载角色列表..." />
-          ) : rolesQuery.isError ? (
-            <ErrorView
-              title="加载角色列表失败"
-              message={
-                rolesQuery.error instanceof Error
-                  ? rolesQuery.error.message
-                  : '请求失败，请稍后重试。'
-              }
-              requestId={rolesQuery.error instanceof ApiError ? rolesQuery.error.requestId : null}
-              onRetry={() => void rolesQuery.refetch()}
-            />
-          ) : items.length === 0 ? (
-            <EmptyView title="暂无角色数据" description="当前筛选条件下没有匹配的角色记录。" />
-          ) : (
-            <>
-              <div className="overflow-hidden rounded-lg border">
-                <Table>
+        }
+        isPending={rolesQuery.isPending}
+        isError={rolesQuery.isError}
+        isEmpty={items.length === 0}
+        loadingView={<LoadingView label="正在加载角色列表..." />}
+        errorView={
+          <ErrorView
+            title="加载角色列表失败"
+            message={
+              rolesQuery.error instanceof Error
+                ? rolesQuery.error.message
+                : '请求失败，请稍后重试。'
+            }
+            requestId={rolesQuery.error instanceof ApiError ? rolesQuery.error.requestId : null}
+            onRetry={() => void rolesQuery.refetch()}
+          />
+        }
+        emptyView={
+          <EmptyView title="暂无角色数据" description="当前筛选条件下没有匹配的角色记录。" />
+        }
+        pagination={
+          <DataTablePagination
+            page={query.page}
+            pageSize={query.page_size}
+            total={total}
+            onPageChange={(nextPage) => setQuery((prev) => ({ ...prev, page: nextPage }))}
+            onPageSizeChange={(nextPageSize) =>
+              setQuery((prev) => ({ ...prev, page: 1, page_size: nextPageSize }))
+            }
+          />
+        }
+      >
+        <Table>
                   <TableHeader>
                     <TableRow>
                       <TableHead>ID</TableHead>
@@ -441,8 +438,12 @@ export function RolesPage() {
                       const scopeKey = String(record.data_scope) as DataScopeValue;
                       return (
                         <TableRow key={String(record.id)}>
-                          <TableCell className="font-mono text-xs">{String(record.id)}</TableCell>
-                          <TableCell className="font-mono text-xs">{record.code}</TableCell>
+                          <TableCell className="font-mono text-xs tabular-nums">
+                            {String(record.id)}
+                          </TableCell>
+                          <TableCell className="font-mono text-xs tabular-nums">
+                            {record.code}
+                          </TableCell>
                           <TableCell className="font-medium">{record.name}</TableCell>
                           <TableCell>
                             <Badge variant="outline">
@@ -503,73 +504,8 @@ export function RolesPage() {
                       );
                     })}
                   </TableBody>
-                </Table>
-              </div>
-
-              <div className="flex flex-col items-center justify-between gap-2 text-sm text-muted-foreground sm:flex-row">
-                <span>
-                  共 {total} 条记录，第 {query.page} / {totalPages} 页
-                </span>
-                <Pagination className="mx-0 w-auto justify-end">
-                  <PaginationContent>
-                    <PaginationItem>
-                      <PaginationPrevious
-                        aria-label="上一页"
-                        text="上一页"
-                        href="#prev"
-                        aria-disabled={query.page <= 1}
-                        tabIndex={query.page <= 1 ? -1 : undefined}
-                        className={query.page <= 1 ? 'pointer-events-none opacity-50' : undefined}
-                        onClick={(e) => {
-                          e.preventDefault();
-                          if (query.page > 1) {
-                            setQuery((prev) => ({ ...prev, page: Math.max(1, prev.page - 1) }));
-                          }
-                        }}
-                      />
-                    </PaginationItem>
-                    {visiblePages.map((p) => (
-                      <PaginationItem key={p}>
-                        <PaginationLink
-                          href={`#page-${String(p)}`}
-                          isActive={p === query.page}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            setQuery((prev) => ({ ...prev, page: p }));
-                          }}
-                        >
-                          {p}
-                        </PaginationLink>
-                      </PaginationItem>
-                    ))}
-                    <PaginationItem>
-                      <PaginationNext
-                        aria-label="下一页"
-                        text="下一页"
-                        href="#next"
-                        aria-disabled={query.page >= totalPages}
-                        tabIndex={query.page >= totalPages ? -1 : undefined}
-                        className={
-                          query.page >= totalPages ? 'pointer-events-none opacity-50' : undefined
-                        }
-                        onClick={(e) => {
-                          e.preventDefault();
-                          if (query.page < totalPages) {
-                            setQuery((prev) => ({
-                              ...prev,
-                              page: Math.min(totalPages, prev.page + 1),
-                            }));
-                          }
-                        }}
-                      />
-                    </PaginationItem>
-                  </PaginationContent>
-                </Pagination>
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
+        </Table>
+      </DataTableCard>
 
       <RoleFormDialog
         open={formOpen}

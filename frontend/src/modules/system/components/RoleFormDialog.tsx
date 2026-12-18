@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
+import { ClearableInput } from '@/common/components/ClearableInput';
+import { ClearableTextarea } from '@/common/components/ClearableTextarea';
 import { ErrorView, LoadingView } from '@/common/components/StateViews';
 import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
@@ -27,7 +29,6 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
-import { Textarea } from '@/components/ui/textarea';
 import { createSystemRole, getSystemRole, updateSystemRole } from '../api/roles';
 import {
   DATA_SCOPE_LABELS,
@@ -177,9 +178,10 @@ function RoleFormBody({
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1">
             <Field data-invalid={Boolean(errors.code) || undefined}>
               <FieldLabel htmlFor="role-form-code">角色编码 (code)</FieldLabel>
-              <Input
+              <ClearableInput
                 id="role-form-code"
                 placeholder="例如：rd_manager"
+                clearLabel="清除角色编码"
                 aria-invalid={Boolean(errors.code)}
                 disabled={isPending || Boolean(editingDetail)}
                 readOnly={Boolean(editingDetail)}
@@ -190,9 +192,10 @@ function RoleFormBody({
 
             <Field data-invalid={Boolean(errors.name) || undefined}>
               <FieldLabel htmlFor="role-form-name">角色名称</FieldLabel>
-              <Input
+              <ClearableInput
                 id="role-form-name"
                 placeholder="例如：研发主管"
+                clearLabel="清除角色名称"
                 aria-invalid={Boolean(errors.name)}
                 disabled={isPending}
                 {...register('name')}
@@ -301,9 +304,10 @@ function RoleFormBody({
 
           <Field data-invalid={Boolean(errors.remark) || undefined}>
             <FieldLabel htmlFor="role-form-remark">备注</FieldLabel>
-            <Textarea
+            <ClearableTextarea
               id="role-form-remark"
               placeholder="可选，不超过 255 字符"
+              clearLabel="清除备注"
               aria-invalid={Boolean(errors.remark)}
               disabled={isPending}
               {...register('remark')}

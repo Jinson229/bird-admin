@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthProvider, type AuthUser } from '@/common/auth/AuthProvider';
@@ -178,8 +179,11 @@ describe('ops module pages (end-to-end through httpClient & real /api/v1/ops/* U
     expect(screen.getByText('9007199254740993')).toBeInTheDocument();
     expect(requestedUrls[0]).toMatch(/^\/api\/v1\/ops\/login-logs\?/);
     expect(screen.queryByRole('button', { name: '详情' })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Go to previous page')).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByLabelText('Go to next page')).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('共 1 条，第 1 / 1 页')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '上一页' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: '下一页' })).toHaveAttribute('aria-disabled', 'true');
+    // 无 view 权限时整列「操作」隐藏（表头与单元格均不渲染）
+    expect(screen.queryByRole('columnheader', { name: '操作' })).not.toBeInTheDocument();
 
     // 3. 起止时间倒挂在前端直接拦截，不发请求（同日微调开始时间晚于结束时间）
     fireEvent.click(screen.getByRole('button', { name: /日期时间范围/ }));
@@ -229,6 +233,125 @@ describe('ops module pages (end-to-end through httpClient & real /api/v1/ops/* U
       expect(screen.getByText('fresh_winner')).toBeInTheDocument();
       expect(screen.queryByText('stale_zombie_user')).not.toBeInTheDocument();
     });
+  });
+
+  it('LoginLogsPage supports page_size switching, query retention, reset defaults, draft clear without query, time format and empty placeholders', async () => {
+    const user = userEvent.setup();
+    const requestedUrls: string[] = [];
+
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      requestedUrls.push(url);
+      const params = new URL(url, 'http://localhost').searchParams;
+      return Promise.resolve(
+        okEnvelope({
+          items: [
+            {
+              id: '1',
+              user_id: '1',
+              username: '',
+              nickname: '',
+              action: 'logout',
+              status: 1,
+              reason: '',
+              client_ip: '',
+              request_id: 'req-empty',
+              created_at: '2026-12-07T08:00:00+08:00',
+            },
+          ],
+          total: 120,
+          page: Number(params.get('page') ?? 1),
+          page_size: Number(params.get('page_size') ?? 20),
+        })
+      );
+    }) as typeof fetch;
+
+    renderWithProviders(<LoginLogsPage />, ['ops:login-log:list', 'ops:login-log:view']);
+
+    expect(await screen.findByText('共 120 条，第 1 / 6 页')).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: '操作' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '详情' })).toBeInTheDocument();
+    // 统一 YYYY-MM-DD HH:mm:ss 时间格式与 — 空值占位
+    expect(screen.getByText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)).toBeInTheDocument();
+    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(3);
+
+    // 文本筛选框一键清除仅更新草稿，不自动发起查询
+    const usernameInput = screen.getByLabelText('用户名');
+    fireEvent.change(usernameInput, { target: { value: 'draft_user' } });
+    expect(usernameInput).toHaveValue('draft_user');
+    const requestCountBeforeClear = requestedUrls.length;
+    fireEvent.click(screen.getByRole('button', { name: '清除用户名筛选' }));
+    expect(usernameInput).toHaveValue('');
+    expect(requestedUrls).toHaveLength(requestCountBeforeClear);
+
+    // 切换 page_size=50 立即以 page=1 重新查询
+    await user.click(screen.getByRole('combobox', { name: '每页条数' }));
+    await user.click(await screen.findByRole('option', { name: '50' }));
+    await waitFor(() => {
+      const last = new URLSearchParams((requestedUrls.at(-1) ?? '').split('?')[1] ?? '');
+      expect(last.get('page')).toBe('1');
+      expect(last.get('page_size')).toBe('50');
+    });
+
+    // 翻到第 2 页后点击查询：保留 page_size=50 且回到第一页
+    await user.click(screen.getByRole('button', { name: '第 2 页' }));
+    await waitFor(() => expect(requestedUrls.at(-1)).toContain('page=2'));
+    fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'alice' } });
+    await user.click(screen.getByRole('button', { name: /查询/ }));
+    await waitFor(() => {
+      const last = new URLSearchParams((requestedUrls.at(-1) ?? '').split('?')[1] ?? '');
+      expect(last.get('page')).toBe('1');
+      expect(last.get('page_size')).toBe('50');
+      expect(last.get('username')).toBe('alice');
+    });
+
+    // 重置恢复默认 page=1、page_size=20 并清空筛选
+    await user.click(screen.getByRole('button', { name: '重置' }));
+    await waitFor(() => {
+      const last = new URLSearchParams((requestedUrls.at(-1) ?? '').split('?')[1] ?? '');
+      expect(last.get('page')).toBe('1');
+      expect(last.get('page_size')).toBe('20');
+      expect(last.get('username')).toBeNull();
+    });
+  });
+
+  it('OperationLogsPage hides the whole action column when account lacks view permission', async () => {
+    globalThis.fetch = vi.fn(() =>
+      Promise.resolve(
+        okEnvelope({
+          items: [
+            {
+              id: '1',
+              user_id: '1',
+              username: 'operator',
+              nickname: '操作员',
+              method: 'POST',
+              path: '/api/v1/system/users',
+              route_name: null,
+              permission_code: 'system:user:create',
+              action_label: '新建管理员',
+              http_status: 200,
+              response_code: 0,
+              duration_ms: 12,
+              client_ip: '10.0.0.8',
+              request_id: 'req-op-1',
+              created_at: '2026-12-07T09:00:00+08:00',
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 20,
+        })
+      )
+    ) as typeof fetch;
+
+    renderWithProviders(<OperationLogsPage />, ['ops:operation-log:list']);
+
+    expect(await screen.findByText('新建管理员')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '详情' })).not.toBeInTheDocument();
+    // 无 view 权限时仅保留「操作」动作列，最右侧行操作列整列隐藏
+    expect(screen.getAllByRole('columnheader', { name: '操作' })).toHaveLength(1);
+    expect(screen.getAllByRole('columnheader')).toHaveLength(7);
   });
 
   it('OperationLogsPage renders loading/error/retry, opens detail dialog with formatted JSON and plain-text fallback', async () => {

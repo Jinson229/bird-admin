@@ -3,7 +3,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
+import { ClearableInput } from '@/common/components/ClearableInput';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
+import { ClearableTextarea } from '@/common/components/ClearableTextarea';
 import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
@@ -27,7 +29,6 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
-import { Textarea } from '@/components/ui/textarea';
 import { createSystemDept, updateSystemDept } from '../api/depts';
 import {
   collectSelfAndDescendantIds,
@@ -204,9 +205,10 @@ function DeptFormBody({
 
         <Field data-invalid={Boolean(errors.name) || undefined}>
           <FieldLabel htmlFor="dept-form-name">部门名称</FieldLabel>
-          <Input
+          <ClearableInput
             id="dept-form-name"
             placeholder="例如：研发中心"
+            clearLabel="清除部门名称"
             aria-invalid={Boolean(errors.name)}
             disabled={isPending}
             {...register('name')}
@@ -261,9 +263,10 @@ function DeptFormBody({
 
         <Field data-invalid={Boolean(errors.remark) || undefined}>
           <FieldLabel htmlFor="dept-form-remark">备注</FieldLabel>
-          <Textarea
+          <ClearableTextarea
             id="dept-form-remark"
             placeholder="可选，不超过 255 字符"
+            clearLabel="清除备注"
             aria-invalid={Boolean(errors.remark)}
             disabled={isPending}
             {...register('remark')}

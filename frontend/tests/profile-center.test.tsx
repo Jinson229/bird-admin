@@ -207,24 +207,50 @@ describe('Profile center (/profile) shell integration, profile edit, password ch
     expect(screen.getByText('修改密码')).toBeInTheDocument();
     expect(screen.getByText('在线会话')).toBeInTheDocument();
 
+    // 左侧账号概览卡片不再叠加多余 pt-6，与右侧卡片顶部内边距一致
+    const overviewCardContent = screen
+      .getByText('账号状态')
+      .closest('[data-slot="card"]')
+      ?.querySelector('[data-slot="card-content"]');
+    expect(overviewCardContent).not.toBeNull();
+    expect(overviewCardContent?.className).not.toContain('pt-6');
+
     // 1. 422 字段回填验证
     const nicknameInput = screen.getByLabelText('昵称');
     const emailInput = screen.getByLabelText('邮箱');
     const phoneInput = screen.getByLabelText('手机号');
     const remarkInput = screen.getByLabelText('自我简介');
+    expect(screen.getByRole('button', { name: '清除昵称' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '清除邮箱' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '清除手机号' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '清除自我简介' })).toBeInTheDocument();
 
     await user.clear(nicknameInput);
     await user.type(nicknameInput, '违禁词昵称');
     await user.click(screen.getByRole('button', { name: '保存修改' }));
     expect(await screen.findByText('昵称包含受限词')).toBeInTheDocument();
 
-    // 2. 清空邮箱/手机号提交显式 null，编辑自我简介，提交期间防重复提交并触发离页提交锁
+    // 2. 编程式 reset() 后清除按钮显隐立即与真实字段值同步
+    await user.click(screen.getByRole('button', { name: '重置' }));
+    expect(nicknameInput).toHaveValue('林小青');
+    expect(screen.getByRole('button', { name: '清除邮箱' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '清除手机号' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '清除自我简介' })).toBeInTheDocument();
+
+    // 3. 框内一键清除邮箱/手机号/自我简介，清空后保存仍提交显式 null 且字数统计实时同步
     await user.clear(nicknameInput);
     await user.type(nicknameInput, '林小青·新昵称');
-    await user.clear(emailInput);
-    await user.clear(phoneInput);
-    await user.clear(remarkInput);
+    await user.click(screen.getByRole('button', { name: '清除邮箱' }));
+    await user.click(screen.getByRole('button', { name: '清除手机号' }));
+    expect(emailInput).toHaveValue('');
+    expect(phoneInput).toHaveValue('');
+    expect(screen.queryByRole('button', { name: '清除邮箱' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '清除自我简介' }));
+    expect(remarkInput).toHaveValue('');
+    expect(screen.getByText('0 / 255')).toBeInTheDocument();
     await user.type(remarkInput, '负责管理后台设计系统');
+    expect(screen.getByText('10 / 255')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '清除自我简介' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '保存修改' }));
     await waitFor(() => expect(profileUpdateAttempts).toBe(2));

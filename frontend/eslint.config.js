@@ -72,6 +72,28 @@ export function createEslintConfig(rootDir = import.meta.dirname) {
       },
     },
     {
+      files: ['src/modules/**/*.{ts,tsx}'],
+      rules: {
+        'no-restricted-imports': [
+          'error',
+          {
+            patterns: [
+              {
+                group: [
+                  '@/components/ui/pagination',
+                  '@/components/ui/pagination/*',
+                  '**/components/ui/pagination',
+                  '**/components/ui/pagination/*',
+                ],
+                message:
+                  '业务模块禁止直接导入底层分页原语，请统一使用 @/common/components/DataTablePagination。',
+              },
+            ],
+          },
+        ],
+      },
+    },
+    {
       files: ['src/**/*.{ts,tsx}'],
       rules: {
         'boundaries/dependencies': [

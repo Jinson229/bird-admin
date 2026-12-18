@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { ClearableInput } from '@/common/components/ClearableInput';
 import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
 import { ApiError } from '@/common/http/errors';
@@ -18,7 +19,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { resetSystemUserPassword } from '../api/users';
 import {
@@ -100,9 +100,10 @@ function ResetPasswordForm({
 
         <Field data-invalid={Boolean(errors.new_password) || undefined}>
           <FieldLabel htmlFor="reset-pwd-new">新密码</FieldLabel>
-          <Input
+          <ClearableInput
             id="reset-pwd-new"
             type="password"
+            clearLabel="清除新密码"
             aria-invalid={Boolean(errors.new_password)}
             disabled={isPending}
             {...register('new_password')}
@@ -112,9 +113,10 @@ function ResetPasswordForm({
 
         <Field data-invalid={Boolean(errors.new_password_confirmation) || undefined}>
           <FieldLabel htmlFor="reset-pwd-confirm">确认新密码</FieldLabel>
-          <Input
+          <ClearableInput
             id="reset-pwd-confirm"
             type="password"
+            clearLabel="清除确认新密码"
             aria-invalid={Boolean(errors.new_password_confirmation)}
             disabled={isPending}
             {...register('new_password_confirmation')}

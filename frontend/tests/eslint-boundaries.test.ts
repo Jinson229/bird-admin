@@ -72,4 +72,26 @@ describe('ESLint 6-layer module boundaries and no-cycle rules', () => {
     const cycleResults = await eslint.lintFiles(['src/common/cycleA.ts']);
     expect(cycleResults[0]?.messages.map((m) => m.ruleId)).toContain('import-x/no-cycle');
   });
+
+  it('rejects business modules importing ui/pagination directly while allowing common wrapper and DataTablePagination usage', async () => {
+    const eslint = createFixtureLinter();
+
+    const moduleDirectImport = await eslint.lintText(
+      "import { PaginationPrimitive } from '@/components/ui/pagination';\nexport const bad = PaginationPrimitive;\n",
+      { filePath: path.join(fixtureRoot, 'src/modules/alpha/internal.ts') }
+    );
+    expect(moduleDirectImport[0]?.messages.map((m) => m.ruleId)).toContain('no-restricted-imports');
+
+    const commonWrapperImport = await eslint.lintText(
+      "import { PaginationPrimitive } from '@/components/ui/pagination';\nexport const ok = PaginationPrimitive;\n",
+      { filePath: path.join(fixtureRoot, 'src/common/components/DataTablePagination.tsx') }
+    );
+    expect(commonWrapperImport[0]?.messages.filter((m) => m.severity === 2)).toEqual([]);
+
+    const moduleCompositeImport = await eslint.lintText(
+      "import { DataTablePagination } from '@/common/components/DataTablePagination';\nexport const ok = DataTablePagination;\n",
+      { filePath: path.join(fixtureRoot, 'src/modules/alpha/internal.ts') }
+    );
+    expect(moduleCompositeImport[0]?.messages.filter((m) => m.severity === 2)).toEqual([]);
+  });
 });

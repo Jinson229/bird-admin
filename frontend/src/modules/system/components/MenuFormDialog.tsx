@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
+import { ClearableInput } from '@/common/components/ClearableInput';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { MenuIcon } from '@/common/components/MenuIcon';
 import { notify } from '@/common/feedback/notify';
@@ -309,9 +310,10 @@ function MenuFormBody({
 
           <Field data-invalid={Boolean(errors.code) || undefined}>
             <FieldLabel htmlFor="menu-form-code">稳定标识 (code)</FieldLabel>
-            <Input
+            <ClearableInput
               id="menu-form-code"
               placeholder="例如：system.custom"
+              clearLabel="清除稳定标识"
               aria-invalid={Boolean(errors.code)}
               disabled={isPending || Boolean(editingMenu)}
               readOnly={Boolean(editingMenu)}
@@ -369,9 +371,10 @@ function MenuFormBody({
 
         <Field data-invalid={Boolean(errors.title) || undefined}>
           <FieldLabel htmlFor="menu-form-title">显示标题</FieldLabel>
-          <Input
+          <ClearableInput
             id="menu-form-title"
             placeholder="例如：部门管理"
+            clearLabel="清除显示标题"
             aria-invalid={Boolean(errors.title)}
             disabled={isPending}
             {...register('title')}
@@ -461,12 +464,19 @@ function MenuFormBody({
 
             <Field data-invalid={Boolean(errors.route_path) || undefined}>
               <FieldLabel htmlFor="menu-form-route-path">路由路径 (route_path)</FieldLabel>
-              <Input
-                id="menu-form-route-path"
-                placeholder="例如：/system/depts"
-                aria-invalid={Boolean(errors.route_path)}
-                disabled={isPending || !canManageAuthorization}
-                {...register('route_path')}
+              <Controller
+                control={control}
+                name="route_path"
+                render={({ field }) => (
+                  <ClearableInput
+                    {...field}
+                    id="menu-form-route-path"
+                    placeholder="例如：/system/depts"
+                    clearLabel="清除路由路径"
+                    aria-invalid={Boolean(errors.route_path)}
+                    disabled={isPending || !canManageAuthorization}
+                  />
+                )}
               />
               {registeredRoutes.length > 0 &&
               currentRoutePath.trim() !== '' &&

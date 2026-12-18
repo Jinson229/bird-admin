@@ -11,9 +11,11 @@ import {
   UserRound,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
+import { Controller, useForm, useWatch } from 'react-hook-form';
 import { useNavigate } from 'react-router';
 import { useAuth, type BackendAuthDataScope } from '@/common/auth/AuthProvider';
+import { ClearableInput } from '@/common/components/ClearableInput';
+import { ClearableTextarea } from '@/common/components/ClearableTextarea';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
 import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
@@ -27,10 +29,8 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field';
-import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import { Spinner } from '@/components/ui/spinner';
-import { Textarea } from '@/components/ui/textarea';
 import {
   changeCurrentPassword,
   fetchCurrentProfile,
@@ -160,7 +160,6 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
 
   const {
     control,
-    register,
     handleSubmit,
     setError,
     reset,
@@ -267,27 +266,41 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field data-invalid={Boolean(errors.nickname) || undefined}>
                 <FieldLabel htmlFor="profile-nickname">昵称</FieldLabel>
-                <Input
-                  id="profile-nickname"
-                  type="text"
-                  autoComplete="nickname"
-                  aria-invalid={Boolean(errors.nickname)}
-                  disabled={isPending}
-                  {...register('nickname')}
+                <Controller
+                  control={control}
+                  name="nickname"
+                  render={({ field }) => (
+                    <ClearableInput
+                      {...field}
+                      id="profile-nickname"
+                      type="text"
+                      autoComplete="nickname"
+                      clearLabel="清除昵称"
+                      aria-invalid={Boolean(errors.nickname)}
+                      disabled={isPending}
+                    />
+                  )}
                 />
                 <FieldError errors={[errors.nickname]} />
               </Field>
 
               <Field data-invalid={Boolean(errors.phone) || undefined}>
                 <FieldLabel htmlFor="profile-phone">手机号</FieldLabel>
-                <Input
-                  id="profile-phone"
-                  type="tel"
-                  autoComplete="tel"
-                  placeholder="可选，留空即清除"
-                  aria-invalid={Boolean(errors.phone)}
-                  disabled={isPending}
-                  {...register('phone')}
+                <Controller
+                  control={control}
+                  name="phone"
+                  render={({ field }) => (
+                    <ClearableInput
+                      {...field}
+                      id="profile-phone"
+                      type="tel"
+                      autoComplete="tel"
+                      placeholder="可选，留空即清除"
+                      clearLabel="清除手机号"
+                      aria-invalid={Boolean(errors.phone)}
+                      disabled={isPending}
+                    />
+                  )}
                 />
                 <FieldError errors={[errors.phone]} />
               </Field>
@@ -295,27 +308,41 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
 
             <Field data-invalid={Boolean(errors.email) || undefined}>
               <FieldLabel htmlFor="profile-email">邮箱</FieldLabel>
-              <Input
-                id="profile-email"
-                type="email"
-                autoComplete="email"
-                placeholder="可选，留空即清除"
-                aria-invalid={Boolean(errors.email)}
-                disabled={isPending}
-                {...register('email')}
+              <Controller
+                control={control}
+                name="email"
+                render={({ field }) => (
+                  <ClearableInput
+                    {...field}
+                    id="profile-email"
+                    type="email"
+                    autoComplete="email"
+                    placeholder="可选，留空即清除"
+                    clearLabel="清除邮箱"
+                    aria-invalid={Boolean(errors.email)}
+                    disabled={isPending}
+                  />
+                )}
               />
               <FieldError errors={[errors.email]} />
             </Field>
 
             <Field data-invalid={Boolean(errors.remark) || undefined}>
               <FieldLabel htmlFor="profile-remark">自我简介</FieldLabel>
-              <Textarea
-                id="profile-remark"
-                rows={3}
-                placeholder="介绍一下你的职责或常用联系说明（最多 255 字）"
-                aria-invalid={Boolean(errors.remark)}
-                disabled={isPending}
-                {...register('remark')}
+              <Controller
+                control={control}
+                name="remark"
+                render={({ field }) => (
+                  <ClearableTextarea
+                    {...field}
+                    id="profile-remark"
+                    rows={3}
+                    placeholder="介绍一下你的职责或常用联系说明（最多 255 字）"
+                    clearLabel="清除自我简介"
+                    aria-invalid={Boolean(errors.remark)}
+                    disabled={isPending}
+                  />
+                )}
               />
               <FieldDescription className="flex justify-end text-xs">
                 {remarkLength} / 255
@@ -362,7 +389,7 @@ function ProfilePasswordCard() {
   const [formError, setFormError] = useState<string | null>(null);
 
   const {
-    register,
+    control,
     handleSubmit,
     setError,
     reset,
@@ -444,13 +471,20 @@ function ProfilePasswordCard() {
 
             <Field data-invalid={Boolean(errors.current_password) || undefined}>
               <FieldLabel htmlFor="profile-pwd-current">当前密码</FieldLabel>
-              <Input
-                id="profile-pwd-current"
-                type="password"
-                autoComplete="current-password"
-                aria-invalid={Boolean(errors.current_password)}
-                disabled={isPending}
-                {...register('current_password')}
+              <Controller
+                control={control}
+                name="current_password"
+                render={({ field }) => (
+                  <ClearableInput
+                    {...field}
+                    id="profile-pwd-current"
+                    type="password"
+                    autoComplete="current-password"
+                    clearLabel="清除当前密码"
+                    aria-invalid={Boolean(errors.current_password)}
+                    disabled={isPending}
+                  />
+                )}
               />
               <FieldError errors={[errors.current_password]} />
             </Field>
@@ -458,26 +492,40 @@ function ProfilePasswordCard() {
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field data-invalid={Boolean(errors.new_password) || undefined}>
                 <FieldLabel htmlFor="profile-pwd-new">新密码</FieldLabel>
-                <Input
-                  id="profile-pwd-new"
-                  type="password"
-                  autoComplete="new-password"
-                  aria-invalid={Boolean(errors.new_password)}
-                  disabled={isPending}
-                  {...register('new_password')}
+                <Controller
+                  control={control}
+                  name="new_password"
+                  render={({ field }) => (
+                    <ClearableInput
+                      {...field}
+                      id="profile-pwd-new"
+                      type="password"
+                      autoComplete="new-password"
+                      clearLabel="清除新密码"
+                      aria-invalid={Boolean(errors.new_password)}
+                      disabled={isPending}
+                    />
+                  )}
                 />
                 <FieldError errors={[errors.new_password]} />
               </Field>
 
               <Field data-invalid={Boolean(errors.new_password_confirmation) || undefined}>
                 <FieldLabel htmlFor="profile-pwd-confirm">确认新密码</FieldLabel>
-                <Input
-                  id="profile-pwd-confirm"
-                  type="password"
-                  autoComplete="new-password"
-                  aria-invalid={Boolean(errors.new_password_confirmation)}
-                  disabled={isPending}
-                  {...register('new_password_confirmation')}
+                <Controller
+                  control={control}
+                  name="new_password_confirmation"
+                  render={({ field }) => (
+                    <ClearableInput
+                      {...field}
+                      id="profile-pwd-confirm"
+                      type="password"
+                      autoComplete="new-password"
+                      clearLabel="清除确认新密码"
+                      aria-invalid={Boolean(errors.new_password_confirmation)}
+                      disabled={isPending}
+                    />
+                  )}
                 />
                 <FieldError errors={[errors.new_password_confirmation]} />
               </Field>
@@ -729,7 +777,7 @@ export function ProfilePage() {
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
           {/* 左侧：只读账号概览卡片 */}
           <Card className="lg:col-span-4">
-            <CardContent className="space-y-5 pt-6">
+            <CardContent className="space-y-5">
               <div className="flex flex-col items-center text-center">
                 <Avatar className="size-16 rounded-xl">
                   <AvatarFallback className="rounded-xl text-lg font-semibold">

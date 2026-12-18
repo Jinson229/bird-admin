@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useRef, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
@@ -29,7 +30,7 @@ describe('ClearableSelect & DateRange utilities/component (Tasks 4.1, 5.1, 5.2)'
     vi.restoreAllMocks();
   });
 
-  it('ClearableSelect renders external clear button only when clearable && hasValue && !disabled, does not submit form, and keeps focus stable', () => {
+  it('ClearableSelect renders in-field sibling clear button only when clearable && hasValue && !disabled, does not submit form, and keeps focus stable', () => {
     const onSubmit = vi.fn((e: React.FormEvent) => e.preventDefault());
 
     function Harness({
@@ -84,11 +85,69 @@ describe('ClearableSelect & DateRange utilities/component (Tasks 4.1, 5.1, 5.2)'
     render(<Harness initialValue="1" />);
     const clearBtn = screen.getByRole('button', { name: '清除测试筛选' });
     expect(clearBtn).toHaveAttribute('type', 'button');
+    const container = document.querySelector('[data-slot="clearable-select"]');
+    const trigger = screen.getByLabelText('测试下拉');
+    expect(container).not.toBeNull();
+    expect(container).toHaveAttribute('data-clear-visible', 'true');
+    expect(container?.className).toContain('group/clearable-select');
+    expect(container?.className).toContain('relative');
+    expect(container?.className).toContain('hover:[&_[data-slot=select-icon]]:opacity-0');
+    expect(container?.className).toContain('focus-within:[&_[data-slot=select-icon]]:opacity-0');
+    expect(container?.className).toContain('[@media(hover:none)]:[&_[data-slot=select-icon]]:opacity-0');
+    // 清除按钮是触发器的独立兄弟按钮（绝不嵌套），且框内绝对定位不占额外宽度
+    expect(clearBtn.parentElement).toBe(container);
+    expect(clearBtn.className).toContain('absolute');
+    expect(clearBtn.className).toContain('inset-y-0');
+    expect(clearBtn.className).toContain('my-auto');
+    expect(clearBtn.className).toContain('right-1.5');
+    expect(clearBtn.className).not.toContain('-translate-y-1/2');
+    expect(clearBtn.className).not.toContain('translate-y-px');
+    expect(clearBtn.className).toContain('[@media(hover:none)]:pointer-events-auto');
+    expect(trigger.contains(clearBtn)).toBe(false);
+
     fireEvent.click(clearBtn);
     expect(screen.getByTestId('val')).toHaveTextContent('all');
     expect(onSubmit).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(screen.getByLabelText('测试下拉'));
     expect(screen.queryByRole('button', { name: '清除测试筛选' })).not.toBeInTheDocument();
+  });
+
+  it('ClearableSelect supports keyboard clear without opening dropdown or submitting form', async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn((e: React.FormEvent) => e.preventDefault());
+
+    function Harness() {
+      const [val, setVal] = useState('1');
+      return (
+        <form onSubmit={onSubmit}>
+          <ClearableSelect
+            hasValue={val !== 'all'}
+            clearLabel="清除键盘筛选"
+            onClear={() => setVal('all')}
+          >
+            <Select value={val} onValueChange={(next) => setVal(next ?? 'all')}>
+              <SelectTrigger aria-label="键盘下拉">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">全部</SelectItem>
+                <SelectItem value="1">启用</SelectItem>
+              </SelectContent>
+            </Select>
+          </ClearableSelect>
+          <span data-testid="val">{val}</span>
+        </form>
+      );
+    }
+
+    render(<Harness />);
+    const clearBtn = screen.getByRole('button', { name: '清除键盘筛选' });
+    clearBtn.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByTestId('val')).toHaveTextContent('all');
+    expect(screen.queryByRole('option')).not.toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(screen.getByLabelText('键盘下拉'));
   });
 
   it('computeDateRangePreset computes all 8 natural calendar presets including Monday boundary, last second, leap year, and cross-year', () => {
@@ -351,11 +410,25 @@ describe('ClearableSelect & DateRange utilities/component (Tasks 4.1, 5.1, 5.2)'
     fireEvent.click(screen.getByRole('button', { name: '完成' }));
     expect(onSubmit).not.toHaveBeenCalled();
 
-    // 5. 点击外部清空按钮清空草稿、不提交表单且焦点归位触发器
-    fireEvent.click(screen.getByRole('button', { name: '清空时间范围' }));
+    // 5. 框内右侧独立清空按钮清空草稿、不展开弹窗、不提交表单且焦点归位触发器
+    const rangeTriggerWithValue = screen.getByRole('button', { name: /日期时间范围/ });
+    expect(rangeTriggerWithValue.className).toContain('pr-8');
+    const rangeClearBtn = screen.getByRole('button', { name: '清空时间范围' });
+    expect(rangeClearBtn.className).toContain('absolute');
+    expect(rangeClearBtn.className).toContain('inset-y-0');
+    expect(rangeClearBtn.className).toContain('my-auto');
+    expect(rangeClearBtn.className).toContain('right-1.5');
+    expect(rangeClearBtn.className).not.toContain('-translate-y-1/2');
+    expect(rangeClearBtn.className).not.toContain('translate-y-px');
+    expect(rangeClearBtn.closest('[data-slot="date-range-filter"]')).not.toBeNull();
+    expect(rangeTriggerWithValue.contains(rangeClearBtn)).toBe(false);
+
+    fireEvent.click(rangeClearBtn);
     expect(screen.getByTestId('range-start')).toHaveTextContent('');
     expect(screen.getByTestId('range-end')).toHaveTextContent('');
     expect(screen.getByRole('button', { name: /日期时间范围/ })).toHaveTextContent('选择日期范围');
+    expect(screen.getByRole('button', { name: /日期时间范围/ }).className).not.toContain('pr-8');
+    expect(screen.queryByText('快捷范围')).not.toBeInTheDocument();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: /日期时间范围/ }));
     expect(onSubmit).not.toHaveBeenCalled();
   });
