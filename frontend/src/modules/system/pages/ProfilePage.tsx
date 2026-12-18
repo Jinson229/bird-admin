@@ -712,9 +712,6 @@ export function ProfilePage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">个人中心</h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          查看账号归属信息、维护基础资料、修改登录密码并管理多端在线会话。
-        </p>
       </div>
 
       {profileQuery.isPending ? (
