@@ -1,10 +1,18 @@
 import { cn } from 'cn';
 import { ChevronDown, ChevronRight } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ClearableInput } from '@/common/components/ClearableInput';
+import { registerModuleLocales } from '@/common/i18n';
+import enUSSystem from '../locales/en-US';
+import zhCNSystem from '../locales/zh-CN';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
+
+registerModuleLocales([
+  { name: 'system', locales: { 'zh-CN': zhCNSystem, 'en-US': enUSSystem } },
+]);
 
 export interface TreeCheckboxNode {
   id: string;
@@ -72,12 +80,15 @@ export function TreeCheckboxPicker({
   onChange,
   disabled = false,
   cascadeChildren = false,
-  emptyText = '暂无可选项',
+  emptyText,
   ariaLabel,
   searchable = false,
   className,
   scrollAreaClassName,
 }: TreeCheckboxPickerProps) {
+  const { t } = useTranslation('system');
+  const instanceId = useId();
+  const resolvedEmptyText = emptyText ?? t('treePicker.empty');
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const [search, setSearch] = useState('');
   const query = searchable ? search.trim().toLocaleLowerCase() : '';
@@ -117,7 +128,7 @@ export function TreeCheckboxPicker({
       const hasChildren = node.children.length > 0;
       const isCollapsed = !query && collapsedIds.has(node.id);
       const isChecked = selectedSet.has(node.id);
-      const checkboxId = `tree-cb-${ariaLabel}-${node.id}`;
+      const checkboxId = `tree-cb-${instanceId}-${node.id}`;
 
       return (
         <div key={node.id}>
@@ -130,7 +141,11 @@ export function TreeCheckboxPicker({
                 type="button"
                 variant="ghost"
                 size="icon-xs"
-                aria-label={isCollapsed ? `展开 ${node.label}` : `收起 ${node.label}`}
+                aria-label={
+                  isCollapsed
+                    ? t('treePicker.expandNode', { label: node.label })
+                    : t('treePicker.collapseNode', { label: node.label })
+                }
                 aria-expanded={!isCollapsed}
                 disabled={disabled || Boolean(query)}
                 onClick={() => toggleCollapse(node.id)}
@@ -173,7 +188,7 @@ export function TreeCheckboxPicker({
         aria-label={ariaLabel}
         className="rounded-md border border-dashed p-3 text-center text-xs text-muted-foreground"
       >
-        {emptyText}
+        {resolvedEmptyText}
       </div>
     );
   }
@@ -190,25 +205,44 @@ export function TreeCheckboxPicker({
             type="search"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            aria-label={`搜索${ariaLabel}`}
-            placeholder="搜索名称或权限码"
-            clearLabel={`清除${ariaLabel}搜索`}
+            aria-label={t('treePicker.searchAria', {
+              label: ariaLabel,
+              defaultValue: `搜索${ariaLabel}`,
+            })}
+            placeholder={t('treePicker.searchPlaceholder')}
+            clearLabel={t('treePicker.clearSearch')}
             wrapperClassName="w-auto min-w-32 flex-1"
             disabled={disabled}
           />
-          <Button type="button" variant="outline" size="sm" disabled={disabled || Boolean(query)} onClick={() => setCollapsedIds(new Set())}>
-            全部展开
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabled || Boolean(query)}
+            onClick={() => setCollapsedIds(new Set())}
+          >
+            {t('treePicker.expandAll')}
           </Button>
-          <Button type="button" variant="outline" size="sm" disabled={disabled || Boolean(query)} onClick={() => setCollapsedIds(new Set(collectExpandableIds(nodes)))}>
-            全部收起
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabled || Boolean(query)}
+            onClick={() => setCollapsedIds(new Set(collectExpandableIds(nodes)))}
+          >
+            {t('treePicker.collapseAll')}
           </Button>
-          <span className="text-xs text-muted-foreground">已选 {selectedIds.length} 项</span>
+          <span className="text-xs text-muted-foreground">
+            {t('treePicker.selectedCount', { count: selectedIds.length })}
+          </span>
         </div>
       ) : null}
       <div className={cn('min-h-0 overflow-auto rounded-md border p-2', scrollAreaClassName ?? 'max-h-52')}>
         {visibleIds?.size === 0 ? (
-          <p className="p-3 text-center text-sm text-muted-foreground">未找到匹配项</p>
-        ) : renderBranch(nodes, 0)}
+          <p className="p-3 text-center text-sm text-muted-foreground">{t('treePicker.noMatch')}</p>
+        ) : (
+          renderBranch(nodes, 0)
+        )}
       </div>
     </div>
   );

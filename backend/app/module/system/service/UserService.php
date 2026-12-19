@@ -13,6 +13,7 @@ use app\common\exception\ForbiddenException;
 use app\common\exception\NotFoundException;
 use app\common\exception\ValidationException;
 use app\common\http\JsonSerializer;
+use app\common\i18n\Translator;
 use app\common\sse\SseNotifier;
 use app\module\system\enum\DataScopeType;
 use app\module\system\enum\UserStatus;
@@ -186,7 +187,7 @@ final class UserService
     {
         $row = UserTable::find($id);
         if ($row === null) {
-            throw new NotFoundException('Admin user not found');
+            throw new NotFoundException(Translator::trans('user.not_found', [], 'system'));
         }
 
         $normalized = UserTable::normalizeRow($row);
@@ -240,12 +241,14 @@ final class UserService
                 if ($deptId !== null) {
                     $lockedDept = DeptTable::lockByIdForShare($deptId);
                     if ($lockedDept === null) {
-                        throw new ValidationException('Selected department does not exist.', [
-                            'dept_id' => ['The selected department does not exist.'],
+                        $message = Translator::trans('user.dept_not_found', [], 'system');
+
+                        throw new ValidationException($message, [
+                            'dept_id' => [$message],
                         ]);
                     }
                     if ((int) ($lockedDept[DeptTable::STATUS] ?? 0) !== UserStatus::ENABLED->value) {
-                        throw new ConflictException('Cannot assign an administrator to a disabled department');
+                        throw new ConflictException(Translator::trans('user.dept_disabled', [], 'system'));
                     }
                 }
 
@@ -258,7 +261,7 @@ final class UserService
 
                 // 3. 锁序第 4 环：写 sys_user 与 sys_user_role
                 if (UserTable::existsByUsername($input['username'])) {
-                    throw new ConflictException('Username already exists');
+                    throw new ConflictException(Translator::trans('user.username_exists', [], 'system'));
                 }
 
                 $createdId = (int) UserTable::insertGetId([
@@ -283,7 +286,7 @@ final class UserService
             });
         } catch (QueryException $e) {
             if (BaseTable::isDuplicateKeyException($e)) {
-                throw new ConflictException('Username already exists', 40900, $e);
+                throw new ConflictException(Translator::trans('user.username_exists', [], 'system'), 40900, $e);
             }
 
             throw $e;
@@ -352,20 +355,20 @@ final class UserService
             // 3. 锁序第 4 环：锁定目标用户（超管按主键升序锁全部超管防最后超管失锁）
             $probe = UserTable::find($id, [UserTable::ID, UserTable::IS_SUPER_ADMIN]);
             if ($probe === null) {
-                throw new NotFoundException('Admin user not found');
+                throw new NotFoundException(Translator::trans('user.not_found', [], 'system'));
             }
 
             $targetIsSuperAdmin = (bool) ((int) ($probe[UserTable::IS_SUPER_ADMIN] ?? 0));
             self::assertCanOperateTarget($actor, $targetIsSuperAdmin);
 
             if ($targetStatus === UserStatus::DISABLED->value && (int) $actor->userId() === $id) {
-                throw new ConflictException('Cannot disable your own account');
+                throw new ConflictException(Translator::trans('user.cannot_disable_self', [], 'system'));
             }
 
             if ($targetIsSuperAdmin) {
                 $lockedSupers = UserTable::lockAllSuperAdminsForUpdate();
                 if (!isset($lockedSupers[$id])) {
-                    throw new NotFoundException('Admin user not found');
+                    throw new NotFoundException(Translator::trans('user.not_found', [], 'system'));
                 }
 
                 $targetCurrentStatus = $lockedSupers[$id]['status'];
@@ -376,12 +379,12 @@ final class UserService
                     && $targetCurrentStatus === UserStatus::ENABLED->value
                     && $enabledSuperCount <= 1
                 ) {
-                    throw new ConflictException('Cannot disable the last enabled super admin');
+                    throw new ConflictException(Translator::trans('user.cannot_disable_last_super_admin', [], 'system'));
                 }
             } else {
                 $lockedTarget = UserTable::findByIdForUpdate($id);
                 if ($lockedTarget === null) {
-                    throw new NotFoundException('Admin user not found');
+                    throw new NotFoundException(Translator::trans('user.not_found', [], 'system'));
                 }
                 $targetCurrentStatus = (int) ($lockedTarget[UserTable::STATUS] ?? UserStatus::DISABLED->value);
                 $targetCurrentDeptId = isset($lockedTarget[UserTable::DEPT_ID]) ? (int) $lockedTarget[UserTable::DEPT_ID] : null;
@@ -415,12 +418,14 @@ final class UserService
                     $updateData[UserTable::DEPT_ID] = null;
                 } else {
                     if ($lockedTargetDept === null) {
-                        throw new ValidationException('Selected department does not exist.', [
-                            'dept_id' => ['The selected department does not exist.'],
+                        $message = Translator::trans('user.dept_not_found', [], 'system');
+
+                        throw new ValidationException($message, [
+                            'dept_id' => [$message],
                         ]);
                     }
                     if ((int) ($lockedTargetDept[DeptTable::STATUS] ?? 0) !== UserStatus::ENABLED->value) {
-                        throw new ConflictException('Cannot assign an administrator to a disabled department');
+                        throw new ConflictException(Translator::trans('user.dept_disabled', [], 'system'));
                     }
                     $updateData[UserTable::DEPT_ID] = $requestedDeptId;
                 }
@@ -431,7 +436,7 @@ final class UserService
 
                 if ($sortedRequested !== $currentRoleIds) {
                     if (!$actor->isSuperAdmin() && (int) $actor->userId() === $id) {
-                        throw new ForbiddenException('Non-super administrators cannot modify their own roles');
+                        throw new ForbiddenException(Translator::trans('user.cannot_modify_own_roles', [], 'system'));
                     }
 
                     // 仅对本次新增赋予的角色校验存在、启用与防提权（按目标用户最终归属部门判定 DEPT_AND_CHILD 覆盖）
@@ -511,7 +516,7 @@ final class UserService
             $lockedRoles = RoleTable::lockByIdsForShare($roleIds);
             $existing = UserTable::findByIdForUpdate($id);
             if ($existing === null) {
-                throw new NotFoundException('Admin user not found');
+                throw new NotFoundException(Translator::trans('user.not_found', [], 'system'));
             }
 
             $targetIsSuperAdmin = (bool) ((int) ($existing[UserTable::IS_SUPER_ADMIN] ?? 0));
@@ -552,7 +557,7 @@ final class UserService
             $lockedRoles = RoleTable::lockByIdsForShare($roleIds);
             $existing = UserTable::findByIdForUpdate($id);
             if ($existing === null) {
-                throw new NotFoundException('Admin user not found');
+                throw new NotFoundException(Translator::trans('user.not_found', [], 'system'));
             }
 
             $targetIsSuperAdmin = (bool) ((int) ($existing[UserTable::IS_SUPER_ADMIN] ?? 0));
@@ -584,7 +589,7 @@ final class UserService
     public function delete(AuthContext $actor, int $id): void
     {
         if ((int) $actor->userId() === $id) {
-            throw new ConflictException('Cannot delete your own account');
+            throw new ConflictException(Translator::trans('user.cannot_delete_self', [], 'system'));
         }
 
         $roleIds = UserRoleTable::findRoleIdsByUserId($id);
@@ -594,7 +599,7 @@ final class UserService
             $lockedRoles = RoleTable::lockByIdsForShare($roleIds);
             $probe = UserTable::find($id, [UserTable::ID, UserTable::IS_SUPER_ADMIN]);
             if ($probe === null) {
-                throw new NotFoundException('Admin user not found');
+                throw new NotFoundException(Translator::trans('user.not_found', [], 'system'));
             }
 
             $targetIsSuperAdmin = (bool) ((int) ($probe[UserTable::IS_SUPER_ADMIN] ?? 0));
@@ -603,19 +608,19 @@ final class UserService
             if ($targetIsSuperAdmin) {
                 $lockedSupers = UserTable::lockAllSuperAdminsForUpdate();
                 if (!isset($lockedSupers[$id])) {
-                    throw new NotFoundException('Admin user not found');
+                    throw new NotFoundException(Translator::trans('user.not_found', [], 'system'));
                 }
 
                 $targetStatus = $lockedSupers[$id]['status'];
                 $targetDeptId = $lockedSupers[$id]['dept_id'];
                 $enabledSuperCount = self::countEnabledInLockedSupers($lockedSupers);
                 if ($targetStatus === UserStatus::ENABLED->value && $enabledSuperCount <= 1) {
-                    throw new ConflictException('Cannot delete the last enabled super admin');
+                    throw new ConflictException(Translator::trans('user.cannot_delete_last_super_admin', [], 'system'));
                 }
             } else {
                 $lockedTarget = UserTable::findByIdForUpdate($id);
                 if ($lockedTarget === null) {
-                    throw new NotFoundException('Admin user not found');
+                    throw new NotFoundException(Translator::trans('user.not_found', [], 'system'));
                 }
                 $targetDeptId = isset($lockedTarget[UserTable::DEPT_ID]) ? (int) $lockedTarget[UserTable::DEPT_ID] : null;
             }
@@ -668,12 +673,14 @@ final class UserService
     ): void {
         foreach ($roleIds as $rid) {
             if (!isset($lockedRoles[$rid])) {
-                throw new ValidationException('One or more selected roles do not exist.', [
-                    'role_ids' => ['One or more selected roles do not exist.'],
+                $message = Translator::trans('user.roles_not_found', [], 'system');
+
+                throw new ValidationException($message, [
+                    'role_ids' => [$message],
                 ]);
             }
             if ((int) ($lockedRoles[$rid][RoleTable::STATUS] ?? 0) !== UserStatus::ENABLED->value) {
-                throw new ConflictException('Cannot assign a disabled role to an administrator');
+                throw new ConflictException(Translator::trans('user.role_disabled', [], 'system'));
             }
 
             if ($actor !== null && !$actor->isSuperAdmin()) {
@@ -707,7 +714,7 @@ final class UserService
         $current = UserRoleTable::findRoleIdsByUserId($id, true);
         foreach ($current as $rid) {
             if (!isset($lockedRoles[$rid])) {
-                throw new ConflictException('User roles changed concurrently; reload and retry');
+                throw new ConflictException(Translator::trans('user.roles_changed_concurrently', [], 'system'));
             }
         }
 
@@ -738,7 +745,9 @@ final class UserService
         foreach ($roleIds as $rid) {
             $role = $lockedRoles[$rid] ?? null;
             if ($role === null) {
-                throw new ValidationException('Selected role does not exist.', ['role_ids' => ['Selected role does not exist.']]);
+                $message = Translator::trans('user.role_not_found', [], 'system');
+
+                throw new ValidationException($message, ['role_ids' => [$message]]);
             }
             if ((int) $role[RoleTable::STATUS] !== UserStatus::ENABLED->value) {
                 continue;
@@ -753,7 +762,7 @@ final class UserService
     private static function assertCanOperateTarget(AuthContext $actor, bool $targetIsSuperAdmin): void
     {
         if ($targetIsSuperAdmin && !$actor->isSuperAdmin()) {
-            throw new ForbiddenException('Only a super admin can modify a super admin account');
+            throw new ForbiddenException(Translator::trans('user.only_super_admin_modify_super_admin', [], 'system'));
         }
     }
 

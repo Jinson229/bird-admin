@@ -1,3 +1,5 @@
+import { getActiveLocale } from '@/common/i18n/localeBridge';
+import { normalizeSupportedLocale, type SupportedLocale } from '@/common/i18n/types';
 import type { ApiEnvelope } from '@/common/types/api';
 import { getBoundAuthToken, notifyBoundUnauthorized } from './authBridge';
 import { ApiAuthError, ApiError, ApiForbiddenError, ApiValidationError } from './errors';
@@ -22,6 +24,10 @@ export interface RequestOptions {
 export interface ResponseWithMeta<T> {
   data: T;
   requestId: string | null;
+  /** 本次响应头 Content-Language 归一化结果（缺失或非法时为 null）。 */
+  contentLanguage: SupportedLocale | null;
+  /** 本次请求实际发出的 Accept-Language 归一化快照（缺失或非法时回退请求发起时刻的活动语言）。 */
+  requestLocale: SupportedLocale;
 }
 
 function generateRequestId(): string {
@@ -83,6 +89,13 @@ export function createHttpClient(options: HttpClientOptions = {}) {
       headers.set('Accept', 'application/json');
     }
 
+    const activeLocaleSnapshot = getActiveLocale();
+    if (!headers.has('Accept-Language')) {
+      headers.set('Accept-Language', activeLocaleSnapshot);
+    }
+    const requestLocaleSnapshot =
+      normalizeSupportedLocale(headers.get('Accept-Language')) ?? activeLocaleSnapshot;
+
     const outgoingRequestId = reqOptions.requestId ?? generateRequestId();
     if (!headers.has('X-Request-Id')) {
       headers.set('X-Request-Id', outgoingRequestId);
@@ -113,6 +126,7 @@ export function createHttpClient(options: HttpClientOptions = {}) {
     });
 
     const responseRequestId = response.headers.get('X-Request-Id');
+    const contentLanguage = normalizeSupportedLocale(response.headers.get('Content-Language'));
     let parsed: unknown = null;
     const rawText = await response.text();
     if (rawText.trim() !== '') {
@@ -151,6 +165,8 @@ export function createHttpClient(options: HttpClientOptions = {}) {
     return {
       data: envelope.data as T,
       requestId: responseRequestId,
+      contentLanguage,
+      requestLocale: requestLocaleSnapshot,
     };
   }
 

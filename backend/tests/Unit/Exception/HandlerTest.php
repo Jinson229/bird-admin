@@ -9,6 +9,7 @@ use app\common\exception\MethodNotAllowedException;
 use app\common\exception\NotFoundException;
 use app\common\exception\ValidationException;
 use app\common\http\RequestId;
+use app\common\i18n\RequestLocale;
 use Illuminate\Database\RecordNotFoundException;
 use Monolog\Logger;
 use support\exception\InputTypeException;
@@ -46,11 +47,22 @@ test('Handler renders Webman PageNotFoundException as real HTTP 404 for both JSO
 
     expect($jsonResponse->getStatusCode())->toBe(404)
         ->and($jsonResponse->getHeader(RequestId::HEADER))->toBe('req-404-json-01')
+        ->and($jsonResponse->getHeader(RequestLocale::CONTENT_HEADER))->toBe('zh-CN')
         ->and($jsonBody)->toBe([
             'code' => 40400,
-            'msg' => 'Resource not found',
+            'msg' => '请求的资源不存在',
             'data' => null,
         ]);
+
+    Context::destroy();
+
+    $enRequest = makeHttpRequest('/unknown', ['Accept-Language' => 'en-US']);
+    $enResponse = $handler->render($enRequest, new PageNotFoundException());
+    /** @var array<string, mixed> $enBody */
+    $enBody = json_decode((string) $enResponse->rawBody(), true, 512, JSON_THROW_ON_ERROR);
+    expect($enResponse->getStatusCode())->toBe(404)
+        ->and($enResponse->getHeader(RequestLocale::CONTENT_HEADER))->toBe('en-US')
+        ->and($enBody['msg'])->toBe('Resource not found');
 
     Context::destroy();
 
@@ -110,9 +122,19 @@ test('Handler hides sensitive internal details and SQL when debug is false', fun
 
     expect($response->getStatusCode())->toBe(500)
         ->and($response->getHeader(RequestId::HEADER))->toBe('req-boom-500-01')
+        ->and($response->getHeader(RequestLocale::CONTENT_HEADER))->toBe('zh-CN')
         ->and($body)->toBe([
             'code' => 50000,
-            'msg' => 'Internal server error',
+            'msg' => '服务器内部错误，请稍后再试',
             'data' => null,
         ]);
+
+    Context::destroy();
+    $enRequest = makeHttpRequest('/api/v1/boom', ['Accept-Language' => 'en-US']);
+    $enResponse = $handler->render($enRequest, new RuntimeException('SQLSTATE secret'));
+    /** @var array<string, mixed> $enBody */
+    $enBody = json_decode((string) $enResponse->rawBody(), true, 512, JSON_THROW_ON_ERROR);
+    expect($enResponse->getStatusCode())->toBe(500)
+        ->and($enResponse->getHeader(RequestLocale::CONTENT_HEADER))->toBe('en-US')
+        ->and($enBody['msg'])->toBe('Internal server error');
 });

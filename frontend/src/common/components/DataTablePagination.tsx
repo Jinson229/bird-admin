@@ -1,5 +1,6 @@
 import { MoreHorizontalIcon } from 'lucide-react';
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Pagination,
   PaginationContent,
@@ -76,6 +77,7 @@ export function DataTablePagination({
   onPageChange,
   onPageSizeChange,
 }: DataTablePaginationProps) {
+  const { t } = useTranslation('common');
   const safePageSize = Math.max(1, pageSize);
   const totalPages = Math.max(1, Math.ceil(Math.max(0, total) / safePageSize));
   const safePage = Math.min(Math.max(1, page), totalPages);
@@ -111,11 +113,9 @@ export function DataTablePagination({
       className="flex flex-col items-center justify-between gap-2 text-sm text-muted-foreground sm:flex-row"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span>
-          共 {total} 条，第 {safePage} / {totalPages} 页
-        </span>
+        <span>{t('pagination.summary', { total, page: safePage, totalPages })}</span>
         <div className="flex items-center gap-1.5">
-          <span>每页</span>
+          <span>{t('pagination.perPagePrefix')}</span>
           <Select
             items={pageSizeItems}
             value={String(safePageSize)}
@@ -134,7 +134,7 @@ export function DataTablePagination({
               }
             }}
           >
-            <SelectTrigger aria-label="每页条数" className="h-8 w-[68px]">
+            <SelectTrigger aria-label={t('pagination.pageSizeAria')} className="h-8 w-[68px]">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -145,16 +145,16 @@ export function DataTablePagination({
               ))}
             </SelectContent>
           </Select>
-          <span>条</span>
+          <span>{t('pagination.perPageSuffix')}</span>
         </div>
       </div>
 
-      <Pagination aria-label="分页导航" className="mx-0 w-auto justify-end">
+      <Pagination aria-label={t('pagination.navAria')} className="mx-0 w-auto justify-end">
         <PaginationContent>
           <PaginationItem>
             <PaginationPrevious
-              aria-label="上一页"
-              text="上一页"
+              aria-label={t('pagination.previous')}
+              text={t('pagination.previous')}
               href="#prev"
               aria-disabled={disabled || isFirstPage}
               tabIndex={disabled || isFirstPage ? -1 : undefined}
@@ -178,7 +178,7 @@ export function DataTablePagination({
                     className="flex size-8 items-center justify-center"
                   >
                     <MoreHorizontalIcon className="size-4" aria-hidden="true" />
-                    <span className="sr-only">更多页码</span>
+                    <span className="sr-only">{t('pagination.morePages')}</span>
                   </span>
                 </PaginationItem>
               );
@@ -189,7 +189,7 @@ export function DataTablePagination({
                 <PaginationLink
                   href={`#page-${item}`}
                   isActive={isActive}
-                  aria-label={`第 ${item} 页`}
+                  aria-label={t('pagination.pageAria', { page: item })}
                   aria-disabled={disabled || undefined}
                   tabIndex={disabled ? -1 : undefined}
                   onClick={(event) => {
@@ -206,8 +206,8 @@ export function DataTablePagination({
           })}
           <PaginationItem>
             <PaginationNext
-              aria-label="下一页"
-              text="下一页"
+              aria-label={t('pagination.next')}
+              text={t('pagination.next')}
               href="#next"
               aria-disabled={disabled || isLastPage}
               tabIndex={disabled || isLastPage ? -1 : undefined}

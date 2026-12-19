@@ -848,7 +848,9 @@ describe('System module UsersPage states, permissions, race-safe filtering, crea
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-      requestedUrls.push(url);
+      if (url.includes('/api/v1/system/users')) {
+        requestedUrls.push(url);
+      }
       return Promise.resolve(
         jsonResponse({
           code: 0,

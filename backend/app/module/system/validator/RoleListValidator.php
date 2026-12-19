@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\module\system\validator;
 
 use app\common\exception\ValidationException;
+use app\common\i18n\Translator;
 use app\common\validation\BaseValidator;
 use app\common\validation\PaginationValidator;
 use app\module\system\table\RoleTable;
@@ -49,11 +50,11 @@ final class RoleListValidator extends BaseValidator
         $code = null;
         if (array_key_exists('code', $input) && $input['code'] !== null && $input['code'] !== '') {
             if (!is_string($input['code'])) {
-                $errors['code'][] = 'The code filter must be a string.';
+                $errors['code'][] = Translator::trans('custom_rules.filter_string', ['field' => Translator::trans('attributes.code', [], 'system_validation')], 'system_validation');
             } else {
                 $trimmed = strtolower(trim($input['code']));
                 if (mb_strlen($trimmed) > 64) {
-                    $errors['code'][] = 'The code filter may not exceed 64 characters.';
+                    $errors['code'][] = Translator::trans('custom_rules.filter_max_64', ['field' => Translator::trans('attributes.code', [], 'system_validation')], 'system_validation');
                 } elseif ($trimmed !== '') {
                     $code = $trimmed;
                 }
@@ -63,11 +64,11 @@ final class RoleListValidator extends BaseValidator
         $name = null;
         if (array_key_exists('name', $input) && $input['name'] !== null && $input['name'] !== '') {
             if (!is_string($input['name'])) {
-                $errors['name'][] = 'The name filter must be a string.';
+                $errors['name'][] = Translator::trans('custom_rules.filter_string', ['field' => Translator::trans('attributes.name', [], 'system_validation')], 'system_validation');
             } else {
                 $trimmed = trim($input['name']);
                 if (mb_strlen($trimmed) > 64) {
-                    $errors['name'][] = 'The name filter may not exceed 64 characters.';
+                    $errors['name'][] = Translator::trans('custom_rules.filter_max_64', ['field' => Translator::trans('attributes.name', [], 'system_validation')], 'system_validation');
                 } elseif ($trimmed !== '') {
                     $name = $trimmed;
                 }
@@ -78,7 +79,7 @@ final class RoleListValidator extends BaseValidator
         if (array_key_exists('status', $input) && $input['status'] !== null && $input['status'] !== '') {
             $parsedStatus = PaginationValidator::parseStrictInt($input['status']);
             if ($parsedStatus === null || ($parsedStatus !== 0 && $parsedStatus !== 1)) {
-                $errors['status'][] = 'The status filter must be 0 or 1.';
+                $errors['status'][] = Translator::trans('custom_rules.filter_status_binary', [], 'system_validation');
             } else {
                 $status = $parsedStatus;
             }
@@ -88,7 +89,7 @@ final class RoleListValidator extends BaseValidator
         if (array_key_exists('data_scope', $input) && $input['data_scope'] !== null && $input['data_scope'] !== '') {
             $parsedScope = PaginationValidator::parseStrictInt($input['data_scope']);
             if ($parsedScope === null || $parsedScope < 1 || $parsedScope > 5) {
-                $errors['data_scope'][] = 'The data_scope filter must be between 1 and 5.';
+                $errors['data_scope'][] = Translator::trans('custom_rules.filter_data_scope_range', [], 'system_validation');
             } else {
                 $dataScope = $parsedScope;
             }
@@ -97,11 +98,11 @@ final class RoleListValidator extends BaseValidator
         $sortBy = null;
         if (array_key_exists('sort_by', $input) && $input['sort_by'] !== null && $input['sort_by'] !== '') {
             if (!is_string($input['sort_by'])) {
-                $errors['sort_by'][] = 'The sort_by field must be a string.';
+                $errors['sort_by'][] = Translator::trans('custom_rules.sort_by_string', [], 'system_validation');
             } else {
                 $candidate = trim($input['sort_by']);
                 if (!in_array($candidate, RoleTable::SORTABLE_COLUMNS, true)) {
-                    $errors['sort_by'][] = 'The selected sort_by field is not sortable.';
+                    $errors['sort_by'][] = Translator::trans('custom_rules.sort_by_not_sortable', [], 'system_validation');
                 } else {
                     $sortBy = $candidate;
                 }
@@ -111,11 +112,11 @@ final class RoleListValidator extends BaseValidator
         $sortDir = 'asc';
         if (array_key_exists('sort_dir', $input) && $input['sort_dir'] !== null && $input['sort_dir'] !== '') {
             if (!is_string($input['sort_dir'])) {
-                $errors['sort_dir'][] = 'The sort_dir field must be asc or desc.';
+                $errors['sort_dir'][] = Translator::trans('custom_rules.sort_dir_enum', [], 'system_validation');
             } else {
                 $normalizedDir = strtolower(trim($input['sort_dir']));
                 if ($normalizedDir !== 'asc' && $normalizedDir !== 'desc') {
-                    $errors['sort_dir'][] = 'The sort_dir field must be asc or desc.';
+                    $errors['sort_dir'][] = Translator::trans('custom_rules.sort_dir_enum', [], 'system_validation');
                 } else {
                     $sortDir = $normalizedDir;
                 }

@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { AppProviders } from '@/app/providers/AppProviders';
 import { AppRoutes } from '@/app/router';
+import { translateKeyStrict } from '@/common/i18n';
 import { createModuleRegistry } from '@/common/module/registry';
 import type { ModuleDefinition } from '@/common/module/types';
 
@@ -76,5 +77,49 @@ describe('ModuleRegistry and AdminLayout shell', () => {
         { name: 'b', routes: [], menus: [], permissions: ['system:user:list'] },
       ])
     ).toThrow(/Duplicate frontend permission code/);
+  });
+
+  it('registers module locales and menuTitleKeys including routeless directories and rejects duplicate menuTitleKeys codes', () => {
+    const registry = createModuleRegistry([
+      {
+        name: 'demoMod',
+        routes: [],
+        menus: [],
+        permissions: [],
+        locales: {
+          'zh-CN': { menus: { dir: '示例目录', page: '示例页面' } },
+          'en-US': { menus: { dir: 'Demo Directory', page: 'Demo Page' } },
+        },
+        menuTitleKeys: {
+          'demo.dir': 'demoMod:menus.dir',
+          'demo.page': 'demoMod:menus.page',
+        },
+      },
+    ]);
+
+    expect(registry.menuTitleKeys['demo.dir']).toBe('demoMod:menus.dir');
+    expect(translateKeyStrict(registry.menuTitleKeys['demo.dir'] ?? '', 'en-US')).toBe(
+      'Demo Directory'
+    );
+    expect(translateKeyStrict(registry.menuTitleKeys['demo.dir'] ?? '', 'zh-CN')).toBe('示例目录');
+
+    expect(() =>
+      createModuleRegistry([
+        {
+          name: 'm1',
+          routes: [],
+          menus: [],
+          permissions: [],
+          menuTitleKeys: { 'shared.code': 'm1:menus.shared' },
+        },
+        {
+          name: 'm2',
+          routes: [],
+          menus: [],
+          permissions: [],
+          menuTitleKeys: { 'shared.code': 'm2:menus.shared' },
+        },
+      ])
+    ).toThrow(/Duplicate frontend menuTitleKeys code "shared\.code"/);
   });
 });

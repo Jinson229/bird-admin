@@ -8,6 +8,7 @@ use app\common\config\Env;
 use app\common\exception\ServiceUnavailableException;
 use app\common\exception\TooManyRequestsException;
 use app\common\http\RequestId;
+use app\common\i18n\Translator;
 use Illuminate\Redis\Connections\Connection;
 use support\Log;
 use support\Redis as SupportRedis;
@@ -85,7 +86,7 @@ LUA;
         }
 
         if ($locked) {
-            throw new TooManyRequestsException('Too many failed login attempts. Please try again later.');
+            throw new TooManyRequestsException(Translator::trans('auth.too_many_login_attempts', [], 'system'));
         }
     }
 
@@ -165,6 +166,6 @@ LUA;
             // 忽略次级日志异常
         }
 
-        throw new ServiceUnavailableException('Authentication service is temporarily unavailable', 50300, $exception);
+        throw new ServiceUnavailableException(Translator::trans('auth.auth_service_unavailable', [], 'system'), 50300, $exception);
     }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\module\system\validator;
 
 use app\common\exception\ValidationException;
+use app\common\i18n\Translator;
 use app\common\validation\BaseValidator;
 use app\module\system\enum\UserStatus;
 
@@ -140,9 +141,11 @@ final class UserValidator extends BaseValidator
 
         foreach (['email', 'phone'] as $nullableField) {
             if (array_key_exists($nullableField, $prepared) && $prepared[$nullableField] === '') {
-                $extraErrors[$nullableField][] = sprintf(
-                    'The %s field must be null instead of an empty string.',
-                    $nullableField
+                $fieldLabel = Translator::trans('attributes.' . $nullableField, [], 'system_validation');
+                $extraErrors[$nullableField][] = Translator::trans(
+                    'custom_rules.nullable_field_no_empty_string',
+                    ['field' => $fieldLabel],
+                    'system_validation'
                 );
             }
         }
@@ -150,7 +153,7 @@ final class UserValidator extends BaseValidator
         if (array_key_exists('dept_id', $prepared) && $prepared['dept_id'] !== null) {
             $rawDeptId = $prepared['dept_id'];
             if (is_bool($rawDeptId) || $rawDeptId === '' || (!is_int($rawDeptId) && (!is_string($rawDeptId) || preg_match('/^[1-9]\d*$/', trim($rawDeptId)) !== 1))) {
-                $extraErrors['dept_id'][] = 'The dept_id field must be a positive integer or null.';
+                $extraErrors['dept_id'][] = Translator::trans('custom_rules.dept_id_positive_or_null', [], 'system_validation');
             }
         }
 
@@ -159,7 +162,7 @@ final class UserValidator extends BaseValidator
             : [];
 
         if (array_key_exists('status', $prepared) && is_bool($prepared['status'])) {
-            $extraErrors['status'][] = 'The status field must be 0 or 1.';
+            $extraErrors['status'][] = Translator::trans('custom_rules.status_zero_or_one', [], 'system_validation');
         }
 
         try {

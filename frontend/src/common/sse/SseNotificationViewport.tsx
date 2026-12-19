@@ -8,6 +8,7 @@ import {
   useSyncExternalStore,
   type FocusEvent,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 import type { SseNotificationManager } from './notificationManager';
 import { SseNotificationCard } from './SseNotificationCard';
 import { isAutoDismissLevel } from './types';
@@ -61,6 +62,7 @@ export function SseNotificationViewport({
   onHeightChange,
   collapseThreshold = DEFAULT_SSE_COLLAPSE_THRESHOLD,
 }: SseNotificationViewportProps) {
+  const { t } = useTranslation('common');
   const items = useSyncExternalStore(manager.subscribe, manager.getSnapshot, manager.getSnapshot);
   const hasItems = items.length > 0;
   const [interactionState, setInteractionState] = useState<{
@@ -423,7 +425,7 @@ export function SseNotificationViewport({
   return (
     <section
       ref={containerRef}
-      aria-label="实时推送通知"
+      aria-label={t('sse.viewportAria')}
       data-sse-viewport=""
       data-sse-auto-collapse={layout.shouldAutoCollapse ? 'true' : 'false'}
       data-sse-collapsed={isCollapsed ? 'true' : 'false'}
@@ -551,7 +553,9 @@ export function SseNotificationViewport({
                 onClick={handleFocus}
                 className="flex w-full items-center justify-center gap-1 rounded-md border border-border/70 bg-popover/95 px-2.5 py-1 text-[11px] font-medium text-muted-foreground shadow-xs transition-colors hover:text-foreground"
               >
-                <span>共 {persistentItems.length} 条常驻通知，移入展开全部</span>
+                <span>
+                  {t('sse.persistentCollapsedHint', { count: persistentItems.length })}
+                </span>
                 <ChevronDown className="size-3" aria-hidden="true" />
               </button>
             </div>

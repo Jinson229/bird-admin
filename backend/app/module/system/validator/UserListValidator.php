@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\module\system\validator;
 
 use app\common\exception\ValidationException;
+use app\common\i18n\Translator;
 use app\common\validation\BaseValidator;
 use app\common\validation\PaginationValidator;
 use app\module\system\table\UserTable;
@@ -51,11 +52,11 @@ final class UserListValidator extends BaseValidator
         $username = null;
         if (array_key_exists('username', $input) && $input['username'] !== null && $input['username'] !== '') {
             if (!is_string($input['username'])) {
-                $errors['username'][] = 'The username filter must be a string.';
+                $errors['username'][] = Translator::trans('custom_rules.filter_string', ['field' => Translator::trans('attributes.username', [], 'system_validation')], 'system_validation');
             } else {
                 $trimmed = trim($input['username']);
                 if (mb_strlen($trimmed) > 64) {
-                    $errors['username'][] = 'The username filter may not exceed 64 characters.';
+                    $errors['username'][] = Translator::trans('custom_rules.filter_max_64', ['field' => Translator::trans('attributes.username', [], 'system_validation')], 'system_validation');
                 } elseif ($trimmed !== '') {
                     $username = strtolower($trimmed);
                 }
@@ -65,11 +66,11 @@ final class UserListValidator extends BaseValidator
         $nickname = null;
         if (array_key_exists('nickname', $input) && $input['nickname'] !== null && $input['nickname'] !== '') {
             if (!is_string($input['nickname'])) {
-                $errors['nickname'][] = 'The nickname filter must be a string.';
+                $errors['nickname'][] = Translator::trans('custom_rules.filter_string', ['field' => Translator::trans('attributes.nickname', [], 'system_validation')], 'system_validation');
             } else {
                 $trimmed = trim($input['nickname']);
                 if (mb_strlen($trimmed) > 64) {
-                    $errors['nickname'][] = 'The nickname filter may not exceed 64 characters.';
+                    $errors['nickname'][] = Translator::trans('custom_rules.filter_max_64', ['field' => Translator::trans('attributes.nickname', [], 'system_validation')], 'system_validation');
                 } elseif ($trimmed !== '') {
                     $nickname = $trimmed;
                 }
@@ -80,7 +81,7 @@ final class UserListValidator extends BaseValidator
         if (array_key_exists('status', $input) && $input['status'] !== null && $input['status'] !== '') {
             $parsedStatus = PaginationValidator::parseStrictInt($input['status']);
             if ($parsedStatus === null || ($parsedStatus !== 0 && $parsedStatus !== 1)) {
-                $errors['status'][] = 'The status filter must be 0 or 1.';
+                $errors['status'][] = Translator::trans('custom_rules.filter_status_binary', [], 'system_validation');
             } else {
                 $status = $parsedStatus;
             }
@@ -90,7 +91,7 @@ final class UserListValidator extends BaseValidator
         if (array_key_exists('dept_id', $input) && $input['dept_id'] !== null && $input['dept_id'] !== '') {
             $parsedDeptId = PaginationValidator::parseStrictInt($input['dept_id']);
             if ($parsedDeptId === null || $parsedDeptId < 1) {
-                $errors['dept_id'][] = 'The dept_id filter must be a positive integer.';
+                $errors['dept_id'][] = Translator::trans('custom_rules.filter_positive_int', ['field' => Translator::trans('attributes.dept_id', [], 'system_validation')], 'system_validation');
             } else {
                 $deptId = $parsedDeptId;
             }
@@ -104,7 +105,7 @@ final class UserListValidator extends BaseValidator
             } else {
                 $parsedInclude = PaginationValidator::parseStrictInt($rawInclude);
                 if ($parsedInclude === null || ($parsedInclude !== 0 && $parsedInclude !== 1)) {
-                    $errors['include_children'][] = 'The include_children filter must be 0 or 1.';
+                    $errors['include_children'][] = Translator::trans('custom_rules.filter_include_children_binary', [], 'system_validation');
                 } else {
                     $includeChildren = $parsedInclude === 1;
                 }
@@ -115,7 +116,7 @@ final class UserListValidator extends BaseValidator
         if (array_key_exists('role_id', $input) && $input['role_id'] !== null && $input['role_id'] !== '') {
             $parsedRoleId = PaginationValidator::parseStrictInt($input['role_id']);
             if ($parsedRoleId === null || $parsedRoleId < 1) {
-                $errors['role_id'][] = 'The role_id filter must be a positive integer.';
+                $errors['role_id'][] = Translator::trans('custom_rules.filter_positive_int', ['field' => Translator::trans('attributes.role_ids', [], 'system_validation')], 'system_validation');
             } else {
                 $roleId = $parsedRoleId;
             }
@@ -124,11 +125,11 @@ final class UserListValidator extends BaseValidator
         $sortBy = null;
         if (array_key_exists('sort_by', $input) && $input['sort_by'] !== null && $input['sort_by'] !== '') {
             if (!is_string($input['sort_by'])) {
-                $errors['sort_by'][] = 'The sort_by field must be a string.';
+                $errors['sort_by'][] = Translator::trans('custom_rules.sort_by_string', [], 'system_validation');
             } else {
                 $candidate = trim($input['sort_by']);
                 if (!in_array($candidate, UserTable::SORTABLE_COLUMNS, true)) {
-                    $errors['sort_by'][] = 'The selected sort_by field is not sortable.';
+                    $errors['sort_by'][] = Translator::trans('custom_rules.sort_by_not_sortable', [], 'system_validation');
                 } else {
                     $sortBy = $candidate;
                 }
@@ -138,11 +139,11 @@ final class UserListValidator extends BaseValidator
         $sortDir = 'desc';
         if (array_key_exists('sort_dir', $input) && $input['sort_dir'] !== null && $input['sort_dir'] !== '') {
             if (!is_string($input['sort_dir'])) {
-                $errors['sort_dir'][] = 'The sort_dir field must be asc or desc.';
+                $errors['sort_dir'][] = Translator::trans('custom_rules.sort_dir_enum', [], 'system_validation');
             } else {
                 $normalizedDir = strtolower(trim($input['sort_dir']));
                 if ($normalizedDir !== 'asc' && $normalizedDir !== 'desc') {
-                    $errors['sort_dir'][] = 'The sort_dir field must be asc or desc.';
+                    $errors['sort_dir'][] = Translator::trans('custom_rules.sort_dir_enum', [], 'system_validation');
                 } else {
                     $sortDir = $normalizedDir;
                 }

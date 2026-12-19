@@ -8,6 +8,7 @@ use app\common\audit\AuditLog;
 use app\common\auth\AuthContext;
 use app\common\exception\AuthException;
 use app\common\http\JsonResponder;
+use app\common\i18n\Translator;
 use app\module\system\service\AuthService;
 use app\module\system\validator\ChangePasswordValidator;
 use app\module\system\validator\LoginValidator;
@@ -29,7 +30,7 @@ final class AuthController
         $this->authService = $authService;
     }
 
-    #[AuditLog('管理员登录', enabled: false)]
+    #[AuditLog('system.auth.login', enabled: false)]
     public function login(Request $request): Response
     {
         $post = $request->post();
@@ -57,7 +58,7 @@ final class AuthController
         return JsonResponder::success($data);
     }
 
-    #[AuditLog('退出登录', enabled: false)]
+    #[AuditLog('system.auth.logout', enabled: false)]
     public function logout(Request $request): Response
     {
         $auth = self::requireAuthContext();
@@ -69,7 +70,7 @@ final class AuthController
         return JsonResponder::success(null, 'Logged out');
     }
 
-    #[AuditLog('修改个人密码', recordBody: false)]
+    #[AuditLog('system.auth.change_password', recordBody: false)]
     public function changePassword(Request $request): Response
     {
         $auth = self::requireAuthContext();
@@ -95,7 +96,7 @@ final class AuthController
         return JsonResponder::success($data);
     }
 
-    #[AuditLog('修改个人资料')]
+    #[AuditLog('system.auth.update_profile')]
     public function updateProfile(Request $request): Response
     {
         $auth = self::requireAuthContext();
@@ -116,7 +117,7 @@ final class AuthController
         return JsonResponder::success($data);
     }
 
-    #[AuditLog('下线其他在线会话')]
+    #[AuditLog('system.auth.revoke_session')]
     public function revokeSession(Request $request, string $sessionId): Response
     {
         $auth = self::requireAuthContext();
@@ -125,7 +126,7 @@ final class AuthController
         return JsonResponder::success(null, 'Session revoked');
     }
 
-    #[AuditLog('下线其他全部会话')]
+    #[AuditLog('system.auth.revoke_other_sessions')]
     public function revokeOtherSessions(Request $request): Response
     {
         $auth = self::requireAuthContext();
@@ -138,7 +139,7 @@ final class AuthController
     {
         $ctx = AuthContext::current();
         if ($ctx === null) {
-            throw new AuthException('Authentication required');
+            throw new AuthException(Translator::trans('auth.authentication_required'));
         }
 
         return $ctx;

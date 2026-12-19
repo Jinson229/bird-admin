@@ -8,6 +8,7 @@ import {
   type ComponentProps,
   type Ref,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 
@@ -43,7 +44,7 @@ function assignRef<T>(ref: Ref<T> | undefined, node: T | null) {
 export function ClearableTextarea({
   ref,
   allowClear = true,
-  clearLabel = '清除输入',
+  clearLabel,
   onClear,
   wrapperClassName,
   className,
@@ -54,6 +55,8 @@ export function ClearableTextarea({
   readOnly = false,
   ...props
 }: ClearableTextareaProps) {
+  const { t } = useTranslation('common');
+  const resolvedClearLabel = clearLabel ?? t('controls.clearTextarea');
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const isControlled = value !== undefined;
   const [uncontrolledHasValue, setUncontrolledHasValue] = useState(
@@ -129,7 +132,7 @@ export function ClearableTextarea({
           type="button"
           variant="ghost"
           size="icon-xs"
-          aria-label={clearLabel}
+          aria-label={resolvedClearLabel}
           onMouseDown={(event) => {
             event.preventDefault();
           }}

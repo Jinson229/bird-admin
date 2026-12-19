@@ -8,6 +8,7 @@ import {
   type ComponentProps,
   type Ref,
 } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
@@ -43,7 +44,7 @@ function assignRef<T>(ref: Ref<T> | undefined, node: T | null) {
 export function ClearableInput({
   ref,
   allowClear = true,
-  clearLabel = '清除输入',
+  clearLabel,
   onClear,
   wrapperClassName,
   className,
@@ -55,6 +56,8 @@ export function ClearableInput({
   type,
   ...props
 }: ClearableInputProps) {
+  const { t } = useTranslation('common');
+  const resolvedClearLabel = clearLabel ?? t('controls.clearInput');
   const inputRef = useRef<HTMLInputElement | null>(null);
   const isControlled = value !== undefined;
   const [uncontrolledHasValue, setUncontrolledHasValue] = useState(
@@ -137,7 +140,7 @@ export function ClearableInput({
           type="button"
           variant="ghost"
           size="icon-xs"
-          aria-label={clearLabel}
+          aria-label={resolvedClearLabel}
           onMouseDown={(event) => {
             event.preventDefault();
           }}

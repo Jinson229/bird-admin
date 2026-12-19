@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\module\ops\service;
 
 use app\common\exception\NotFoundException;
+use app\common\i18n\Translator;
 use app\module\ops\table\OperationLogTable;
 use app\module\system\api\UserApi;
 use support\Container;
@@ -107,7 +108,7 @@ final class OperationLogService
     {
         $row = OperationLogTable::find($id, OperationLogTable::DETAIL_COLUMNS);
         if ($row === null) {
-            throw new NotFoundException('Operation log not found');
+            throw new NotFoundException(Translator::trans('operation_log.not_found', [], 'ops'));
         }
 
         $nickMap = $this->loadNicknamesForRows([$row]);

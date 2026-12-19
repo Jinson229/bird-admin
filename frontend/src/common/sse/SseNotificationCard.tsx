@@ -7,6 +7,7 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { formatDateTime, formatTimeShort } from '@/common/utils/dateTime';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -88,6 +89,7 @@ function renderLevelIcon(level: SseNotificationLevel, className: string) {
  * - action：二次校验单斜杠站内安全路径后经 SPA 受控导航跳转。
  */
 export function SseNotificationCard({ item, onDismiss, onNavigate }: SseNotificationCardProps) {
+  const { t } = useTranslation('common');
   const { payload, totalDurationMs, remainingMs } = item;
   const style = LEVEL_STYLE_MAP[payload.level];
 
@@ -147,12 +149,16 @@ export function SseNotificationCard({ item, onDismiss, onNavigate }: SseNotifica
           {isProgressLevel ? (
             <div className="space-y-1 pt-1">
               <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                <span>执行进度</span>
-                <span>{progressPercent !== null ? `${Math.round(progressPercent)}%` : '处理中...'}</span>
+                <span>{t('sse.progressLabel')}</span>
+                <span>
+                  {progressPercent !== null
+                    ? `${Math.round(progressPercent)}%`
+                    : t('sse.processing')}
+                </span>
               </div>
               <div
                 role="progressbar"
-                aria-label="任务进度"
+                aria-label={t('sse.progressAria')}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={progressPercent !== null ? Math.round(progressPercent) : undefined}
@@ -190,11 +196,11 @@ export function SseNotificationCard({ item, onDismiss, onNavigate }: SseNotifica
                   type="button"
                   variant="destructive"
                   size="xs"
-                  aria-label="确认关闭警报"
+                  aria-label={t('sse.confirmDismissAlertAria')}
                   onClick={() => onDismiss(payload.id)}
                   className="h-6 px-2.5 text-xs"
                 >
-                  确认关闭
+                  {t('sse.confirmDismissAlert')}
                 </Button>
               ) : null}
             </div>
@@ -206,7 +212,11 @@ export function SseNotificationCard({ item, onDismiss, onNavigate }: SseNotifica
             type="button"
             variant="ghost"
             size="icon-xs"
-            aria-label={payload.level === 'warning' ? '关闭预警' : '关闭通知'}
+            aria-label={
+              payload.level === 'warning'
+                ? t('sse.dismissWarningAria')
+                : t('sse.closeNotification')
+            }
             onClick={() => onDismiss(payload.id)}
             className="-mr-1 -mt-1 size-6 shrink-0 text-muted-foreground hover:text-foreground"
           >
@@ -218,7 +228,7 @@ export function SseNotificationCard({ item, onDismiss, onNavigate }: SseNotifica
       {hasCountdown ? (
         <div
           role="progressbar"
-          aria-label="自动消失倒计时"
+          aria-label={t('sse.countdownAria')}
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={Math.round(countdownPercent)}

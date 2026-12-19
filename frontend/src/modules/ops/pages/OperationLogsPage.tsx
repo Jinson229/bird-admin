@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Eye, RefreshCw, Search } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { ClearableInput } from '@/common/components/ClearableInput';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
@@ -34,19 +35,11 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { listOpsOperationLogs } from '../api/logs';
+import { resolveAuditActionLabel } from '../auditActionLabel';
 import { LogDetailDialog } from '../components/LogDetailDialog';
 import type { OperationLogListQuery, OperationMethodValue, OpsId } from '../types';
 
 type MethodFilterValue = 'all' | OperationMethodValue;
-
-const METHOD_FILTER_ITEMS: Record<MethodFilterValue, string> = {
-  all: '全部方法',
-  POST: 'POST',
-  PUT: 'PUT',
-  PATCH: 'PATCH',
-  DELETE: 'DELETE',
-  GET: 'GET',
-};
 
 const PAGE_SIZE = DEFAULT_PAGE_SIZE;
 
@@ -87,8 +80,9 @@ function createInitialOperationLogsState(): OperationLogsPagePersistedState {
   };
 }
 
-/** 操作审计日志只读查询页（会话内保留筛选草稿/具体时间范围/分页、可清除下拉、快捷日期范围与脱敏详情弹窗）。 */
+/** 操作审计日志只读查询页（会话内保留筛选草稿/具体时间范围/分页、可清除下拉、快捷日期范围、跨语言动作译文回退与脱敏详情弹窗）。 */
 export function OperationLogsPage() {
+  const { t } = useTranslation(['ops', 'common']);
   const { hasPermission } = useAuth();
   const canView = hasPermission('ops:operation-log:view');
   const [pageState, setPageState] = useTabPageState(
@@ -99,6 +93,18 @@ export function OperationLogsPage() {
   const dateRangeRef = useRef<DateRangeFilterHandle | null>(null);
   const [detailLogId, setDetailLogId] = useState<OpsId | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
+
+  const methodFilterItems = useMemo<Record<MethodFilterValue, string>>(
+    () => ({
+      all: t('ops:operationLogs.filters.allMethods'),
+      POST: 'POST',
+      PUT: 'PUT',
+      PATCH: 'PATCH',
+      DELETE: 'DELETE',
+      GET: 'GET',
+    }),
+    [t]
+  );
 
   const listQueryKey = ['ops', 'operation-logs', pageState.appliedQuery] as const;
 
@@ -111,8 +117,8 @@ export function OperationLogsPage() {
   const handleManualRefresh = useManualRefetch(listQuery.refetch, {
     queryKey: listQueryKey,
     id: 'refresh-operation-logs',
-    successMessage: '操作日志已刷新',
-    errorMessage: '刷新操作日志失败',
+    successMessage: t('ops:operationLogs.table.refreshed'),
+    errorMessage: t('ops:operationLogs.table.refreshFailed'),
   });
 
   useRestoreTabScroll('/ops/operation-logs', !listQuery.isPending);
@@ -191,9 +197,9 @@ export function OperationLogsPage() {
         toolbar={
           <form noValidate onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
             <ClearableInput
-              aria-label="操作人"
-              placeholder="操作人用户名"
-              clearLabel="清除操作人筛选"
+              aria-label={t('ops:operationLogs.filters.operatorAria')}
+              placeholder={t('ops:operationLogs.filters.operatorPlaceholder')}
+              clearLabel={t('ops:operationLogs.filters.clearOperator')}
               wrapperClassName="w-40"
               value={pageState.usernameInput}
               onChange={(e) =>
@@ -203,12 +209,12 @@ export function OperationLogsPage() {
 
             <ClearableSelect
               hasValue={pageState.methodInput !== 'all'}
-              clearLabel="清除请求方法筛选"
+              clearLabel={t('ops:operationLogs.filters.clearMethod')}
               onClear={() => setPageState((prev) => ({ ...prev, methodInput: 'all' }))}
             >
               <Select
                 value={pageState.methodInput}
-                items={METHOD_FILTER_ITEMS}
+                items={methodFilterItems}
                 onValueChange={(value) =>
                   setPageState((prev) => ({
                     ...prev,
@@ -216,11 +222,14 @@ export function OperationLogsPage() {
                   }))
                 }
               >
-                <SelectTrigger aria-label="请求方法筛选" className="w-28">
+                <SelectTrigger
+                  aria-label={t('ops:operationLogs.filters.methodAria')}
+                  className="w-28"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">全部方法</SelectItem>
+                  <SelectItem value="all">{methodFilterItems.all}</SelectItem>
                   <SelectItem value="POST">POST</SelectItem>
                   <SelectItem value="PUT">PUT</SelectItem>
                   <SelectItem value="PATCH">PATCH</SelectItem>
@@ -231,18 +240,18 @@ export function OperationLogsPage() {
             </ClearableSelect>
 
             <ClearableInput
-              aria-label="请求路径"
-              placeholder="请求路径"
-              clearLabel="清除请求路径筛选"
+              aria-label={t('ops:operationLogs.filters.pathAria')}
+              placeholder={t('ops:operationLogs.filters.pathPlaceholder')}
+              clearLabel={t('ops:operationLogs.filters.clearPath')}
               wrapperClassName="w-44"
               value={pageState.pathInput}
               onChange={(e) => setPageState((prev) => ({ ...prev, pathInput: e.target.value }))}
             />
 
             <ClearableInput
-              aria-label="HTTP 状态码"
-              placeholder="状态码"
-              clearLabel="清除状态码筛选"
+              aria-label={t('ops:operationLogs.filters.httpStatusAria')}
+              placeholder={t('ops:operationLogs.filters.httpStatusPlaceholder')}
+              clearLabel={t('ops:operationLogs.filters.clearHttpStatus')}
               wrapperClassName="w-24"
               value={pageState.httpStatusInput}
               onChange={(e) =>
@@ -251,9 +260,9 @@ export function OperationLogsPage() {
             />
 
             <ClearableInput
-              aria-label="链路 ID"
+              aria-label={t('ops:operationLogs.filters.requestIdAria')}
               placeholder="X-Request-Id"
-              clearLabel="清除链路 ID 筛选"
+              clearLabel={t('ops:operationLogs.filters.clearRequestId')}
               wrapperClassName="w-40"
               value={pageState.requestIdInput}
               onChange={(e) =>
@@ -285,17 +294,17 @@ export function OperationLogsPage() {
 
             <Button type="submit" variant="secondary">
               <Search aria-hidden="true" />
-              查询
+              {t('common:actions.search')}
             </Button>
             <Button type="button" variant="outline" onClick={handleReset}>
-              重置
+              {t('common:actions.reset')}
             </Button>
 
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              aria-label="刷新列表"
+              aria-label={t('ops:operationLogs.table.refreshAria')}
               className="ml-auto"
               disabled={listQuery.isFetching}
               onClick={() => void handleManualRefresh()}
@@ -314,11 +323,11 @@ export function OperationLogsPage() {
         isPending={listQuery.isPending}
         isError={listQuery.isError}
         isEmpty={items.length === 0}
-        loadingView={<LoadingView label="正在加载操作日志..." />}
+        loadingView={<LoadingView label={t('ops:operationLogs.table.loading')} />}
         errorView={
           <ErrorView
-            title="加载操作日志失败"
-            message={queryError instanceof Error ? queryError.message : '请稍后重试'}
+            title={t('ops:operationLogs.table.loadErrorTitle')}
+            message={queryError instanceof Error ? queryError.message : t('common:states.errorMessage')}
             requestId={requestId}
             onRetry={() => {
               void listQuery.refetch();
@@ -326,7 +335,10 @@ export function OperationLogsPage() {
           />
         }
         emptyView={
-          <EmptyView title="暂无操作日志" description="当前筛选条件下没有匹配的操作记录。" />
+          <EmptyView
+            title={t('ops:operationLogs.table.emptyTitle')}
+            description={t('ops:operationLogs.table.emptyDescription')}
+          />
         }
         pagination={
           <DataTablePagination
@@ -349,72 +361,74 @@ export function OperationLogsPage() {
         }
       >
         <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="w-20">ID</TableHead>
-                      <TableHead>操作</TableHead>
-                      <TableHead>操作人</TableHead>
-                      <TableHead>接口</TableHead>
-                      <TableHead className="w-24">状态</TableHead>
-                      <TableHead className="w-24">耗时</TableHead>
-                      <TableHead>时间</TableHead>
-                      {canView ? (
-                        <TableHead className="w-20 text-right">操作</TableHead>
-                      ) : null}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {items.map((item) => (
-                      <TableRow key={String(item.id)}>
-                        <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
-                          {String(item.id)}
-                        </TableCell>
-                        <TableCell className="font-medium">
-                          {item.action_label || item.route_name || '—'}
-                        </TableCell>
-                        <TableCell>
-                          <div>{item.username || '—'}</div>
-                          {item.nickname ? (
-                            <div className="text-xs text-muted-foreground">{item.nickname}</div>
-                          ) : null}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-1.5 font-mono text-xs tabular-nums">
-                            <Badge variant="outline">{item.method}</Badge>
-                            <span className="max-w-xs truncate">{item.path}</span>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant={item.http_status >= 400 ? 'destructive' : 'default'}>
-                            {item.http_status}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
-                          {item.duration_ms} ms
-                        </TableCell>
-                        <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                          {formatDateTime(item.created_at)}
-                        </TableCell>
-                        {canView ? (
-                          <TableCell className="text-right">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => {
-                                setDetailLogId(item.id);
-                                setDetailOpen(true);
-                              }}
-                            >
-                              <Eye className="mr-1 size-3.5" />
-                              详情
-                            </Button>
-                          </TableCell>
-                        ) : null}
-                      </TableRow>
-                    ))}
-                  </TableBody>
-          </Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-20">ID</TableHead>
+              <TableHead>{t('ops:operationLogs.table.operation')}</TableHead>
+              <TableHead>{t('ops:operationLogs.table.operator')}</TableHead>
+              <TableHead>{t('ops:operationLogs.table.endpoint')}</TableHead>
+              <TableHead className="w-24">{t('ops:operationLogs.table.status')}</TableHead>
+              <TableHead className="w-24">{t('ops:operationLogs.table.duration')}</TableHead>
+              <TableHead>{t('ops:operationLogs.table.time')}</TableHead>
+              {canView ? (
+                <TableHead className="w-20 text-right">
+                  {t('ops:operationLogs.table.actions')}
+                </TableHead>
+              ) : null}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {items.map((item) => (
+              <TableRow key={String(item.id)}>
+                <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                  {String(item.id)}
+                </TableCell>
+                <TableCell className="font-medium">
+                  {resolveAuditActionLabel(item.action_label, item.route_name)}
+                </TableCell>
+                <TableCell>
+                  <div>{item.username || '—'}</div>
+                  {item.nickname ? (
+                    <div className="text-xs text-muted-foreground">{item.nickname}</div>
+                  ) : null}
+                </TableCell>
+                <TableCell>
+                  <div className="flex items-center gap-1.5 font-mono text-xs tabular-nums">
+                    <Badge variant="outline">{item.method}</Badge>
+                    <span className="max-w-xs truncate">{item.path}</span>
+                  </div>
+                </TableCell>
+                <TableCell>
+                  <Badge variant={item.http_status >= 400 ? 'destructive' : 'default'}>
+                    {item.http_status}
+                  </Badge>
+                </TableCell>
+                <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                  {item.duration_ms} ms
+                </TableCell>
+                <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                  {formatDateTime(item.created_at)}
+                </TableCell>
+                {canView ? (
+                  <TableCell className="text-right">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setDetailLogId(item.id);
+                        setDetailOpen(true);
+                      }}
+                    >
+                      <Eye className="mr-1 size-3.5" />
+                      {t('ops:operationLogs.table.detailButton')}
+                    </Button>
+                  </TableCell>
+                ) : null}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       </DataTableCard>
 
       <LogDetailDialog

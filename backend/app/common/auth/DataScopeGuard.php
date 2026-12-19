@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\common\auth;
 
 use app\common\exception\ForbiddenException;
+use app\common\i18n\Translator;
 use Illuminate\Database\Query\Builder;
 
 /**
@@ -106,7 +107,7 @@ final class DataScopeGuard
             return;
         }
 
-        throw new ForbiddenException('Insufficient data scope permission');
+        throw new ForbiddenException(Translator::trans('auth.insufficient_data_scope'));
     }
 
     /**
@@ -122,6 +123,6 @@ final class DataScopeGuard
             return;
         }
 
-        throw new ForbiddenException('Target department is outside your data scope permission');
+        throw new ForbiddenException(Translator::trans('auth.target_dept_outside_scope'));
     }
 }

@@ -8,6 +8,7 @@ use app\common\audit\AuditLog;
 use app\common\auth\AuthContext;
 use app\common\exception\AuthException;
 use app\common\http\JsonResponder;
+use app\common\i18n\Translator;
 use app\module\system\service\MenuService;
 use app\module\system\validator\MenuValidator;
 use support\Container;
@@ -48,7 +49,7 @@ final class MenuController
     /**
      * 后台一键从已注册模块清单自动生成/幂等同步路由权限菜单树（复用 CLI 同源服务）。
      */
-    #[AuditLog('一键同步模块菜单')]
+    #[AuditLog('system.menu.sync')]
     public function sync(Request $request): Response
     {
         $post = $request->post();
@@ -67,7 +68,7 @@ final class MenuController
         return JsonResponder::success($this->resolveService()->detail($id));
     }
 
-    #[AuditLog('新建菜单')]
+    #[AuditLog('system.menu.create')]
     public function store(Request $request): Response
     {
         $post = $request->post();
@@ -77,7 +78,7 @@ final class MenuController
         return JsonResponder::success($this->resolveService()->create(self::requireAuthContext(), $body));
     }
 
-    #[AuditLog('编辑菜单')]
+    #[AuditLog('system.menu.update')]
     public function update(Request $request, int $id): Response
     {
         $post = $request->post();
@@ -87,7 +88,7 @@ final class MenuController
         return JsonResponder::success($this->resolveService()->update(self::requireAuthContext(), $id, $body));
     }
 
-    #[AuditLog('删除菜单')]
+    #[AuditLog('system.menu.delete')]
     public function destroy(Request $request, int $id): Response
     {
         $this->resolveService()->delete(self::requireAuthContext(), $id);
@@ -97,7 +98,7 @@ final class MenuController
 
     private static function requireAuthContext(): AuthContext
     {
-        return AuthContext::current() ?? throw new AuthException('Authentication required');
+        return AuthContext::current() ?? throw new AuthException(Translator::trans('auth.authentication_required'));
     }
 
     private function resolveService(): MenuService

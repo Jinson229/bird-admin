@@ -48,7 +48,7 @@ final class DeptController
         return JsonResponder::success($this->resolveService()->detail($id));
     }
 
-    #[AuditLog('新建部门')]
+    #[AuditLog('system.dept.create')]
     public function store(Request $request): Response
     {
         $post = $request->post();
@@ -59,7 +59,7 @@ final class DeptController
         return JsonResponder::success($this->resolveService()->create($validated));
     }
 
-    #[AuditLog('编辑部门')]
+    #[AuditLog('system.dept.update')]
     public function update(Request $request, int $id): Response
     {
         $post = $request->post();
@@ -70,7 +70,7 @@ final class DeptController
         return JsonResponder::success($this->resolveService()->update($id, $validated));
     }
 
-    #[AuditLog('删除部门')]
+    #[AuditLog('system.dept.delete')]
     public function destroy(Request $request, int $id): Response
     {
         $this->resolveService()->delete($id);

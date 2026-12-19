@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Route, Routes, useNavigate } from 'react-router';
 import { RouteGuard } from '@/common/auth/RouteGuard';
 import { EmptyView } from '@/common/components/StateViews';
@@ -30,20 +31,31 @@ export interface AppRoutesProps {
 }
 
 function DashboardOverview({ moduleCount }: { moduleCount: number }) {
+  const { t } = useTranslation('common');
   useRestoreTabScroll('/', true);
 
   return (
     <Card className="max-w-xl">
       <CardHeader>
-        <CardTitle>bird-admin 管理后台基座已就绪</CardTitle>
+        <CardTitle>{t('dashboard.title')}</CardTitle>
         <CardDescription>
-          当前已装配 {moduleCount} 个前端业务模块，可通过 src/modules/index.ts 挂载新模块。
+          {t('dashboard.description', { count: moduleCount })}
         </CardDescription>
       </CardHeader>
       <CardContent className="text-sm text-muted-foreground">
-        所有接口默认采用同源 /api 前缀并透传响应头 X-Request-Id。
+        {t('dashboard.apiHint')}
       </CardContent>
     </Card>
+  );
+}
+
+function NotFoundRouteView() {
+  const { t } = useTranslation('common');
+  return (
+    <EmptyView
+      title={t('states.notFoundTitle')}
+      description={t('states.notFoundDescription')}
+    />
   );
 }
 
@@ -84,15 +96,7 @@ export function AppRoutes({ registry }: AppRoutesProps) {
                 }
               />
             ))}
-            <Route
-              path="*"
-              element={
-                <EmptyView
-                  title="404 页面不存在"
-                  description="请检查访问路径或从左侧菜单进入。"
-                />
-              }
-            />
+            <Route path="*" element={<NotFoundRouteView />} />
           </Route>
         </Routes>
       </TabsProvider>

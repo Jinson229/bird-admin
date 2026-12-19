@@ -57,11 +57,11 @@ it('role create loads its dedicated options without menu:list, blocks loading/er
   showRoles(['system:role:list', 'system:role:create', 'system:user:list']);
   await user.click(await screen.findByRole('button', { name: '新建角色' }));
   expect(await screen.findByText('正在加载授权选项...')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: '确认创建' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '确认创建' })).toBeDisabled();
   resolveOptions(response(null, 403));
   expect(await screen.findByText('加载授权选项失败')).toBeInTheDocument();
   expect(screen.queryByText('暂无可分配菜单。')).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: '确认创建' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: '确认创建' })).toBeDisabled();
   expect(writes).toBe(0);
   await user.click(screen.getByRole('button', { name: /重试/ }));
   expect(await screen.findByText('用户列表')).toBeInTheDocument();

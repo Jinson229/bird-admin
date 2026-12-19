@@ -18,6 +18,7 @@ return [
     'routes' => __DIR__ . '/routes.php',
     'migrations' => __DIR__ . '/database/migrations',
     'seeds' => __DIR__ . '/database/seeds',
+    'lang' => __DIR__ . '/lang',
     'permissions' => [
         // 管理员账号管理
         'system:user:list',

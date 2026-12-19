@@ -10,8 +10,9 @@ import {
   Smartphone,
   UserRound,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { useAuth, type BackendAuthDataScope } from '@/common/auth/AuthProvider';
 import { ClearableInput } from '@/common/components/ClearableInput';
@@ -19,6 +20,7 @@ import { ClearableTextarea } from '@/common/components/ClearableTextarea';
 import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateViews';
 import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
+import { useRevalidateErrorsOnLocaleChange } from '@/common/forms/useRevalidateErrorsOnLocaleChange';
 import { useManualRefetch } from '@/common/hooks/use-manual-refetch';
 import { ApiError } from '@/common/http/errors';
 import { useRestoreTabScroll, useSubmitLock } from '@/common/navigation/TabsProvider';
@@ -41,9 +43,9 @@ import {
 } from '../api/auth';
 import { ConfirmActionDialog } from '../components/ConfirmActionDialog';
 import {
-  changePasswordSchema,
+  createChangePasswordSchema,
+  createProfileFormSchema,
   emptyStringToNull,
-  profileFormSchema,
   type ChangePasswordFormValues,
   type OnlineSessionRecord,
   type ProfileFormValues,
@@ -73,16 +75,19 @@ function getAvatarInitials(name: string): string {
 
 function describeDataScope(
   scope: BackendAuthDataScope | undefined,
-  isSuperAdmin: boolean
+  isSuperAdmin: boolean,
+  t: (key: string, opts?: Record<string, unknown>) => string
 ): string {
   if (isSuperAdmin || scope?.all) {
-    return '全部数据';
+    return t('profile.overview.dataScopeAll');
   }
   const deptCount = scope?.dept_ids?.length ?? 0;
   if (deptCount > 0) {
-    return scope?.self_only ? `覆盖 ${deptCount} 个部门及本人数据` : `覆盖 ${deptCount} 个部门`;
+    return scope?.self_only
+      ? t('profile.overview.dataScopeDeptsAndSelf', { count: deptCount })
+      : t('profile.overview.dataScopeDepts', { count: deptCount });
   }
-  return '仅本人数据';
+  return t('profile.overview.dataScopeSelf');
 }
 
 function isMobileUserAgent(userAgent: string): boolean {
@@ -90,10 +95,10 @@ function isMobileUserAgent(userAgent: string): boolean {
 }
 
 /** 将原始 User-Agent 提取为简洁可读的浏览器/平台摘要，完整原文保留在 title 提示中。 */
-function summarizeUserAgent(userAgent: string): string {
+function summarizeUserAgent(userAgent: string, unknownLabel: string): string {
   const trimmed = userAgent.trim();
   if (trimmed === '') {
-    return '未知设备';
+    return unknownLabel;
   }
 
   let browser: string;
@@ -152,20 +157,23 @@ interface ProfileBasicInfoCardProps {
 
 /** 右侧卡片 1：基础资料自助编辑（仅允许修改 nickname/email/phone/remark，保存后同步刷新侧边栏）。 */
 function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
+  const { t } = useTranslation(['system', 'common']);
   const { refreshUser, getSessionEpoch } = useAuth();
   const isMounted = useIsMounted();
   const queryClient = useQueryClient();
   const [formError, setFormError] = useState<string | null>(null);
   const lastSyncedSignatureRef = useRef<string>('');
+  const schema = useMemo(() => createProfileFormSchema((key) => t(`system:${key}`)), [t]);
 
   const {
     control,
     handleSubmit,
     setError,
     reset,
+    trigger,
     formState: { errors, isDirty },
   } = useForm<ProfileFormValues>({
-    resolver: zodResolver(profileFormSchema),
+    resolver: zodResolver(schema),
     defaultValues: toProfileFormValues(profile),
   });
 
@@ -191,6 +199,11 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
 
   const isPending = updateMutation.isPending;
   useSubmitLock(isPending, 'profile-update');
+  useRevalidateErrorsOnLocaleChange({
+    errors,
+    trigger,
+    disabled: isPending,
+  });
 
   const onSubmit = handleSubmit(async (values) => {
     if (isPending || queryClient.isMutating({ mutationKey: UPDATE_PROFILE_MUTATION_KEY }) > 0) {
@@ -215,7 +228,7 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
       }
       queryClient.setQueryData(PROFILE_QUERY_KEY, updated);
       reset(toProfileFormValues(updated));
-      notify.success('个人资料已更新', { id: 'profile-update' });
+      notify.success(t('system:profile.basic.saved'), { id: 'profile-update' });
 
       try {
         await refreshUser();
@@ -223,7 +236,7 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
         if (isStale()) {
           return;
         }
-        notify.warning('个人资料已保存，侧边栏信息同步稍后生效', {
+        notify.warning(t('system:profile.basic.refreshSyncWarn'), {
           id: 'profile-refresh-user',
         });
       }
@@ -235,10 +248,10 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
         return;
       }
       if (err instanceof ApiError) {
-        setFormError(err.message || '保存个人资料失败，请重试。');
+        setFormError(err.message || t('system:profile.basic.saveFailed'));
         return;
       }
-      setFormError('网络异常，请稍后重试。');
+      setFormError(t('system:profile.basic.networkError'));
     }
   });
 
@@ -247,11 +260,9 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
           <UserRound className="size-4 text-muted-foreground" aria-hidden="true" />
-          <span>基础资料</span>
+          <span>{t('system:profile.basic.title')}</span>
         </CardTitle>
-        <CardDescription>
-          维护对外展示昵称、联系方式与自我简介；邮箱和手机号留空后保存将清除原值。
-        </CardDescription>
+        <CardDescription>{t('system:profile.basic.description')}</CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={(e) => void onSubmit(e)} className="space-y-4" noValidate>
@@ -265,7 +276,9 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field data-invalid={Boolean(errors.nickname) || undefined}>
-                <FieldLabel htmlFor="profile-nickname">昵称</FieldLabel>
+                <FieldLabel htmlFor="profile-nickname">
+                  {t('system:profile.basic.nicknameLabel')}
+                </FieldLabel>
                 <Controller
                   control={control}
                   name="nickname"
@@ -275,7 +288,8 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
                       id="profile-nickname"
                       type="text"
                       autoComplete="nickname"
-                      clearLabel="清除昵称"
+                      placeholder={t('system:profile.basic.nicknamePlaceholder')}
+                      clearLabel={t('system:profile.basic.clearNickname')}
                       aria-invalid={Boolean(errors.nickname)}
                       disabled={isPending}
                     />
@@ -285,7 +299,9 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
               </Field>
 
               <Field data-invalid={Boolean(errors.phone) || undefined}>
-                <FieldLabel htmlFor="profile-phone">手机号</FieldLabel>
+                <FieldLabel htmlFor="profile-phone">
+                  {t('system:profile.basic.phoneLabel')}
+                </FieldLabel>
                 <Controller
                   control={control}
                   name="phone"
@@ -295,8 +311,8 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
                       id="profile-phone"
                       type="tel"
                       autoComplete="tel"
-                      placeholder="可选，留空即清除"
-                      clearLabel="清除手机号"
+                      placeholder={t('system:profile.basic.phonePlaceholder')}
+                      clearLabel={t('system:profile.basic.clearPhone')}
                       aria-invalid={Boolean(errors.phone)}
                       disabled={isPending}
                     />
@@ -307,7 +323,9 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
             </div>
 
             <Field data-invalid={Boolean(errors.email) || undefined}>
-              <FieldLabel htmlFor="profile-email">邮箱</FieldLabel>
+              <FieldLabel htmlFor="profile-email">
+                {t('system:profile.basic.emailLabel')}
+              </FieldLabel>
               <Controller
                 control={control}
                 name="email"
@@ -317,8 +335,8 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
                     id="profile-email"
                     type="email"
                     autoComplete="email"
-                    placeholder="可选，留空即清除"
-                    clearLabel="清除邮箱"
+                    placeholder={t('system:profile.basic.emailPlaceholder')}
+                    clearLabel={t('system:profile.basic.clearEmail')}
                     aria-invalid={Boolean(errors.email)}
                     disabled={isPending}
                   />
@@ -328,7 +346,9 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
             </Field>
 
             <Field data-invalid={Boolean(errors.remark) || undefined}>
-              <FieldLabel htmlFor="profile-remark">自我简介</FieldLabel>
+              <FieldLabel htmlFor="profile-remark">
+                {t('system:profile.basic.remarkLabel')}
+              </FieldLabel>
               <Controller
                 control={control}
                 name="remark"
@@ -337,8 +357,8 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
                     {...field}
                     id="profile-remark"
                     rows={3}
-                    placeholder="介绍一下你的职责或常用联系说明（最多 255 字）"
-                    clearLabel="清除自我简介"
+                    placeholder={t('system:profile.basic.remarkPlaceholder')}
+                    clearLabel={t('system:profile.basic.clearRemark')}
                     aria-invalid={Boolean(errors.remark)}
                     disabled={isPending}
                   />
@@ -361,16 +381,16 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
                 reset(toProfileFormValues(profile));
               }}
             >
-              重置
+              {t('common:actions.reset')}
             </Button>
             <Button type="submit" disabled={isPending}>
               {isPending ? (
                 <>
                   <Spinner aria-hidden="true" />
-                  保存中...
+                  {t('system:profile.basic.submitting')}
                 </>
               ) : (
-                '保存修改'
+                t('system:profile.basic.submit')
               )}
             </Button>
           </div>
@@ -382,20 +402,23 @@ function ProfileBasicInfoCard({ profile }: ProfileBasicInfoCardProps) {
 
 /** 右侧卡片 2：修改登录密码（承接 PUT /api/v1/auth/password，成功后全端失效并跳转 /login）。 */
 function ProfilePasswordCard() {
+  const { t } = useTranslation(['system', 'common']);
   const { clearSession, getSessionEpoch } = useAuth();
   const isMounted = useIsMounted();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [formError, setFormError] = useState<string | null>(null);
+  const schema = useMemo(() => createChangePasswordSchema((key) => t(`system:${key}`)), [t]);
 
   const {
     control,
     handleSubmit,
     setError,
     reset,
+    trigger,
     formState: { errors },
   } = useForm<ChangePasswordFormValues>({
-    resolver: zodResolver(changePasswordSchema),
+    resolver: zodResolver(schema),
     defaultValues: {
       current_password: '',
       new_password: '',
@@ -410,6 +433,11 @@ function ProfilePasswordCard() {
 
   const isPending = changePasswordMutation.isPending;
   useSubmitLock(isPending, 'profile-change-password');
+  useRevalidateErrorsOnLocaleChange({
+    errors,
+    trigger,
+    disabled: isPending,
+  });
 
   const onSubmit = handleSubmit(async (values) => {
     if (isPending || queryClient.isMutating({ mutationKey: CHANGE_PASSWORD_MUTATION_KEY }) > 0) {
@@ -426,7 +454,7 @@ function ProfilePasswordCard() {
       }
       reset();
       setFormError(null);
-      notify.success('密码修改成功，请重新登录');
+      notify.success(t('system:profile.password.changed'));
       clearSession();
       void navigate('/login', { replace: true });
     } catch (err: unknown) {
@@ -438,13 +466,13 @@ function ProfilePasswordCard() {
       }
       if (err instanceof ApiError) {
         if (err.status === 503) {
-          setFormError('密码已更新，但会话清理暂不可用，请重新登录或联系管理员。');
+          setFormError(t('system:profile.password.serviceUnavailable'));
           return;
         }
-        setFormError(err.message || '修改密码失败，请重试。');
+        setFormError(err.message || t('system:profile.password.failed'));
         return;
       }
-      setFormError('网络异常，请稍后重试。');
+      setFormError(t('system:profile.password.networkError'));
     }
   });
 
@@ -453,11 +481,9 @@ function ProfilePasswordCard() {
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
           <KeyRound className="size-4 text-muted-foreground" aria-hidden="true" />
-          <span>修改密码</span>
+          <span>{t('system:profile.password.title')}</span>
         </CardTitle>
-        <CardDescription>
-          修改成功后，当前账号在所有设备上的登录会话将立即失效并需重新登录。
-        </CardDescription>
+        <CardDescription>{t('system:profile.password.description')}</CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={(e) => void onSubmit(e)} className="space-y-4" noValidate>
@@ -470,7 +496,9 @@ function ProfilePasswordCard() {
             ) : null}
 
             <Field data-invalid={Boolean(errors.current_password) || undefined}>
-              <FieldLabel htmlFor="profile-pwd-current">当前密码</FieldLabel>
+              <FieldLabel htmlFor="profile-pwd-current">
+                {t('system:profile.password.currentLabel')}
+              </FieldLabel>
               <Controller
                 control={control}
                 name="current_password"
@@ -480,7 +508,8 @@ function ProfilePasswordCard() {
                     id="profile-pwd-current"
                     type="password"
                     autoComplete="current-password"
-                    clearLabel="清除当前密码"
+                    placeholder={t('system:profile.password.currentPlaceholder')}
+                    clearLabel={t('system:profile.password.clearCurrent')}
                     aria-invalid={Boolean(errors.current_password)}
                     disabled={isPending}
                   />
@@ -491,7 +520,9 @@ function ProfilePasswordCard() {
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <Field data-invalid={Boolean(errors.new_password) || undefined}>
-                <FieldLabel htmlFor="profile-pwd-new">新密码</FieldLabel>
+                <FieldLabel htmlFor="profile-pwd-new">
+                  {t('system:profile.password.newLabel')}
+                </FieldLabel>
                 <Controller
                   control={control}
                   name="new_password"
@@ -501,7 +532,8 @@ function ProfilePasswordCard() {
                       id="profile-pwd-new"
                       type="password"
                       autoComplete="new-password"
-                      clearLabel="清除新密码"
+                      placeholder={t('system:profile.password.newPlaceholder')}
+                      clearLabel={t('system:profile.password.clearNew')}
                       aria-invalid={Boolean(errors.new_password)}
                       disabled={isPending}
                     />
@@ -511,7 +543,9 @@ function ProfilePasswordCard() {
               </Field>
 
               <Field data-invalid={Boolean(errors.new_password_confirmation) || undefined}>
-                <FieldLabel htmlFor="profile-pwd-confirm">确认新密码</FieldLabel>
+                <FieldLabel htmlFor="profile-pwd-confirm">
+                  {t('system:profile.password.confirmLabel')}
+                </FieldLabel>
                 <Controller
                   control={control}
                   name="new_password_confirmation"
@@ -521,7 +555,8 @@ function ProfilePasswordCard() {
                       id="profile-pwd-confirm"
                       type="password"
                       autoComplete="new-password"
-                      clearLabel="清除确认新密码"
+                      placeholder={t('system:profile.password.confirmPlaceholder')}
+                      clearLabel={t('system:profile.password.clearConfirm')}
                       aria-invalid={Boolean(errors.new_password_confirmation)}
                       disabled={isPending}
                     />
@@ -537,10 +572,10 @@ function ProfilePasswordCard() {
               {isPending ? (
                 <>
                   <Spinner aria-hidden="true" />
-                  提交中...
+                  {t('system:profile.password.submitting')}
                 </>
               ) : (
-                '确认修改密码'
+                t('system:profile.password.submit')
               )}
             </Button>
           </div>
@@ -552,6 +587,7 @@ function ProfilePasswordCard() {
 
 /** 右侧卡片 3：多端在线会话查看、安全刷新与单/批量二次确认下线。 */
 function ProfileSessionsCard() {
+  const { t } = useTranslation(['system', 'common']);
   const { getSessionEpoch } = useAuth();
   const isMounted = useIsMounted();
   const queryClient = useQueryClient();
@@ -565,13 +601,14 @@ function ProfileSessionsCard() {
   const handleManualRefresh = useManualRefetch(sessionsQuery.refetch, {
     queryKey: SESSIONS_QUERY_KEY,
     id: 'refresh-profile-sessions',
-    successMessage: '在线会话已刷新',
-    errorMessage: '刷新在线会话失败',
+    successMessage: t('common:actions.refresh'),
+    errorMessage: t('system:profile.sessions.loadErrorTitle'),
   });
 
   const items = sessionsQuery.data?.items ?? [];
   const otherSessionsCount = items.filter((item) => !item.is_current).length;
   const errorObj = sessionsQuery.error;
+  const unknownDevice = t('system:profile.sessions.unknownDevice');
 
   const invalidateSessions = () => {
     void queryClient.invalidateQueries({ queryKey: SESSIONS_QUERY_KEY });
@@ -584,11 +621,9 @@ function ProfileSessionsCard() {
           <div className="space-y-1">
             <CardTitle className="flex items-center gap-2 text-base">
               <ShieldCheck className="size-4 text-muted-foreground" aria-hidden="true" />
-              <span>在线会话</span>
+              <span>{t('system:profile.sessions.title')}</span>
             </CardTitle>
-            <CardDescription>
-              查看当前账号在各设备的活跃登录会话；下线其他设备不会影响当前登录状态。
-            </CardDescription>
+            <CardDescription>{t('system:profile.sessions.description')}</CardDescription>
           </div>
           <div className="flex shrink-0 items-center gap-2">
             <Button
@@ -602,7 +637,7 @@ function ProfileSessionsCard() {
                 className={sessionsQuery.isFetching ? 'size-4 animate-spin' : 'size-4'}
                 aria-hidden="true"
               />
-              <span>刷新</span>
+              <span>{t('common:actions.refresh')}</span>
             </Button>
             <Button
               type="button"
@@ -613,28 +648,36 @@ function ProfileSessionsCard() {
               onClick={() => setConfirmState({ kind: 'others', count: otherSessionsCount })}
             >
               <LogOut className="size-4" aria-hidden="true" />
-              <span>下线其他全部设备</span>
+              <span>{t('system:profile.sessions.revokeOthers')}</span>
             </Button>
           </div>
         </CardHeader>
 
         <CardContent>
           {sessionsQuery.isPending ? (
-            <LoadingView label="正在加载在线会话..." />
+            <LoadingView label={t('system:profile.sessions.loading')} />
           ) : sessionsQuery.isError ? (
             <ErrorView
-              title="在线会话加载失败"
-              message={errorObj instanceof ApiError ? errorObj.message : '网络异常，请稍后重试。'}
+              title={t('system:profile.sessions.loadErrorTitle')}
+              message={
+                errorObj instanceof ApiError ? errorObj.message : t('system:login.networkError')
+              }
               requestId={errorObj instanceof ApiError ? errorObj.requestId : null}
               onRetry={() => void sessionsQuery.refetch()}
             />
           ) : items.length === 0 ? (
-            <EmptyView title="暂无在线会话" description="当前账号暂无可展示的活跃登录设备。" />
+            <EmptyView
+              title={t('system:profile.sessions.emptyTitle')}
+              description={t('system:profile.sessions.emptyDescription')}
+            />
           ) : (
-            <ul className="divide-y rounded-lg border" aria-label="在线会话列表">
+            <ul
+              className="divide-y rounded-lg border"
+              aria-label={t('system:profile.sessions.listAria')}
+            >
               {items.map((session) => {
                 const mobile = isMobileUserAgent(session.user_agent);
-                const summary = summarizeUserAgent(session.user_agent);
+                const summary = summarizeUserAgent(session.user_agent, unknownDevice);
                 return (
                   <li
                     key={session.session_id}
@@ -657,13 +700,23 @@ function ProfileSessionsCard() {
                             {summary}
                           </span>
                           {session.is_current ? (
-                            <Badge variant="secondary">当前设备</Badge>
+                            <Badge variant="secondary">
+                              {t('system:profile.sessions.currentDeviceBadge')}
+                            </Badge>
                           ) : null}
                         </div>
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                          <span>IP：{session.ip || '未知'}</span>
-                          <span>登录时间：{formatDateTime(session.issued_at)}</span>
-                          <span>有效期至：{formatDateTime(session.expires_at)}</span>
+                          <span>
+                            {t('system:profile.sessions.ipLabel')}: {session.ip || '—'}
+                          </span>
+                          <span>
+                            {t('system:profile.sessions.issuedAtLabel')}:{' '}
+                            {formatDateTime(session.issued_at)}
+                          </span>
+                          <span>
+                            {t('system:profile.sessions.expiresAtLabel')}:{' '}
+                            {formatDateTime(session.expires_at)}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -676,7 +729,7 @@ function ProfileSessionsCard() {
                           size="sm"
                           onClick={() => setConfirmState({ kind: 'single', session })}
                         >
-                          下线
+                          {t('system:profile.sessions.revokeSingle')}
                         </Button>
                       </div>
                     ) : null}
@@ -690,15 +743,25 @@ function ProfileSessionsCard() {
 
       <ConfirmActionDialog
         open={confirmState !== null}
-        title={confirmState?.kind === 'others' ? '下线其他全部设备' : '下线在线设备'}
+        title={
+          confirmState?.kind === 'others'
+            ? t('system:profile.sessions.revokeOthersTitle')
+            : t('system:profile.sessions.revokeSingleTitle')
+        }
         description={
           confirmState?.kind === 'others'
-            ? `确定立即下线除当前设备外的其余 ${confirmState.count} 台在线设备吗？下线后对应设备需重新登录。`
+            ? t('system:profile.sessions.revokeOthersDescription', { count: confirmState.count })
             : confirmState?.kind === 'single'
-              ? `确定立即下线设备「${summarizeUserAgent(confirmState.session.user_agent)}」（IP：${confirmState.session.ip || '未知'}）吗？下线后该设备将立即失效。`
+              ? t('system:profile.sessions.revokeSingleDescription', {
+                  ip: confirmState.session.ip || '—',
+                })
               : ''
         }
-        confirmLabel="确认下线"
+        confirmLabel={
+          confirmState?.kind === 'others'
+            ? t('system:profile.sessions.revokeOthersConfirm')
+            : t('system:profile.sessions.revokeSingleConfirm')
+        }
         destructive
         mutationKey={
           confirmState?.kind === 'others'
@@ -723,9 +786,7 @@ function ProfileSessionsCard() {
               return;
             }
             notify.success(
-              res.revoked_count > 0
-                ? `已下线 ${res.revoked_count} 台其他在线设备`
-                : '当前没有其他在线设备需要下线',
+              t('system:profile.sessions.revokedOthersSuccess', { count: res.revoked_count }),
               { id: 'profile-revoke-others' }
             );
           } else {
@@ -733,7 +794,9 @@ function ProfileSessionsCard() {
             if (isStale()) {
               return;
             }
-            notify.success('已下线该在线设备', { id: 'profile-revoke-single' });
+            notify.success(t('system:profile.sessions.revokedSingleSuccess'), {
+              id: 'profile-revoke-single',
+            });
           }
           invalidateSessions();
         }}
@@ -747,6 +810,7 @@ function ProfileSessionsCard() {
  * 左侧呈现只读账号概览，右侧直接纵向展示基础资料、修改密码与在线会话三张卡片（不做 Tab 切换）。
  */
 export function ProfilePage() {
+  const { t } = useTranslation(['system', 'common']);
   const profileQuery = useQuery({
     queryKey: PROFILE_QUERY_KEY,
     queryFn: ({ signal }) => fetchCurrentProfile(signal),
@@ -759,16 +823,18 @@ export function ProfilePage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold tracking-tight">个人中心</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{t('system:routes.profile')}</h1>
       </div>
 
       {profileQuery.isPending ? (
-        <LoadingView label="正在加载个人资料..." />
+        <LoadingView label={t('common:states.loading')} />
       ) : profileQuery.isError ? (
         <ErrorView
-          title="个人资料加载失败"
+          title={t('system:profile.loadErrorTitle')}
           message={
-            profileError instanceof ApiError ? profileError.message : '网络异常，请稍后重试。'
+            profileError instanceof ApiError
+              ? profileError.message
+              : t('system:login.networkError')
           }
           requestId={profileError instanceof ApiError ? profileError.requestId : null}
           onRetry={() => void profileQuery.refetch()}
@@ -789,7 +855,7 @@ export function ProfilePage() {
                     {profileQuery.data.nickname || profileQuery.data.username}
                   </h2>
                   {profileQuery.data.is_super_admin ? (
-                    <Badge variant="secondary">超级管理员</Badge>
+                    <Badge variant="secondary">{t('system:profile.overview.superAdminBadge')}</Badge>
                   ) : null}
                 </div>
                 <p className="mt-0.5 text-sm text-muted-foreground">
@@ -806,23 +872,31 @@ export function ProfilePage() {
 
               <dl className="space-y-3 text-sm">
                 <div className="flex items-start justify-between gap-4">
-                  <dt className="shrink-0 text-muted-foreground">账号状态</dt>
+                  <dt className="shrink-0 text-muted-foreground">
+                    {t('system:users.form.statusLabel')}
+                  </dt>
                   <dd>
                     <Badge variant={profileQuery.data.status === 1 ? 'secondary' : 'destructive'}>
-                      {profileQuery.data.status === 1 ? '正常' : '已禁用'}
+                      {profileQuery.data.status === 1
+                        ? t('system:profile.overview.enabledBadge')
+                        : t('system:profile.overview.disabledBadge')}
                     </Badge>
                   </dd>
                 </div>
 
                 <div className="flex items-start justify-between gap-4">
-                  <dt className="shrink-0 text-muted-foreground">所属部门</dt>
+                  <dt className="shrink-0 text-muted-foreground">
+                    {t('system:profile.overview.dept')}
+                  </dt>
                   <dd className="text-right font-medium text-foreground">
-                    {profileQuery.data.dept_name ?? '未分配'}
+                    {profileQuery.data.dept_name ?? t('system:profile.overview.unassignedDept')}
                   </dd>
                 </div>
 
                 <div className="flex items-start justify-between gap-4">
-                  <dt className="shrink-0 text-muted-foreground">所属角色</dt>
+                  <dt className="shrink-0 text-muted-foreground">
+                    {t('system:profile.overview.roles')}
+                  </dt>
                   <dd className="flex flex-wrap justify-end gap-1.5">
                     {profileQuery.data.roles.length > 0 ? (
                       profileQuery.data.roles.map((role) => (
@@ -832,18 +906,23 @@ export function ProfilePage() {
                       ))
                     ) : (
                       <span className="text-muted-foreground">
-                        {profileQuery.data.is_super_admin ? '全局超级管理员' : '未分配角色'}
+                        {profileQuery.data.is_super_admin
+                          ? t('system:profile.overview.superAdminBadge')
+                          : t('system:profile.overview.noRoles')}
                       </span>
                     )}
                   </dd>
                 </div>
 
                 <div className="flex items-start justify-between gap-4">
-                  <dt className="shrink-0 text-muted-foreground">数据范围</dt>
+                  <dt className="shrink-0 text-muted-foreground">
+                    {t('system:profile.overview.dataScope')}
+                  </dt>
                   <dd className="text-right font-medium text-foreground">
                     {describeDataScope(
                       profileQuery.data.data_scope,
-                      profileQuery.data.is_super_admin
+                      profileQuery.data.is_super_admin,
+                      (key, opts) => (opts ? t(`system:${key}`, opts) : t(`system:${key}`))
                     )}
                   </dd>
                 </div>
@@ -851,21 +930,27 @@ export function ProfilePage() {
                 <Separator />
 
                 <div className="flex items-start justify-between gap-4">
-                  <dt className="shrink-0 text-muted-foreground">注册时间</dt>
+                  <dt className="shrink-0 text-muted-foreground">
+                    {t('system:profile.overview.createdAt')}
+                  </dt>
                   <dd className="text-right text-foreground">
                     {formatDateTime(profileQuery.data.created_at)}
                   </dd>
                 </div>
 
                 <div className="flex items-start justify-between gap-4">
-                  <dt className="shrink-0 text-muted-foreground">最近登录</dt>
+                  <dt className="shrink-0 text-muted-foreground">
+                    {t('system:profile.overview.lastLoginAt')}
+                  </dt>
                   <dd className="text-right text-foreground">
                     {formatDateTime(profileQuery.data.last_login_at)}
                   </dd>
                 </div>
 
                 <div className="flex items-start justify-between gap-4">
-                  <dt className="shrink-0 text-muted-foreground">最近登录 IP</dt>
+                  <dt className="shrink-0 text-muted-foreground">
+                    {t('system:profile.overview.lastLoginIp')}
+                  </dt>
                   <dd className="text-right font-mono text-xs text-foreground">
                     {profileQuery.data.last_login_ip ?? '—'}
                   </dd>

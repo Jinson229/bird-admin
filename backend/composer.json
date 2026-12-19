@@ -11,6 +11,7 @@
     "webman/database": "^2.1",
     "illuminate/pagination": "^13.45",
     "illuminate/events": "^13.45",
+    "symfony/translation": "^8.1",
     "symfony/var-dumper": "^8.1",
     "webman/redis": "^2.1",
     "webman/validation": "^2.2",

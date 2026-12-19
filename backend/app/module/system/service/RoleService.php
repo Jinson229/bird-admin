@@ -11,6 +11,8 @@ use app\common\exception\ConflictException;
 use app\common\exception\ForbiddenException;
 use app\common\exception\NotFoundException;
 use app\common\exception\ValidationException;
+use app\common\i18n\Translator;
+use app\common\module\ModuleRegistry;
 use app\module\system\enum\DataScopeType;
 use app\module\system\table\DeptTable;
 use app\module\system\table\MenuTable;
@@ -115,7 +117,7 @@ final class RoleService
     public function listGrantOptions(AuthContext $actor): array
     {
         if (!$actor->hasPermission('system:role:create') && !$actor->hasPermission('system:role:update')) {
-            throw new ForbiddenException('Role create or update permission required');
+            throw new ForbiddenException(Translator::trans('role.grant_permission_required', [], 'system'));
         }
         $children = [];
         foreach (MenuTable::listAllOrdered() as $row) {
@@ -123,27 +125,40 @@ final class RoleService
             $children[$parentId][] = $row;
         }
 
-        return self::grantOptionBranch($actor, $children, 0);
+        $registry = ModuleRegistry::instance();
+        if (!$registry->isBooted()) {
+            $registry->loadFromDirectory(dirname(__DIR__, 2));
+        }
+        Translator::registerFromRegistry($registry);
+
+        return self::grantOptionBranch($actor, $children, 0, $registry);
     }
 
     /**
      * @param array<int, list<array<string, mixed>>> $children
      * @return list<array<string, mixed>>
      */
-    private static function grantOptionBranch(AuthContext $actor, array $children, int $parentId): array
-    {
+    private static function grantOptionBranch(
+        AuthContext $actor,
+        array $children,
+        int $parentId,
+        ModuleRegistry $registry,
+    ): array {
         $result = [];
         foreach ($children[$parentId] ?? [] as $row) {
             $id = (int) $row[MenuTable::ID];
-            $branch = self::grantOptionBranch($actor, $children, $id);
+            $branch = self::grantOptionBranch($actor, $children, $id, $registry);
             $permission = $row[MenuTable::PERMISSION_CODE] ?? null;
             $selectable = !is_string($permission) || $permission === '' || $actor->hasPermission($permission);
             if (!$selectable && $branch === []) {
                 continue;
             }
+            $code = (string) ($row[MenuTable::CODE] ?? '');
+            $rawTitle = (string) $row[MenuTable::TITLE];
             $result[] = [
                 'id' => $id,
-                'title' => (string) $row[MenuTable::TITLE],
+                'title' => $rawTitle,
+                'display_title' => MenuService::resolveDisplayTitle($code, $rawTitle, null, $registry),
                 'permission_code' => $selectable ? $permission : null,
                 'route_path' => $row[MenuTable::ROUTE_PATH] ?? null,
                 'selectable' => $selectable,
@@ -163,7 +178,7 @@ final class RoleService
     {
         $row = RoleTable::find($id);
         if ($row === null) {
-            throw new NotFoundException('Role not found');
+            throw new NotFoundException(Translator::trans('role.not_found', [], 'system'));
         }
 
         $normalized = RoleTable::normalizeRow($row);
@@ -204,8 +219,10 @@ final class RoleService
                 if ($data['data_scope'] === DataScopeType::CUSTOM->value) {
                     $lockedDepts = DeptTable::lockByIdsForShare($data['dept_ids']);
                     if (count($lockedDepts) !== count($data['dept_ids'])) {
-                        throw new ValidationException('One or more selected departments do not exist.', [
-                            'dept_ids' => ['One or more selected departments do not exist.'],
+                        $message = Translator::trans('role.depts_not_found', [], 'system');
+
+                        throw new ValidationException($message, [
+                            'dept_ids' => [$message],
                         ]);
                     }
                 }
@@ -214,8 +231,10 @@ final class RoleService
                 $lockedMenus = MenuTable::lockAllForShare();
                 foreach ($data['menu_ids'] as $mid) {
                     if (!isset($lockedMenus[$mid])) {
-                        throw new ValidationException('One or more selected menus do not exist.', [
-                            'menu_ids' => ['One or more selected menus do not exist.'],
+                        $message = Translator::trans('role.menus_not_found', [], 'system');
+
+                        throw new ValidationException($message, [
+                            'menu_ids' => [$message],
                         ]);
                     }
                 }
@@ -225,7 +244,7 @@ final class RoleService
 
                 // 3. 锁序第 3 环：写 sys_role 与关联表
                 if (RoleTable::existsByCode($data['code'])) {
-                    throw new ConflictException('Role code already exists');
+                    throw new ConflictException(Translator::trans('role.code_exists', [], 'system'));
                 }
 
                 $now = date('Y-m-d H:i:s');
@@ -253,7 +272,7 @@ final class RoleService
             });
         } catch (QueryException $e) {
             if (BaseTable::isDuplicateKeyException($e)) {
-                throw new ConflictException('Role code already exists', 40900, $e);
+                throw new ConflictException(Translator::trans('role.code_exists', [], 'system'), 40900, $e);
             }
 
             throw $e;
@@ -289,7 +308,7 @@ final class RoleService
             // 3. 锁序第 3 环：按主键对目标角色加 FOR UPDATE 排他锁
             $existing = RoleTable::lockByIdForUpdate($id);
             if ($existing === null) {
-                throw new NotFoundException('Role not found');
+                throw new NotFoundException(Translator::trans('role.not_found', [], 'system'));
             }
 
             $existingCode = (string) $existing[RoleTable::CODE];
@@ -315,14 +334,18 @@ final class RoleService
 
             if ($data['data_scope'] === DataScopeType::CUSTOM->value) {
                 if ($finalDeptIds === []) {
-                    throw new ValidationException('Custom data scope requires at least one department ID.', [
-                        'dept_ids' => ['Custom data scope requires at least one department ID.'],
+                    $message = Translator::trans('role.custom_scope_requires_depts', [], 'system');
+
+                    throw new ValidationException($message, [
+                        'dept_ids' => [$message],
                     ]);
                 }
                 if ($data['has_dept_ids']) {
                     if (count($lockedDepts) !== count($finalDeptIds)) {
-                        throw new ValidationException('One or more selected departments do not exist.', [
-                            'dept_ids' => ['One or more selected departments do not exist.'],
+                        $message = Translator::trans('role.depts_not_found', [], 'system');
+
+                        throw new ValidationException($message, [
+                            'dept_ids' => [$message],
                         ]);
                     }
                 }
@@ -330,8 +353,10 @@ final class RoleService
 
             foreach ($finalMenuIds as $mid) {
                 if (!isset($lockedMenus[$mid])) {
-                    throw new ValidationException('One or more selected menus do not exist.', [
-                        'menu_ids' => ['One or more selected menus do not exist.'],
+                    $message = Translator::trans('role.menus_not_found', [], 'system');
+
+                    throw new ValidationException($message, [
+                        'menu_ids' => [$message],
                     ]);
                 }
             }
@@ -374,7 +399,7 @@ final class RoleService
 
             $existing = RoleTable::lockByIdForUpdate($id);
             if ($existing === null) {
-                throw new NotFoundException('Role not found');
+                throw new NotFoundException(Translator::trans('role.not_found', [], 'system'));
             }
 
             if (!$actor->isSuperAdmin()) {
@@ -388,7 +413,7 @@ final class RoleService
             }
 
             if (UserRoleTable::existsByRoleIdForShare($id)) {
-                throw new ConflictException('Cannot delete a role that is currently assigned to administrators');
+                throw new ConflictException(Translator::trans('role.cannot_delete_assigned', [], 'system'));
             }
 
             RoleMenuTable::deleteByRoleId($id);

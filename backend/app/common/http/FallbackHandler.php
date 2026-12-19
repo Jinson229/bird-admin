@@ -6,6 +6,7 @@ namespace app\common\http;
 
 use app\common\exception\MethodNotAllowedException;
 use app\common\exception\NotFoundException;
+use app\common\i18n\Translator;
 use FastRoute\Dispatcher;
 use support\Response;
 use Webman\Http\Request;
@@ -20,9 +21,9 @@ final class FallbackHandler
     {
         $routeInfo = Route::dispatch(strtoupper($request->method()), $request->path());
         if (($routeInfo[0] ?? Dispatcher::NOT_FOUND) === Dispatcher::METHOD_NOT_ALLOWED) {
-            throw new MethodNotAllowedException('Method not allowed');
+            throw new MethodNotAllowedException(Translator::trans('http.method_not_allowed'));
         }
 
-        throw new NotFoundException('Resource not found');
+        throw new NotFoundException(Translator::trans('http.not_found'));
     }
 }

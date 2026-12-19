@@ -1,3 +1,5 @@
+import { i18n } from '@/common/i18n';
+
 /**
  * 日志时间范围快捷计算、严格本地日历校验与整秒带时区 ISO 8601 序列化纯函数：
  * - 整秒截断采用纯毫秒时间戳取整（Math.floor(ms / 1000) * 1000），在夏令时（DST）秋季重复小时中
@@ -154,7 +156,7 @@ export function combineLocalDateAndTime(date: Date | string, time: string): stri
 
 function formatTriggerEndpoint(value: string, isBad?: boolean): string | null {
   if (isBad) {
-    return '时间格式无效';
+    return i18n.t('common:dateRange.invalidEndpoint');
   }
   const trimmed = value.trim();
   if (trimmed === '') {
@@ -178,9 +180,10 @@ export function formatDateRangeTriggerLabel(options: {
   const startLabel = formatTriggerEndpoint(options.start, options.startBadInput);
   const endLabel = formatTriggerEndpoint(options.end, options.endBadInput);
   if (!startLabel && !endLabel) {
-    return '选择日期范围';
+    return i18n.t('common:dateRange.placeholder');
   }
-  return `${startLabel ?? '不限'} ~ ${endLabel ?? '不限'}`;
+  const unlimited = i18n.t('common:dateRange.unlimited');
+  return `${startLabel ?? unlimited} ~ ${endLabel ?? unlimited}`;
 }
 
 /**
@@ -339,10 +342,10 @@ export function validateAndSerializeDateRange(options: {
   readonly endBadInput?: boolean;
 }): DateRangeValidationResult {
   if (options.startBadInput) {
-    return { ok: false, error: '开始时间格式无效，请输入完整的本地日期时间' };
+    return { ok: false, error: i18n.t('common:dateRange.errors.invalidStart') };
   }
   if (options.endBadInput) {
-    return { ok: false, error: '结束时间格式无效，请输入完整的本地日期时间' };
+    return { ok: false, error: i18n.t('common:dateRange.errors.invalidEnd') };
   }
 
   const trimmedStart = options.startInput.trim();
@@ -358,7 +361,7 @@ export function validateAndSerializeDateRange(options: {
     } else {
       startDate = parseStrictLocalDateTime(trimmedStart);
       if (startDate === null) {
-        return { ok: false, error: '开始时间不是有效的日期时间' };
+        return { ok: false, error: i18n.t('common:dateRange.errors.invalidStartDate') };
       }
       startSerialized = formatIsoWithLocalOffset(startDate);
     }
@@ -374,14 +377,14 @@ export function validateAndSerializeDateRange(options: {
     } else {
       endDate = parseStrictLocalDateTime(trimmedEnd);
       if (endDate === null) {
-        return { ok: false, error: '结束时间不是有效的日期时间' };
+        return { ok: false, error: i18n.t('common:dateRange.errors.invalidEndDate') };
       }
       endSerialized = formatIsoWithLocalOffset(endDate);
     }
   }
 
   if (startDate !== null && endDate !== null && startDate.getTime() > endDate.getTime()) {
-    return { ok: false, error: '结束时间不能早于开始时间' };
+    return { ok: false, error: i18n.t('common:dateRange.errors.startAfterEnd') };
   }
 
   return {

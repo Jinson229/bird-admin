@@ -50,6 +50,8 @@ describe('HTTP Client', () => {
     expect(result).toEqual({
       data: { status: 'ok' },
       requestId: 'resp-trace-999',
+      contentLanguage: null,
+      requestLocale: 'zh-CN',
     });
   });
 

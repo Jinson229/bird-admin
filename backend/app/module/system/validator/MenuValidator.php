@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\module\system\validator;
 
 use app\common\exception\ValidationException;
+use app\common\i18n\Translator;
 use app\common\module\ModuleRegistry;
 use app\common\validation\BaseValidator;
 use app\module\system\enum\MenuType;
@@ -51,11 +52,11 @@ final class MenuValidator extends BaseValidator
         $title = null;
         if (array_key_exists('title', $query) && $query['title'] !== null && $query['title'] !== '') {
             if (!is_string($query['title'])) {
-                $errors['title'][] = 'The title filter must be a string.';
+                $errors['title'][] = Translator::trans('custom_rules.filter_string', ['field' => Translator::trans('attributes.title', [], 'system_validation')], 'system_validation');
             } else {
                 $trimmed = trim($query['title']);
                 if (mb_strlen($trimmed) > 64) {
-                    $errors['title'][] = 'The title filter may not be greater than 64 characters.';
+                    $errors['title'][] = Translator::trans('custom_rules.filter_max_64', ['field' => Translator::trans('attributes.title', [], 'system_validation')], 'system_validation');
                 } elseif ($trimmed !== '') {
                     $title = $trimmed;
                 }
@@ -66,11 +67,11 @@ final class MenuValidator extends BaseValidator
         if (array_key_exists('status', $query) && $query['status'] !== null && $query['status'] !== '') {
             $raw = $query['status'];
             if (is_bool($raw) || (!is_int($raw) && (!is_string($raw) || preg_match('/^[01]$/', trim($raw)) !== 1))) {
-                $errors['status'][] = 'The status filter must be 0 or 1.';
+                $errors['status'][] = Translator::trans('custom_rules.filter_status_binary', [], 'system_validation');
             } else {
                 $parsed = is_int($raw) ? $raw : (int) trim($raw);
                 if ($parsed !== 0 && $parsed !== 1) {
-                    $errors['status'][] = 'The status filter must be 0 or 1.';
+                    $errors['status'][] = Translator::trans('custom_rules.filter_status_binary', [], 'system_validation');
                 } else {
                     $status = $parsed;
                 }
@@ -81,11 +82,11 @@ final class MenuValidator extends BaseValidator
         if (array_key_exists('type', $query) && $query['type'] !== null && $query['type'] !== '') {
             $raw = $query['type'];
             if (is_bool($raw) || (!is_int($raw) && (!is_string($raw) || preg_match('/^[123]$/', trim($raw)) !== 1))) {
-                $errors['type'][] = 'The type filter must be 1, 2, or 3.';
+                $errors['type'][] = Translator::trans('custom_rules.filter_menu_type_enum', [], 'system_validation');
             } else {
                 $parsed = is_int($raw) ? $raw : (int) trim($raw);
                 if ($parsed < 1 || $parsed > 3) {
-                    $errors['type'][] = 'The type filter must be 1, 2, or 3.';
+                    $errors['type'][] = Translator::trans('custom_rules.filter_menu_type_enum', [], 'system_validation');
                 } else {
                     $type = $parsed;
                 }
@@ -118,8 +119,10 @@ final class MenuValidator extends BaseValidator
         }
 
         if (!is_bool($input['reset'])) {
-            throw new ValidationException('The reset field must be a boolean.', [
-                'reset' => ['The reset field must be a boolean.'],
+            $message = Translator::trans('custom_rules.reset_boolean', [], 'system_validation');
+
+            throw new ValidationException($message, [
+                'reset' => [$message],
             ]);
         }
 
@@ -251,15 +254,17 @@ final class MenuValidator extends BaseValidator
 
         if ($scene === 'update' && array_key_exists('code', $prepared)) {
             if (!is_string($prepared['code']) || $prepared['code'] !== $existingCode) {
-                $extraErrors['code'][] = 'The menu code is immutable and cannot be modified after creation.';
+                $extraErrors['code'][] = Translator::trans('custom_rules.menu_code_immutable', [], 'system_validation');
             }
         }
 
         foreach (['icon', 'route_path', 'permission_code'] as $nullableStringField) {
             if (array_key_exists($nullableStringField, $prepared) && $prepared[$nullableStringField] === '') {
-                $extraErrors[$nullableStringField][] = sprintf(
-                    'The %s field must be null instead of an empty string.',
-                    $nullableStringField
+                $fieldLabel = Translator::trans('attributes.' . $nullableStringField, [], 'system_validation');
+                $extraErrors[$nullableStringField][] = Translator::trans(
+                    'custom_rules.nullable_field_no_empty_string',
+                    ['field' => $fieldLabel],
+                    'system_validation'
                 );
             }
         }
@@ -267,18 +272,18 @@ final class MenuValidator extends BaseValidator
         if (array_key_exists('parent_id', $prepared) && $prepared['parent_id'] !== null) {
             $rawParent = $prepared['parent_id'];
             if (is_bool($rawParent) || $rawParent === '' || (!is_int($rawParent) && (!is_string($rawParent) || preg_match('/^[1-9]\d*$/', trim($rawParent)) !== 1))) {
-                $extraErrors['parent_id'][] = 'The parent_id field must be a positive integer or null.';
+                $extraErrors['parent_id'][] = Translator::trans('custom_rules.parent_id_positive_or_null', [], 'system_validation');
             }
         }
 
         if (array_key_exists('type', $prepared) && is_bool($prepared['type'])) {
-            $extraErrors['type'][] = 'The type field must be 1, 2, or 3.';
+            $extraErrors['type'][] = Translator::trans('custom_rules.type_enum', [], 'system_validation');
         }
         if (array_key_exists('sort', $prepared) && is_bool($prepared['sort'])) {
-            $extraErrors['sort'][] = 'The sort field must be an integer between 0 and 99999.';
+            $extraErrors['sort'][] = Translator::trans('custom_rules.sort_range', [], 'system_validation');
         }
         if (array_key_exists('status', $prepared) && is_bool($prepared['status'])) {
-            $extraErrors['status'][] = 'The status field must be 0 or 1.';
+            $extraErrors['status'][] = Translator::trans('custom_rules.status_zero_or_one', [], 'system_validation');
         }
 
         $visible = true;
@@ -288,7 +293,7 @@ final class MenuValidator extends BaseValidator
         } elseif ($rawVisible === 0 || $rawVisible === 1 || $rawVisible === '0' || $rawVisible === '1') {
             $visible = (int) $rawVisible === 1;
         } else {
-            $extraErrors['visible'][] = 'The visible field must be a boolean or 0/1.';
+            $extraErrors['visible'][] = Translator::trans('custom_rules.visible_boolean', [], 'system_validation');
         }
 
         $validated = [];
@@ -313,44 +318,45 @@ final class MenuValidator extends BaseValidator
 
         if ($icon !== null) {
             if ($type === MenuType::BUTTON->value) {
-                $extraErrors['icon'][] = 'Button menus must not specify an icon.';
+                $extraErrors['icon'][] = Translator::trans('custom_rules.button_no_icon', [], 'system_validation');
             } elseif (!ModuleRegistry::isAllowedMenuIcon($icon)) {
-                $extraErrors['icon'][] = 'The selected icon is not in the allowed icon whitelist.';
+                $extraErrors['icon'][] = Translator::trans('custom_rules.icon_not_allowed', [], 'system_validation');
             }
         }
 
         if ($type === MenuType::DIRECTORY->value) {
             if ($routePath !== null) {
-                $extraErrors['route_path'][] = 'Directory menus must have a null route_path.';
+                $extraErrors['route_path'][] = Translator::trans('custom_rules.directory_null_route', [], 'system_validation');
             }
             if ($permissionCode !== null) {
-                $extraErrors['permission_code'][] = 'Directory menus must have a null permission_code.';
+                $extraErrors['permission_code'][] = Translator::trans('custom_rules.directory_null_permission', [], 'system_validation');
             }
         } elseif ($type === MenuType::MENU->value) {
             if ($routePath === null || !ModuleRegistry::isValidRelativeRoutePath($routePath)) {
-                $extraErrors['route_path'][] = 'Page menus require a valid relative route_path starting with "/".';
+                $extraErrors['route_path'][] = Translator::trans('custom_rules.page_route_required', [], 'system_validation');
             }
         } elseif ($type === MenuType::BUTTON->value) {
             if ($routePath !== null) {
-                $extraErrors['route_path'][] = 'Button menus must have a null route_path.';
+                $extraErrors['route_path'][] = Translator::trans('custom_rules.button_null_route', [], 'system_validation');
             }
             if ($parentId === null) {
-                $extraErrors['parent_id'][] = 'Button menus must specify a page menu parent_id.';
+                $extraErrors['parent_id'][] = Translator::trans('custom_rules.button_parent_required', [], 'system_validation');
             }
             if ($permissionCode === null) {
-                $extraErrors['permission_code'][] = 'Button menus require a permission_code.';
+                $extraErrors['permission_code'][] = Translator::trans('custom_rules.button_permission_required', [], 'system_validation');
             }
         }
 
         if ($permissionCode !== null) {
             if (!ModuleRegistry::isValidPermissionFormat($permissionCode)) {
-                $extraErrors['permission_code'][] = 'The permission_code format must be <module>:<resource>:<action>.';
+                $extraErrors['permission_code'][] = Translator::trans('custom_rules.permission_format_invalid', [], 'system_validation');
             } else {
                 $activeRegistry = $registry ?? ModuleRegistry::instance();
                 if (!$activeRegistry->hasPermissionCode($permissionCode)) {
-                    $extraErrors['permission_code'][] = sprintf(
-                        'The permission_code "%s" is not registered in any loaded module.',
-                        $permissionCode
+                    $extraErrors['permission_code'][] = Translator::trans(
+                        'custom_rules.permission_not_registered',
+                        ['permission' => $permissionCode],
+                        'system_validation'
                     );
                 }
             }

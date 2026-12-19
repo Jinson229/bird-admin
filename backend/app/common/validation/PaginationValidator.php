@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\common\validation;
 
 use app\common\exception\ValidationException;
+use app\common\i18n\Translator;
 
 /**
  * 统一分页参数校验器：默认 page=1、page_size=20，硬上限 100，严格要求整数且越界即抛 HTTP 422。
@@ -35,9 +36,9 @@ final class PaginationValidator extends BaseValidator
         if (array_key_exists('page', $input) && $input['page'] !== null && $input['page'] !== '') {
             $parsedPage = self::parseStrictInt($input['page']);
             if ($parsedPage === null) {
-                $errors['page'][] = 'The page field must be an integer.';
+                $errors['page'][] = Translator::trans('pagination.page_integer', [], Translator::DOMAIN_VALIDATION);
             } elseif ($parsedPage < 1) {
-                $errors['page'][] = 'The page field must be at least 1.';
+                $errors['page'][] = Translator::trans('pagination.page_min', [], Translator::DOMAIN_VALIDATION);
             } else {
                 $page = $parsedPage;
             }
@@ -47,11 +48,15 @@ final class PaginationValidator extends BaseValidator
         if (array_key_exists('page_size', $input) && $input['page_size'] !== null && $input['page_size'] !== '') {
             $parsedSize = self::parseStrictInt($input['page_size']);
             if ($parsedSize === null) {
-                $errors['page_size'][] = 'The page_size field must be an integer.';
+                $errors['page_size'][] = Translator::trans('pagination.page_size_integer', [], Translator::DOMAIN_VALIDATION);
             } elseif ($parsedSize < 1) {
-                $errors['page_size'][] = 'The page_size field must be at least 1.';
+                $errors['page_size'][] = Translator::trans('pagination.page_size_min', [], Translator::DOMAIN_VALIDATION);
             } elseif ($parsedSize > self::MAX_PAGE_SIZE) {
-                $errors['page_size'][] = 'The page_size field must not exceed 100.';
+                $errors['page_size'][] = Translator::trans(
+                    'pagination.page_size_max',
+                    ['max' => self::MAX_PAGE_SIZE],
+                    Translator::DOMAIN_VALIDATION
+                );
             } else {
                 $pageSize = $parsedSize;
             }

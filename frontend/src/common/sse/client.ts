@@ -1,4 +1,5 @@
 import { resolveDefaultApiBaseUrl } from '@/common/http/client';
+import { getActiveLocale } from '@/common/i18n/localeBridge';
 import { SseStreamParser } from './parser';
 import {
   parseSseNotificationData,
@@ -124,6 +125,7 @@ export class SseClient {
         method: 'GET',
         headers: {
           Accept: 'text/event-stream',
+          'Accept-Language': getActiveLocale(),
           'Cache-Control': 'no-cache',
           Authorization: `Bearer ${this.options.token}`,
           'X-Request-Id': requestId,

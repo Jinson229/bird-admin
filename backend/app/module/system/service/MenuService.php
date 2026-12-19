@@ -11,6 +11,7 @@ use app\common\exception\ConflictException;
 use app\common\exception\ForbiddenException;
 use app\common\exception\NotFoundException;
 use app\common\exception\ValidationException;
+use app\common\i18n\Translator;
 use app\common\module\ModuleRegistry;
 use app\module\system\enum\MenuType;
 use app\module\system\enum\UserStatus;
@@ -27,11 +28,28 @@ use Illuminate\Database\QueryException;
  * - 提供自顶向下禁用/隐藏整子树截断与自底向上空壳目录裁剪的认证导航树构建算法。
  *
  * @phpstan-import-type NormalizedMenuRow from MenuTable
+ * @phpstan-type LocalizedMenuRow array{
+ *     id: int,
+ *     parent_id: int|null,
+ *     code: string,
+ *     type: int,
+ *     title: string,
+ *     display_title: string,
+ *     icon: string|null,
+ *     route_path: string|null,
+ *     permission_code: string|null,
+ *     sort: int,
+ *     visible: bool,
+ *     status: int,
+ *     created_at: string|null,
+ *     updated_at: string|null
+ * }
  * @phpstan-type NavigationMenuNode array{
  *     id: int,
  *     code: string,
  *     type: int,
  *     title: string,
+ *     is_custom_title: bool,
  *     icon: string|null,
  *     route_path: string|null,
  *     permission_code: string|null,
@@ -49,7 +67,50 @@ final class MenuService
     }
 
     /**
-     * 查询菜单树（非分页，同级按 sort ASC, id ASC 排序；筛选命中的子节点自动保留祖先链路）。
+     * 判断菜单标题是否为运维手工改名或自定义新增菜单（方案 A1）：
+     * - 未在模块清单声明（自定义菜单）返回 true；
+     * - 与模块清单默认 title 不同（运维手工改名）返回 true；
+     * - 与模块清单默认 title 一致（未改名内置菜单）返回 false。
+     */
+    public static function isCustomTitle(string $code, string $dbTitle, ?ModuleRegistry $registry = null): bool
+    {
+        $activeRegistry = self::ensureBootedRegistry($registry);
+        $manifest = $activeRegistry->findMenuManifestByCode($code);
+        if ($manifest === null) {
+            return true;
+        }
+
+        return $manifest['title'] !== $dbTitle;
+    }
+
+    /**
+     * 方案 A1 菜单展示标题解析：
+     * 未手工改名的内置菜单按当前请求语言从所属模块 menus 语言包返回译文，
+     * 运维手工改名、自定义菜单或缺失译文时保留数据库原始 title。
+     */
+    public static function resolveDisplayTitle(
+        string $code,
+        string $dbTitle,
+        ?string $locale = null,
+        ?ModuleRegistry $registry = null,
+    ): string {
+        $activeRegistry = self::ensureBootedRegistry($registry);
+        $manifest = $activeRegistry->findMenuManifestByCode($code);
+        if ($manifest === null || $manifest['title'] !== $dbTitle) {
+            return $dbTitle;
+        }
+
+        $domain = Translator::moduleDomain($manifest['module'], 'menus');
+        if (!Translator::has($code, $domain, $locale)) {
+            return $dbTitle;
+        }
+
+        return Translator::trans($code, [], $domain, $locale);
+    }
+
+    /**
+     * 查询菜单树（非分页，同级按 sort ASC, id ASC 排序；筛选命中的子节点自动保留祖先链路，
+     * 保留原库 title 并附带按当前请求语言解析的只读 display_title，标题筛选同时匹配二者）。
      *
      * @param array{title: string|null, status: int|null, type: int|null} $filters
      * @return list<array<string, mixed>>
@@ -61,10 +122,18 @@ final class MenuService
             return [];
         }
 
-        /** @var array<int, NormalizedMenuRow> $normalizedById */
+        $registry = $this->resolveBootedRegistry();
+
+        /** @var array<int, LocalizedMenuRow> $normalizedById */
         $normalizedById = [];
         foreach ($rows as $row) {
             $normalized = MenuTable::normalizeRow($row);
+            $normalized['display_title'] = self::resolveDisplayTitle(
+                $normalized['code'],
+                $normalized['title'],
+                null,
+                $registry
+            );
             $normalizedById[$normalized['id']] = $normalized;
         }
 
@@ -121,23 +190,31 @@ final class MenuService
     }
 
     /**
-     * @return NormalizedMenuRow
+     * @return LocalizedMenuRow
      */
     public function detail(int $id): array
     {
         $row = MenuTable::find($id);
         if ($row === null) {
-            throw new NotFoundException('Menu not found');
+            throw new NotFoundException(Translator::trans('menu.not_found', [], 'system'));
         }
 
-        return MenuTable::normalizeRow($row);
+        $normalized = MenuTable::normalizeRow($row);
+        $normalized['display_title'] = self::resolveDisplayTitle(
+            $normalized['code'],
+            $normalized['title'],
+            null,
+            $this->resolveBootedRegistry()
+        );
+
+        return $normalized;
     }
 
     /**
      * 在菜单树排他锁内创建菜单节点，校验 code 唯一、父节点合法与提交前全树不变量。
      *
      * @param array<string, mixed> $rawInput
-     * @return NormalizedMenuRow
+     * @return LocalizedMenuRow
      */
     public function create(AuthContext $actor, array $rawInput): array
     {
@@ -151,7 +228,7 @@ final class MenuService
 
                 foreach ($locked as $row) {
                     if ((string) $row[MenuTable::CODE] === $data['code']) {
-                        throw new ConflictException('Menu code already exists');
+                        throw new ConflictException(Translator::trans('menu.code_exists', [], 'system'));
                     }
                 }
 
@@ -185,7 +262,7 @@ final class MenuService
             });
         } catch (QueryException $e) {
             if (BaseTable::isDuplicateKeyException($e)) {
-                throw new ConflictException('Menu code already exists', 40900, $e);
+                throw new ConflictException(Translator::trans('menu.code_exists', [], 'system'), 40900, $e);
             }
 
             throw $e;
@@ -199,7 +276,7 @@ final class MenuService
      * 并在提交前对完整菜单树执行严格 3x3 类型嵌套矩阵校验（含已有子节点冲突返 422）。
      *
      * @param array<string, mixed> $rawInput
-     * @return NormalizedMenuRow
+     * @return LocalizedMenuRow
      */
     public function update(AuthContext $actor, int $id, array $rawInput): array
     {
@@ -208,7 +285,7 @@ final class MenuService
         TransactionManager::run(static function () use ($actor, $id, $rawInput, $registry): void {
             $locked = MenuTable::lockAllForUpdate();
             if (!isset($locked[$id])) {
-                throw new NotFoundException('Menu not found');
+                throw new NotFoundException(Translator::trans('menu.not_found', [], 'system'));
             }
 
             $existing = $locked[$id];
@@ -218,7 +295,7 @@ final class MenuService
                 $normalizedExisting = MenuTable::normalizeRow($existing);
                 foreach (['parent_id', 'type', 'route_path', 'permission_code', 'status'] as $field) {
                     if ($data[$field] !== $normalizedExisting[$field]) {
-                        throw new ForbiddenException('Only a super admin can change menu authorization fields');
+                        throw new ForbiddenException(Translator::trans('menu.only_super_admin_change_auth', [], 'system'));
                     }
                 }
             }
@@ -256,7 +333,7 @@ final class MenuService
         TransactionManager::run(static function () use ($id): void {
             $locked = MenuTable::lockAllForUpdate();
             if (!isset($locked[$id])) {
-                throw new NotFoundException('Menu not found');
+                throw new NotFoundException(Translator::trans('menu.not_found', [], 'system'));
             }
 
             foreach ($locked as $candidateId => $row) {
@@ -264,12 +341,12 @@ final class MenuService
                     continue;
                 }
                 if (isset($row[MenuTable::PARENT_ID]) && (int) $row[MenuTable::PARENT_ID] === $id) {
-                    throw new ConflictException('Cannot delete a menu node that still has child menus');
+                    throw new ConflictException(Translator::trans('menu.cannot_delete_with_children', [], 'system'));
                 }
             }
 
             if (RoleMenuTable::existsByMenuIdForShare($id)) {
-                throw new ConflictException('Cannot delete a menu node that is referenced by role permissions');
+                throw new ConflictException(Translator::trans('menu.cannot_delete_referenced_by_role', [], 'system'));
             }
 
             MenuTable::deleteById($id);
@@ -280,7 +357,7 @@ final class MenuService
     private static function assertSuperAdmin(AuthContext $actor): void
     {
         if (!$actor->isSuperAdmin()) {
-            throw new ForbiddenException('Only a super admin can manage menu authorization topology');
+            throw new ForbiddenException(Translator::trans('menu.only_super_admin_manage_topology', [], 'system'));
         }
     }
 
@@ -327,26 +404,29 @@ final class MenuService
                 continue;
             }
             if ($parentId === $nodeId) {
-                throw new ConflictException(sprintf(
-                    'Menu "%s" (id=%d) cannot be its own parent',
-                    (string) ($row[MenuTable::CODE] ?? ''),
-                    $nodeId
+                throw new ConflictException(Translator::trans(
+                    'menu.cannot_be_own_parent',
+                    ['code' => (string) ($row[MenuTable::CODE] ?? ''), 'id' => $nodeId],
+                    'system'
                 ));
             }
             if (!isset($rowsById[$parentId])) {
-                throw new ValidationException('Parent menu does not exist.', [
-                    'parent_id' => ['The selected parent menu does not exist.'],
-                ]);
+                throw new ValidationException(
+                    Translator::trans('menu.parent_not_found', [], 'system'),
+                    [
+                        'parent_id' => [Translator::trans('menu.parent_not_found_detail', [], 'system')],
+                    ]
+                );
             }
 
             $visited = [$nodeId => true];
             $cursor = $parentId;
             while ($cursor !== null && isset($rowsById[$cursor])) {
                 if (isset($visited[$cursor])) {
-                    throw new ConflictException(sprintf(
-                        'Circular menu hierarchy detected involving menu "%s" (id=%d)',
-                        (string) ($row[MenuTable::CODE] ?? ''),
-                        $nodeId
+                    throw new ConflictException(Translator::trans(
+                        'menu.circular_hierarchy',
+                        ['code' => (string) ($row[MenuTable::CODE] ?? ''), 'id' => $nodeId],
+                        'system'
                     ));
                 }
                 $visited[$cursor] = true;
@@ -364,24 +444,31 @@ final class MenuService
             if (!ModuleRegistry::isValidMenuParentChildTypes($parentType, $nodeType)) {
                 $code = (string) ($row[MenuTable::CODE] ?? '');
                 $parentCode = $parentId !== null ? (string) ($rowsById[$parentId][MenuTable::CODE] ?? '') : 'root';
+                $parentTypeLabel = $parentType !== null ? (string) $parentType : 'null';
 
                 throw new ValidationException(
-                    sprintf(
-                        'Menu "%s" (id=%d, type=%d) cannot be placed under "%s" (type=%s).',
-                        $code,
-                        $nodeId,
-                        $nodeType,
-                        $parentCode,
-                        $parentType !== null ? (string) $parentType : 'null'
+                    Translator::trans(
+                        'menu.invalid_parent_child_type',
+                        [
+                            'code' => $code,
+                            'id' => $nodeId,
+                            'type' => $nodeType,
+                            'parent' => $parentCode,
+                            'parent_type' => $parentTypeLabel,
+                        ],
+                        'system'
                     ),
                     [
                         'type' => [
-                            sprintf(
-                                'Menu "%s" (type=%d) violates parent-child type nesting with parent "%s" (type=%s).',
-                                $code,
-                                $nodeType,
-                                $parentCode,
-                                $parentType !== null ? (string) $parentType : 'null'
+                            Translator::trans(
+                                'menu.invalid_parent_child_type_detail',
+                                [
+                                    'code' => $code,
+                                    'type' => $nodeType,
+                                    'parent' => $parentCode,
+                                    'parent_type' => $parentTypeLabel,
+                                ],
+                                'system'
                             ),
                         ],
                     ]
@@ -396,6 +483,7 @@ final class MenuService
      */
     private function buildVisibleNavBranch(array $childrenByParent, int $parentId, AuthContext $auth): array
     {
+        $registry = $this->resolveBootedRegistry();
         $branch = [];
         foreach ($childrenByParent[$parentId] ?? [] as $node) {
             // 自顶向下截断：父节点被禁用或隐藏时，其全部子孙均不进入导航树
@@ -413,7 +501,8 @@ final class MenuService
                     'id' => $node['id'],
                     'code' => $node['code'],
                     'type' => $node['type'],
-                    'title' => $node['title'],
+                    'title' => self::resolveDisplayTitle($node['code'], $node['title'], null, $registry),
+                    'is_custom_title' => self::isCustomTitle($node['code'], $node['title'], $registry),
                     'icon' => $node['icon'],
                     'route_path' => $node['route_path'],
                     'permission_code' => $node['permission_code'],
@@ -434,7 +523,8 @@ final class MenuService
                     'id' => $node['id'],
                     'code' => $node['code'],
                     'type' => $node['type'],
-                    'title' => $node['title'],
+                    'title' => self::resolveDisplayTitle($node['code'], $node['title'], null, $registry),
+                    'is_custom_title' => self::isCustomTitle($node['code'], $node['title'], $registry),
                     'icon' => $node['icon'],
                     'route_path' => null,
                     'permission_code' => null,
@@ -448,7 +538,7 @@ final class MenuService
     }
 
     /**
-     * @param array<int, NormalizedMenuRow> $nodesById
+     * @param array<int, LocalizedMenuRow> $nodesById
      * @return array<int, true>
      */
     private function resolveMatchedIdsWithAncestors(
@@ -467,7 +557,11 @@ final class MenuService
             if ($typeFilter !== null && $node['type'] !== $typeFilter) {
                 continue;
             }
-            if ($needle !== null && !str_contains(mb_strtolower($node['title']), $needle)) {
+            if (
+                $needle !== null
+                && !str_contains(mb_strtolower($node['title']), $needle)
+                && !str_contains(mb_strtolower($node['display_title']), $needle)
+            ) {
                 continue;
             }
 
@@ -488,12 +582,12 @@ final class MenuService
     }
 
     /**
-     * @param array<int, NormalizedMenuRow> $nodesById
+     * @param array<int, LocalizedMenuRow> $nodesById
      * @return list<array<string, mixed>>
      */
     private function assembleTree(array $nodesById): array
     {
-        /** @var array<int, list<NormalizedMenuRow>> $childrenByParent */
+        /** @var array<int, list<LocalizedMenuRow>> $childrenByParent */
         $childrenByParent = [];
         foreach ($nodesById as $node) {
             $parentId = $node['parent_id'];
@@ -505,7 +599,7 @@ final class MenuService
     }
 
     /**
-     * @param array<int, list<NormalizedMenuRow>> $childrenByParent
+     * @param array<int, list<LocalizedMenuRow>> $childrenByParent
      * @return list<array<string, mixed>>
      */
     private function buildTreeBranch(array $childrenByParent, int $parentId): array
@@ -523,5 +617,21 @@ final class MenuService
     private function resolveRegistry(): ModuleRegistry
     {
         return $this->registry ?? ModuleRegistry::instance();
+    }
+
+    private function resolveBootedRegistry(): ModuleRegistry
+    {
+        return self::ensureBootedRegistry($this->registry);
+    }
+
+    private static function ensureBootedRegistry(?ModuleRegistry $registry = null): ModuleRegistry
+    {
+        $resolved = $registry ?? ModuleRegistry::instance();
+        if (!$resolved->isBooted()) {
+            $resolved->loadFromDirectory(dirname(__DIR__, 2));
+        }
+        Translator::registerFromRegistry($resolved);
+
+        return $resolved;
     }
 }

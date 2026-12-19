@@ -13,14 +13,19 @@ import {
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import brandLogoUrl from '@/common/assets/icons/apple-touch-icon.png';
 import { useAuth, type AuthMenuNode } from '@/common/auth/AuthProvider';
 import { MenuIcon } from '@/common/components/MenuIcon';
 import { notify } from '@/common/feedback/notify';
 import { useFullscreen } from '@/common/hooks/use-fullscreen';
+import { translateKeyStrict } from '@/common/i18n';
+import { useLocale } from '@/common/i18n/I18nProvider';
+import { LanguageSwitcher } from '@/common/i18n/LanguageSwitcher';
 import { normalizeRoutePath } from '@/common/module/registry';
 import type { ModuleRegistry } from '@/common/module/types';
+import { resolveDisplayNavigationTree } from '@/common/navigation/displayMenus';
 import { TabsBar } from '@/common/navigation/TabsBar';
 import { useTabsOptional } from '@/common/navigation/TabsProvider';
 import {
@@ -386,7 +391,9 @@ function DynamicTopLevelMenuNode({
  * - 侧边栏底部 NavUser DropdownMenu 承载部门归属展示、模块注册表聚合账号操作与退出登录。
  */
 export function AdminLayout({ registry }: AdminLayoutProps) {
-  const { hasPermission, user, logout, sessionEpoch } = useAuth();
+  const { t } = useTranslation('common');
+  const { locale } = useLocale();
+  const { hasPermission, user, menusLocale, logout, sessionEpoch } = useAuth();
   const { resolvedTheme, setTheme } = useTheme();
   const { isFullscreen, toggleFullscreen } = useFullscreen();
   const location = useLocation();
@@ -416,7 +423,18 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
 
   const normalizedPathname = normalizeRoutePath(location.pathname);
   const hasDynamicMenus = user?.menus !== undefined;
-  const dynamicMenus = useMemo(() => user?.menus ?? [], [user?.menus]);
+  // 侧边栏、面包屑、全局菜单搜索共用整棵导航展示树统一解析结果
+  const displayDynamicMenus = useMemo(
+    () =>
+      resolveDisplayNavigationTree({
+        menus: user?.menus,
+        menusLocale,
+        currentLocale: locale,
+        registry,
+      }),
+    [user?.menus, menusLocale, locale, registry]
+  );
+  const dynamicMenus = useMemo(() => displayDynamicMenus ?? [], [displayDynamicMenus]);
   const staticMenus = useMemo(
     () => (hasDynamicMenus ? [] : registry.getAccessibleMenus(hasPermission)),
     [hasDynamicMenus, registry, hasPermission]
@@ -426,12 +444,13 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
   const menuSearchItems = useMemo(
     () =>
       buildMenuSearchItems({
-        userMenus: user?.menus,
+        userMenus: displayDynamicMenus,
         staticMenus,
         routes: registry.routes,
         hasPermission,
+        locale,
       }),
-    [user?.menus, staticMenus, registry.routes, hasPermission]
+    [displayDynamicMenus, staticMenus, registry.routes, hasPermission, locale]
   );
 
   const accessibleSearchPaths = useMemo(
@@ -440,8 +459,8 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
   );
 
   const searchProviders = useMemo(
-    () => [createMenuSearchProvider(menuSearchItems)],
-    [menuSearchItems]
+    () => [createMenuSearchProvider(menuSearchItems, locale)],
+    [menuSearchItems, locale]
   );
 
   const canSelectSearchPath = useCallback(
@@ -501,7 +520,9 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
         (item) => normalizeRoutePath(item.path) === normalizedPathname
       );
       if (matched) {
-        return [matched.label];
+        const label =
+          (matched.labelKey ? translateKeyStrict(matched.labelKey, locale) : null) ?? matched.label;
+        return [label];
       }
     }
     if (normalizedPathname !== '/' && tabsCtx && tabsCtx.activeMeta.kind === 'protected') {
@@ -534,9 +555,9 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
       return;
     }
     if (result === 'unsupported') {
-      notify.warning('当前浏览器环境不支持全屏模式', { id: 'fullscreen-status' });
+      notify.warning(t('fullscreen.unsupported'), { id: 'fullscreen-status' });
     } else if (result === 'failed') {
-      notify.warning('切换全屏失败，当前环境可能限制了全屏权限', { id: 'fullscreen-status' });
+      notify.warning(t('fullscreen.failed'), { id: 'fullscreen-status' });
     }
   };
 
@@ -547,13 +568,23 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
     setIsLoggingOut(true);
     // logout() 会同步清空本地会话、递增 sessionEpoch 并立即触发服务端吊销请求；
     // 提示与跳转随本地退出同步执行，严禁在慢登出请求返回后再触发，防止串入后续新登录会话。
-    notify.success('已退出登录', { id: 'auth-logout' });
+    notify.success(t('nav.logoutSuccess'), { id: 'auth-logout' });
     void logout().finally(() => {
       if (mountedRef.current) {
         setIsLoggingOut(false);
       }
     });
     void navigate('/login', { replace: true });
+  };
+
+  const resolveStaticLabel = (label: string, labelKey?: string): string => {
+    if (labelKey) {
+      const translated = translateKeyStrict(labelKey, locale);
+      if (translated) {
+        return translated;
+      }
+    }
+    return label;
   };
 
   return (
@@ -574,7 +605,9 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                 />
                 <div className="grid flex-1 text-left text-sm leading-tight">
                   <span className="truncate font-semibold">bird-admin</span>
-                  <span className="truncate text-xs text-muted-foreground">模块化管理后台</span>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {t('brand.subtitle')}
+                  </span>
                 </div>
                 <Badge variant="secondary" className="ml-auto group-data-[collapsible=icon]:hidden">
                   v0.1
@@ -587,15 +620,15 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
         <SidebarContent>
           <SidebarGroup>
             <SidebarGroupContent>
-              <SidebarMenu aria-label="主导航">
+              <SidebarMenu aria-label={t('nav.mainNavigation')}>
                 <SidebarMenuItem>
                   <SidebarMenuButton
                     isActive={normalizedPathname === '/'}
-                    tooltip="控制台"
+                    tooltip={t('nav.dashboard')}
                     render={<Link to="/" onClick={(event) => guardedLinkClick?.(event, '/')} />}
                   >
                     <LayoutDashboard aria-hidden="true" />
-                    <span>控制台</span>
+                    <span>{t('nav.dashboard')}</span>
                   </SidebarMenuButton>
                 </SidebarMenuItem>
 
@@ -609,23 +642,26 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                         onNavigateGuarded={handleNavigateGuarded}
                       />
                     ))
-                  : staticMenus.map((item) => (
-                      <SidebarMenuItem key={item.key}>
-                        <SidebarMenuButton
-                          isActive={normalizedPathname === normalizeRoutePath(item.path)}
-                          tooltip={item.label}
-                          render={
-                            <Link
-                              to={item.path}
-                              onClick={(event) => guardedLinkClick?.(event, item.path)}
-                            />
-                          }
-                        >
-                          <FolderKanban aria-hidden="true" />
-                          <span>{item.label}</span>
-                        </SidebarMenuButton>
-                      </SidebarMenuItem>
-                    ))}
+                  : staticMenus.map((item) => {
+                      const itemLabel = resolveStaticLabel(item.label, item.labelKey);
+                      return (
+                        <SidebarMenuItem key={item.key}>
+                          <SidebarMenuButton
+                            isActive={normalizedPathname === normalizeRoutePath(item.path)}
+                            tooltip={itemLabel}
+                            render={
+                              <Link
+                                to={item.path}
+                                onClick={(event) => guardedLinkClick?.(event, item.path)}
+                              />
+                            }
+                          >
+                            <FolderKanban aria-hidden="true" />
+                            <span>{itemLabel}</span>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      );
+                    })}
               </SidebarMenu>
             </SidebarGroupContent>
           </SidebarGroup>
@@ -640,7 +676,7 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                     render={
                       <SidebarMenuButton
                         size="lg"
-                        aria-label="账号菜单"
+                        aria-label={t('nav.accountMenu')}
                         className="data-popup-open:bg-sidebar-accent data-popup-open:text-sidebar-accent-foreground"
                       />
                     }
@@ -651,7 +687,9 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                       </AvatarFallback>
                     </Avatar>
                     <div className="grid flex-1 text-left text-sm leading-tight">
-                      <span className="truncate font-medium">{displayName ?? '当前账号'}</span>
+                      <span className="truncate font-medium">
+                        {displayName ?? t('nav.currentAccount')}
+                      </span>
                       {user ? (
                         <span className="truncate text-xs text-muted-foreground">
                           {user.deptName ? `${user.username} · ${user.deptName}` : user.username}
@@ -660,7 +698,7 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                     </div>
                     {user?.isSuperAdmin ? (
                       <Badge variant="secondary" className="group-data-[collapsible=icon]:hidden">
-                        超管
+                        {t('nav.superAdmin')}
                       </Badge>
                     ) : null}
                     <ChevronsUpDown className="ml-auto size-4" aria-hidden="true" />
@@ -677,11 +715,13 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                             ) : null}
                             {user?.deptName ? (
                               <span className="text-xs text-muted-foreground">
-                                部门：{user.deptName}
+                                {t('nav.deptPrefix', { name: user.deptName })}
                               </span>
                             ) : null}
                           </div>
-                          {user?.isSuperAdmin ? <Badge variant="secondary">超管</Badge> : null}
+                          {user?.isSuperAdmin ? (
+                            <Badge variant="secondary">{t('nav.superAdmin')}</Badge>
+                          ) : null}
                         </DropdownMenuLabel>
                       </DropdownMenuGroup>
                     ) : null}
@@ -704,7 +744,7 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                               {action.icon ? (
                                 <MenuIcon name={action.icon} className="size-4" />
                               ) : null}
-                              <span>{action.label}</span>
+                              <span>{resolveStaticLabel(action.label, action.labelKey)}</span>
                             </DropdownMenuItem>
                           ))}
                         </DropdownMenuGroup>
@@ -720,7 +760,7 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                           onClick={handleLogout}
                         >
                           <LogOut aria-hidden="true" />
-                          <span>退出登录</span>
+                          <span>{t('nav.logout')}</span>
                         </DropdownMenuItem>
                       </>
                     ) : null}
@@ -737,7 +777,7 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
       <SidebarInset className="h-svh overflow-hidden">
         <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b px-4">
           <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-            <SidebarTrigger className="-ml-1" aria-label="切换侧边栏" />
+            <SidebarTrigger className="-ml-1" aria-label={t('nav.toggleSidebar')} />
             <Separator orientation="vertical" className="mr-2 data-vertical:h-4" />
             <Breadcrumb>
               <BreadcrumbList>
@@ -747,7 +787,7 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                       <BreadcrumbLink
                         render={<Link to="/" onClick={(event) => guardedLinkClick?.(event, '/')} />}
                       >
-                        控制台
+                        {t('nav.dashboard')}
                       </BreadcrumbLink>
                     </BreadcrumbItem>
                     {breadcrumbTrail.map((crumb, idx) => {
@@ -768,7 +808,7 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                   </>
                 ) : (
                   <BreadcrumbItem>
-                    <BreadcrumbPage>控制台</BreadcrumbPage>
+                    <BreadcrumbPage>{t('nav.dashboard')}</BreadcrumbPage>
                   </BreadcrumbItem>
                 )}
               </BreadcrumbList>
@@ -780,13 +820,13 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
               type="button"
               variant="outline"
               size="sm"
-              aria-label="搜索菜单"
+              aria-label={t('search.triggerAria')}
               onClick={() => setSearchOpen(true)}
               className="mr-0.5 h-8 gap-2 px-2 text-muted-foreground hover:text-foreground sm:w-52 sm:justify-between sm:px-2.5"
             >
               <span className="inline-flex items-center gap-2">
                 <Search className="size-4 shrink-0" aria-hidden="true" />
-                <span className="hidden text-xs sm:inline">搜索菜单...</span>
+                <span className="hidden text-xs sm:inline">{t('search.triggerPlaceholder')}</span>
               </span>
               <Kbd className="hidden sm:inline-flex">{shortcutHint}</Kbd>
             </Button>
@@ -799,7 +839,7 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                     variant="ghost"
                     size="icon"
                     data-slot="fullscreen-trigger"
-                    aria-label={isFullscreen ? '退出全屏' : '进入全屏'}
+                    aria-label={isFullscreen ? t('fullscreen.exit') : t('fullscreen.enter')}
                     aria-pressed={isFullscreen}
                     onClick={() => void handleToggleFullscreen()}
                   />
@@ -812,14 +852,21 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
                 )}
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                {isFullscreen ? '退出全屏' : '全屏显示'}
+                {isFullscreen ? t('fullscreen.exit') : t('fullscreen.enterTooltip')}
               </TooltipContent>
             </Tooltip>
+
+            <LanguageSwitcher />
 
             <DropdownMenu>
               <DropdownMenuTrigger
                 render={
-                  <Button type="button" variant="ghost" size="icon" aria-label="切换主题" />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={t('theme.switchLabel')}
+                  />
                 }
               >
                 {resolvedTheme === 'dark' ? (
@@ -831,15 +878,15 @@ export function AdminLayout({ registry }: AdminLayoutProps) {
               <DropdownMenuContent align="end">
                 <DropdownMenuItem onClick={() => setTheme('light')}>
                   <Sun aria-hidden="true" />
-                  <span>浅色</span>
+                  <span>{t('theme.light')}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => setTheme('dark')}>
                   <Moon aria-hidden="true" />
-                  <span>深色</span>
+                  <span>{t('theme.dark')}</span>
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => setTheme('system')}>
                   <Laptop aria-hidden="true" />
-                  <span>跟随系统</span>
+                  <span>{t('theme.system')}</span>
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>

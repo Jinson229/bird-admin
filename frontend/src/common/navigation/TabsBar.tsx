@@ -1,6 +1,7 @@
 import { cn } from 'cn';
 import { ChevronDown, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
 import { MenuIcon } from '@/common/components/MenuIcon';
 import { Button } from '@/components/ui/button';
 import {
@@ -20,6 +21,7 @@ import { useTabsOptional } from './TabsProvider';
  * - 保持独立标签按钮与相邻独立关闭按钮不嵌套，支持横向滚动与活动标签自动滚入可视区。
  */
 export function TabsBar() {
+  const { t } = useTranslation('common');
   const tabsCtx = useTabsOptional();
   const tabRefs = useRef<Map<string, HTMLElement>>(new Map());
 
@@ -57,7 +59,7 @@ export function TabsBar() {
       >
         <TabsList
           variant="line"
-          aria-label="已打开页面标签"
+          aria-label={t('tabs.listLabel')}
           className="h-auto w-full min-w-0 flex-nowrap justify-start gap-1.5 overflow-x-auto bg-transparent p-0"
         >
           {tabs.map((tab) => {
@@ -97,11 +99,11 @@ export function TabsBar() {
                   type="button"
                   variant="ghost"
                   size="icon-xs"
-                  aria-label={`关闭 ${tab.title}`}
+                  aria-label={t('tabs.closeTab', { title: tab.title })}
                   title={
                     isActive && tabsCtx.isTabLocked(tab.key)
-                      ? '当前页面有操作正在提交，暂不可关闭'
-                      : `关闭 ${tab.title}`
+                      ? t('tabs.lockedCloseHint')
+                      : t('tabs.closeTab', { title: tab.title })
                   }
                   onClick={() => tabsCtx.closeTab(tab.key)}
                   className="mr-1 size-5 rounded-sm text-muted-foreground/80 hover:bg-muted hover:text-foreground"
@@ -121,12 +123,12 @@ export function TabsBar() {
               type="button"
               variant="ghost"
               size="sm"
-              aria-label="标签操作"
+              aria-label={t('tabs.actionsLabel')}
               className="h-7 shrink-0 px-2 text-sm text-muted-foreground"
             />
           }
         >
-          <span>操作</span>
+          <span>{t('tabs.actionsButton')}</span>
           <ChevronDown className="ml-1 size-3.5" aria-hidden="true" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
@@ -138,7 +140,7 @@ export function TabsBar() {
               }
             }}
           >
-            关闭当前
+            {t('tabs.closeCurrent')}
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={!canCloseOthers}
@@ -148,10 +150,12 @@ export function TabsBar() {
               }
             }}
           >
-            关闭其他
+            {t('tabs.closeOthers')}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem onClick={() => tabsCtx.closeAllTabs()}>关闭全部</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => tabsCtx.closeAllTabs()}>
+            {t('tabs.closeAll')}
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\module\ops\validator;
 
 use app\common\http\JsonSerializer;
+use app\common\i18n\Translator;
 use DateTimeImmutable;
 use DateTimeZone;
 
@@ -26,7 +27,7 @@ final class AuditTimeRangeValidator
         $endTime = self::parseSingleField($input, 'end_time', $errors);
 
         if ($startTime !== null && $endTime !== null && $startTime > $endTime) {
-            $errors['end_time'][] = 'end_time must be greater than or equal to start_time.';
+            $errors['end_time'][] = Translator::trans('custom_rules.end_before_start', [], 'ops_validation');
         }
 
         return [
@@ -46,7 +47,8 @@ final class AuditTimeRangeValidator
         }
 
         if (!is_string($input[$field])) {
-            $errors[$field][] = sprintf('%s must be a valid datetime string (ISO 8601 or Y-m-d H:i:s).', $field);
+            $fieldLabel = Translator::trans('attributes.' . $field, [], 'ops_validation');
+            $errors[$field][] = Translator::trans('custom_rules.datetime_invalid', ['field' => $fieldLabel], 'ops_validation');
 
             return null;
         }
@@ -59,7 +61,8 @@ final class AuditTimeRangeValidator
         $targetTz = new DateTimeZone(JsonSerializer::DEFAULT_TIMEZONE);
         $parsed = self::tryParseStrictDateTime($raw, $targetTz);
         if ($parsed === null) {
-            $errors[$field][] = sprintf('%s must be a valid datetime string (ISO 8601 or Y-m-d H:i:s).', $field);
+            $fieldLabel = Translator::trans('attributes.' . $field, [], 'ops_validation');
+            $errors[$field][] = Translator::trans('custom_rules.datetime_invalid', ['field' => $fieldLabel], 'ops_validation');
 
             return null;
         }

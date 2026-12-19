@@ -11,8 +11,10 @@ import {
   type Ref,
 } from 'react';
 import type { DateRange } from 'react-day-picker';
-import { zhCN } from 'react-day-picker/locale';
+import { enUS, zhCN } from 'react-day-picker/locale';
+import { useTranslation } from 'react-i18next';
 import { useIsMobile } from '@/common/hooks/use-mobile';
+import { useLocale } from '@/common/i18n/I18nProvider';
 import {
   computeDateRangePreset,
   DATE_RANGE_PRESETS,
@@ -60,8 +62,13 @@ export interface DateRangeFilterHandle {
   clear: () => void;
 }
 
-const CALENDAR_FORMATTERS = {
+const ZH_CALENDAR_FORMATTERS = {
   formatCaption: (date: Date) => `${date.getFullYear()}年${date.getMonth() + 1}月`,
+};
+
+const EN_CALENDAR_FORMATTERS = {
+  formatCaption: (date: Date) =>
+    new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' }).format(date),
 };
 
 function resolveDisplayMonth(
@@ -151,8 +158,12 @@ export function DateRangeFilter({
   getNow = () => new Date(),
   onChange,
 }: DateRangeFilterProps) {
+  const { locale } = useLocale();
+  const { t } = useTranslation('common');
   const isMobile = useIsMobile();
   const numberOfMonths = isMobile ? 1 : 2;
+  const calendarLocale = locale === 'en-US' ? enUS : zhCN;
+  const calendarFormatters = locale === 'en-US' ? EN_CALENDAR_FORMATTERS : ZH_CALENDAR_FORMATTERS;
   const startTimeInputId = useId();
   const endTimeInputId = useId();
 
@@ -186,16 +197,12 @@ export function DateRangeFilter({
     return parsedStart !== null && parsedEnd !== null && parsedStart.getTime() > parsedEnd.getTime();
   }, [startValue, endValue, startBadInput, endBadInput]);
 
-  const triggerLabel = useMemo(
-    () =>
-      formatDateRangeTriggerLabel({
-        start: startValue,
-        end: endValue,
-        startBadInput,
-        endBadInput,
-      }),
-    [startValue, endValue, startBadInput, endBadInput]
-  );
+  const triggerLabel = formatDateRangeTriggerLabel({
+    start: startValue,
+    end: endValue,
+    startBadInput,
+    endBadInput,
+  });
 
   const selectedCalendarRange = useMemo<DateRange | undefined>(() => {
     if (!startDate) {
@@ -471,7 +478,11 @@ export function DateRangeFilter({
               type="button"
               variant="outline"
               disabled={disabled}
-              aria-label={hasAnyValue ? `日期时间范围：${triggerLabel}` : '日期时间范围'}
+              aria-label={
+                hasAnyValue
+                  ? t('dateRange.triggerAriaWithValue', { label: triggerLabel })
+                  : t('dateRange.triggerAria')
+              }
               aria-invalid={hasBadInput || isTimeInverted || undefined}
               data-empty={!hasAnyValue}
               title={hasAnyValue ? triggerLabel : undefined}
@@ -501,7 +512,7 @@ export function DateRangeFilter({
               className="flex flex-wrap items-center gap-1 border-b p-2 sm:w-28 sm:shrink-0 sm:flex-col sm:items-stretch sm:gap-0.5 sm:border-r sm:border-b-0"
             >
               <div className="hidden px-2 py-1 text-xs font-medium text-muted-foreground sm:block">
-                快捷范围
+                {t('dateRange.presetsHeading')}
               </div>
               {DATE_RANGE_PRESETS.map((preset) => (
                 <Button
@@ -513,7 +524,7 @@ export function DateRangeFilter({
                   onClick={() => handlePreset(preset.key)}
                   className="h-7 justify-start px-2 text-xs font-normal"
                 >
-                  {preset.label}
+                  {t(`dateRange.presets.${preset.key}`)}
                 </Button>
               ))}
             </div>
@@ -521,7 +532,7 @@ export function DateRangeFilter({
             <div className="p-1">
               <Calendar
                 mode="range"
-                locale={zhCN}
+                locale={calendarLocale}
                 weekStartsOn={1}
                 numberOfMonths={numberOfMonths}
                 showOutsideDays={false}
@@ -531,7 +542,7 @@ export function DateRangeFilter({
                 onMonthChange={setDisplayMonth}
                 selected={selectedCalendarRange}
                 onSelect={handleCalendarSelect}
-                formatters={CALENDAR_FORMATTERS}
+                formatters={calendarFormatters}
               />
             </div>
           </div>
@@ -546,12 +557,13 @@ export function DateRangeFilter({
                   htmlFor={startTimeInputId}
                   className="text-xs font-normal text-muted-foreground"
                 >
-                  开始时间{startDatePart ? ` (${startDatePart})` : ''}
+                  {t('dateRange.startTimeLabel')}
+                  {startDatePart ? ` (${startDatePart})` : ''}
                 </Label>
                 <Input
                   id={startTimeInputId}
                   ref={startTimeInputRef}
-                  aria-label="开始时间"
+                  aria-label={t('dateRange.startTimeLabel')}
                   type="time"
                   step={1}
                   disabled={disabled || !startDatePart}
@@ -575,12 +587,13 @@ export function DateRangeFilter({
                   htmlFor={endTimeInputId}
                   className="text-xs font-normal text-muted-foreground"
                 >
-                  结束时间{endDatePart ? ` (${endDatePart})` : ''}
+                  {t('dateRange.endTimeLabel')}
+                  {endDatePart ? ` (${endDatePart})` : ''}
                 </Label>
                 <Input
                   id={endTimeInputId}
                   ref={endTimeInputRef}
-                  aria-label="结束时间"
+                  aria-label={t('dateRange.endTimeLabel')}
                   type="time"
                   step={1}
                   disabled={disabled || !endDatePart}
@@ -610,7 +623,7 @@ export function DateRangeFilter({
                   onClick={() => clearRange({ keepOpen: true })}
                   className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
                 >
-                  清空
+                  {t('dateRange.clearButton')}
                 </Button>
               ) : null}
               <Button
@@ -620,12 +633,12 @@ export function DateRangeFilter({
                 onClick={() => handleOpenChange(false)}
                 className="h-8 px-3 text-xs"
               >
-                完成
+                {t('dateRange.doneButton')}
               </Button>
             </div>
 
             {isTimeInverted ? (
-              <p className="w-full text-xs text-destructive">结束时间不能早于开始时间</p>
+              <p className="w-full text-xs text-destructive">{t('dateRange.errors.startAfterEnd')}</p>
             ) : null}
           </div>
         </PopoverContent>
@@ -636,7 +649,7 @@ export function DateRangeFilter({
           type="button"
           variant="ghost"
           size="icon"
-          aria-label="清空时间范围"
+          aria-label={t('dateRange.clearAria')}
           onPointerDown={(event) => event.stopPropagation()}
           onMouseDown={(event) => {
             event.preventDefault();

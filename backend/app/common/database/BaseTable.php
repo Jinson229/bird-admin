@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\common\database;
 
 use app\common\exception\ValidationException;
+use app\common\i18n\Translator;
 use app\common\validation\PaginationValidator;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Query\Builder;
@@ -114,8 +115,10 @@ abstract class BaseTable
         }
 
         if ($filtered === []) {
-            throw new ValidationException('No writable fields provided.', [
-                '_data' => ['No writable fields provided.'],
+            $message = Translator::trans('data.no_writable_fields', [], Translator::DOMAIN_VALIDATION);
+
+            throw new ValidationException($message, [
+                '_data' => [$message],
             ]);
         }
 
@@ -220,18 +223,24 @@ abstract class BaseTable
     ): Builder {
         $normalizedDirection = strtolower(trim($direction));
         if ($normalizedDirection !== 'asc' && $normalizedDirection !== 'desc') {
-            throw new ValidationException('Invalid sort direction.', [
-                'sort_dir' => ['The sort_dir field must be asc or desc.'],
-            ]);
+            throw new ValidationException(
+                Translator::trans('sort.invalid_direction', [], Translator::DOMAIN_VALIDATION),
+                [
+                    'sort_dir' => [Translator::trans('sort.direction_in', [], Translator::DOMAIN_VALIDATION)],
+                ]
+            );
         }
 
         $primaryColumn = static::PK;
         if ($sortBy !== null && trim($sortBy) !== '') {
             $candidate = trim($sortBy);
             if (!in_array($candidate, static::SORTABLE_COLUMNS, true)) {
-                throw new ValidationException('Invalid sort field.', [
-                    'sort_by' => ['The selected sort_by field is not sortable.'],
-                ]);
+                throw new ValidationException(
+                    Translator::trans('sort.invalid_field', [], Translator::DOMAIN_VALIDATION),
+                    [
+                        'sort_by' => [Translator::trans('sort.field_not_sortable', [], Translator::DOMAIN_VALIDATION)],
+                    ]
+                );
             }
             $primaryColumn = $candidate;
         }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\module\system\validator;
 
 use app\common\exception\ValidationException;
+use app\common\i18n\Translator;
 use app\common\validation\BaseValidator;
 
 /**
@@ -51,9 +52,11 @@ final class ProfileValidator extends BaseValidator
         $extraErrors = [];
         foreach (['email', 'phone'] as $nullableField) {
             if (array_key_exists($nullableField, $prepared) && $prepared[$nullableField] === '') {
-                $extraErrors[$nullableField][] = sprintf(
-                    'The %s field must be null instead of an empty string.',
-                    $nullableField
+                $fieldLabel = Translator::trans('attributes.' . $nullableField, [], 'system_validation');
+                $extraErrors[$nullableField][] = Translator::trans(
+                    'custom_rules.nullable_field_no_empty_string',
+                    ['field' => $fieldLabel],
+                    'system_validation'
                 );
             }
         }

@@ -9,6 +9,7 @@ use app\common\auth\DataScopeGuard;
 use app\common\exception\AuthException;
 use app\common\exception\ForbiddenException;
 use app\common\exception\ServiceUnavailableException;
+use app\common\i18n\Translator;
 use app\module\system\enum\DataScopeType;
 use app\module\system\enum\UserStatus;
 use app\module\system\table\DeptTable;
@@ -53,12 +54,12 @@ final class RbacResolver
             $version = RbacMetaTable::currentVersion();
             $row = UserTable::find($userId, [...UserTable::DEFAULT_COLUMNS, UserTable::SESSION_VERSION]);
             if ($row === null) {
-                throw new AuthException('Account does not exist');
+                throw new AuthException(Translator::trans('auth.account_not_found', [], 'system'));
             }
             $state = self::userAuthorizationState($row);
             if ($state['status'] !== UserStatus::ENABLED->value
                 || ($expectedSessionVersion !== null && $state['session_version'] !== $expectedSessionVersion)) {
-                throw new AuthException('Session has been revoked');
+                throw new AuthException(Translator::trans('auth.session_revoked', [], 'system'));
             }
             $cached = $store?->getUserContext($userId);
             $cacheMatches = $cached !== null && ($cached['rbac_version'] ?? 0) === $version
@@ -85,7 +86,7 @@ final class RbacResolver
             return $result;
         }
 
-        throw new ServiceUnavailableException('Authorization changed concurrently; retry the request');
+        throw new ServiceUnavailableException(Translator::trans('auth.authorization_changed_concurrently', [], 'system'));
     }
 
     /**
@@ -317,9 +318,10 @@ final class RbacResolver
 
         foreach ($rolePermissionCodes as $perm) {
             if (!$actor->hasPermission($perm)) {
-                throw new ForbiddenException(sprintf(
-                    'Privilege escalation denied: you do not hold permission "%s".',
-                    $perm
+                throw new ForbiddenException(Translator::trans(
+                    'rbac.missing_permission_grant',
+                    ['permission' => $perm],
+                    'system'
                 ));
             }
         }
@@ -329,14 +331,14 @@ final class RbacResolver
         }
 
         if ($roleDataScope === DataScopeType::ALL->value) {
-            throw new ForbiddenException('Privilege escalation denied: cannot grant ALL data scope without holding ALL scope.');
+            throw new ForbiddenException(Translator::trans('rbac.cannot_grant_all_scope', [], 'system'));
         }
 
         $actorDeptIds = DataScopeGuard::allowedDeptIds($actor);
         if ($roleDataScope === DataScopeType::CUSTOM->value) {
             foreach ($roleDeptIds as $deptId) {
                 if (!in_array($deptId, $actorDeptIds, true)) {
-                    throw new ForbiddenException('Privilege escalation denied: custom department scope exceeds your authorized departments.');
+                    throw new ForbiddenException(Translator::trans('rbac.custom_dept_exceeds_scope', [], 'system'));
                 }
             }
 
@@ -351,10 +353,10 @@ final class RbacResolver
 
         if ($roleDataScope === DataScopeType::DEPT_ONLY->value) {
             if ($actorDeptIds === []) {
-                throw new ForbiddenException('Privilege escalation denied: cannot grant department-level data scope with SELF-only scope.');
+                throw new ForbiddenException(Translator::trans('rbac.cannot_grant_dept_scope_from_self', [], 'system'));
             }
             if ($targetUserDeptId !== null && !in_array($targetUserDeptId, $actorDeptIds, true)) {
-                throw new ForbiddenException('Privilege escalation denied: target user department exceeds your authorized departments.');
+                throw new ForbiddenException(Translator::trans('rbac.target_user_dept_exceeds_scope', [], 'system'));
             }
 
             return;
@@ -362,14 +364,14 @@ final class RbacResolver
 
         if ($roleDataScope === DataScopeType::DEPT_AND_CHILD->value) {
             if ($actorDeptIds === []) {
-                throw new ForbiddenException('Privilege escalation denied: cannot grant department-level data scope with SELF-only scope.');
+                throw new ForbiddenException(Translator::trans('rbac.cannot_grant_dept_scope_from_self', [], 'system'));
             }
 
             // 目标用户已知部门时，展开其完整子树校验全部落入操作者授权部门集
             if ($targetUserDeptId !== null) {
                 foreach (self::grantDescendantIds($targetUserDeptId, $lockedDepartments) as $descId) {
                     if (!in_array($descId, $actorDeptIds, true)) {
-                        throw new ForbiddenException('Privilege escalation denied: DEPT_AND_CHILD scope on target user exceeds your authorized sub-departments.');
+                        throw new ForbiddenException(Translator::trans('rbac.dept_and_child_user_exceeds_scope', [], 'system'));
                     }
                 }
 
@@ -380,7 +382,7 @@ final class RbacResolver
             foreach ($actorDeptIds as $actorDeptId) {
                 foreach (self::grantDescendantIds($actorDeptId, $lockedDepartments) as $descId) {
                     if (!in_array($descId, $actorDeptIds, true)) {
-                        throw new ForbiddenException('Privilege escalation denied: cannot grant DEPT_AND_CHILD scope without covering all sub-departments.');
+                        throw new ForbiddenException(Translator::trans('rbac.dept_and_child_incomplete_subtrees', [], 'system'));
                     }
                 }
             }

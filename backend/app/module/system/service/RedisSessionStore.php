@@ -9,6 +9,7 @@ use app\common\exception\ServiceUnavailableException;
 use app\common\exception\ValidationException;
 use app\common\http\JsonSerializer;
 use app\common\http\RequestId;
+use app\common\i18n\Translator;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Redis\Connections\Connection;
@@ -361,8 +362,10 @@ final class RedisSessionStore
         ?string $currentTokenHash = null,
     ): ?string {
         if ($currentTokenHash !== null && hash_equals(self::deriveSessionId($currentTokenHash), $sessionId)) {
-            throw new ValidationException('Cannot revoke the current active session; use logout instead.', [
-                'session_id' => ['Cannot revoke the current active session; use logout instead.'],
+            $message = Translator::trans('auth.cannot_revoke_current_session', [], 'system');
+
+            throw new ValidationException($message, [
+                'session_id' => [$message],
             ]);
         }
 
@@ -667,6 +670,6 @@ final class RedisSessionStore
             // 避免次级日志异常掩盖核心 503 响应
         }
 
-        throw new ServiceUnavailableException('Session store is temporarily unavailable', 50300, $exception);
+        throw new ServiceUnavailableException(Translator::trans('auth.session_store_unavailable', [], 'system'), 50300, $exception);
     }
 }

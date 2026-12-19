@@ -300,7 +300,7 @@ test('MenuService enforces full-tree invariants on update and truncates disabled
             ->and($superNav[0]['children'])->toHaveCount(1)
             ->and($superNav[0]['children'][0]['code'])->toBe('system.users')
             ->and(array_keys($superNav[0]['children'][0]))->toBe([
-                'id', 'code', 'type', 'title', 'icon', 'route_path', 'permission_code', 'sort', 'children',
+                'id', 'code', 'type', 'title', 'is_custom_title', 'icon', 'route_path', 'permission_code', 'sort', 'children',
             ]);
 
         // 无权普通用户：system 目录因唯一子菜单无权被裁剪为空壳，仅剩无结果 []

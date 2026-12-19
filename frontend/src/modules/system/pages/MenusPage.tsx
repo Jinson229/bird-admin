@@ -9,6 +9,7 @@ import {
   WandSparkles,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
 import { ClearableInput } from '@/common/components/ClearableInput';
@@ -19,6 +20,7 @@ import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateView
 import { notify } from '@/common/feedback/notify';
 import { useManualRefetch } from '@/common/hooks/use-manual-refetch';
 import { ApiError } from '@/common/http/errors';
+import { useLocale } from '@/common/i18n/I18nProvider';
 import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsProvider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -57,19 +59,6 @@ import type { MenuListQuery, MenuTreeNode } from '../types';
 type StatusFilterValue = 'all' | '1' | '0';
 type TypeFilterValue = 'all' | '1' | '2' | '3';
 
-const STATUS_FILTER_ITEMS: Record<StatusFilterValue, string> = {
-  all: '全部状态',
-  '1': '启用',
-  '0': '禁用',
-};
-
-const TYPE_FILTER_ITEMS: Record<TypeFilterValue, string> = {
-  all: '全部类型',
-  '1': '目录',
-  '2': '页面菜单',
-  '3': '按钮',
-};
-
 interface FlattenedMenuRow {
   node: MenuTreeNode;
   depth: number;
@@ -104,16 +93,6 @@ function flattenVisibleMenuRows(
   return rows;
 }
 
-function getTypeLabel(type: number): string {
-  if (type === 1) {
-    return '目录';
-  }
-  if (type === 2) {
-    return '页面菜单';
-  }
-  return '按钮';
-}
-
 interface MenusPagePersistedState {
   readonly titleInput: string;
   readonly statusInput: StatusFilterValue;
@@ -139,8 +118,39 @@ function createInitialMenusPageState(): MenusPagePersistedState {
  * - 写操作成功后自动刷新菜单树并调用 refreshUser() 同步侧边栏，刷新失败时保留已保存态并弹非阻塞告警。
  */
 export function MenusPage() {
+  const { t } = useTranslation(['system', 'common']);
+  const { locale } = useLocale();
   const { user, hasPermission, refreshUser } = useAuth();
   const queryClient = useQueryClient();
+
+  const statusFilterItems = useMemo<Record<StatusFilterValue, string>>(
+    () => ({
+      all: t('system:menus.filters.allStatus'),
+      '1': t('system:menus.filters.enabled'),
+      '0': t('system:menus.filters.disabled'),
+    }),
+    [t]
+  );
+
+  const typeFilterItems = useMemo<Record<TypeFilterValue, string>>(
+    () => ({
+      all: t('system:menus.types.all'),
+      '1': t('system:menus.types.1'),
+      '2': t('system:menus.types.2'),
+      '3': t('system:menus.types.3'),
+    }),
+    [t]
+  );
+
+  const getLocalizedTypeLabel = (type: number): string => {
+    if (type === 1) {
+      return t('system:menus.types.1');
+    }
+    if (type === 2) {
+      return t('system:menus.types.2');
+    }
+    return t('system:menus.types.3');
+  };
 
   const [pageState, setPageState] = useTabPageState('/system/menus', createInitialMenusPageState);
   const { titleInput, statusInput, typeInput, appliedQuery } = pageState;
@@ -166,7 +176,8 @@ export function MenusPage() {
   const [defaultParent, setDefaultParent] = useState<MenuTreeNode | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<MenuTreeNode | null>(null);
 
-  const menusQueryKey = ['system', 'menus', appliedQuery] as const;
+  // 菜单树响应随语言返回不同 display_title，将 locale 纳入 queryKey 隔离在途旧语言请求，写操作仍用 ['system', 'menus'] 前缀失效
+  const menusQueryKey = ['system', 'menus', 'tree', locale, appliedQuery] as const;
 
   const menusQuery = useQuery({
     queryKey: menusQueryKey,
@@ -176,14 +187,14 @@ export function MenusPage() {
   const handleManualRefresh = useManualRefetch(menusQuery.refetch, {
     queryKey: menusQueryKey,
     id: 'refresh-menus',
-    successMessage: '菜单树已刷新',
-    errorMessage: '刷新菜单树失败',
+    successMessage: t('common:actions.refresh'),
+    errorMessage: t('system:menus.table.loadErrorTitle'),
   });
 
   useRestoreTabScroll('/system/menus', !menusQuery.isPending);
 
   const fullTreeQuery = useQuery({
-    queryKey: ['system', 'menus', 'full-tree'],
+    queryKey: ['system', 'menus', 'full-tree', locale],
     queryFn: ({ signal }) => listSystemMenus({}, signal),
   });
 
@@ -217,8 +228,9 @@ export function MenusPage() {
 
   const syncNavigationAfterMenuMutation = () => {
     void queryClient.invalidateQueries({ queryKey: ['system', 'menus'] });
+    void queryClient.invalidateQueries({ queryKey: ['system', 'roles', 'grant-options'] });
     void refreshUser().catch(() => {
-      notify.warning('菜单已保存，但刷新侧边栏导航失败，请手动刷新页面。');
+      notify.warning(t('system:menus.toasts.refreshNavFailed'));
     });
   };
 
@@ -270,7 +282,9 @@ export function MenusPage() {
 
   const requestId = menusQuery.error instanceof ApiError ? menusQuery.error.requestId : null;
   const errorMessage =
-    menusQuery.error instanceof Error ? menusQuery.error.message : '加载菜单树失败，请稍后重试。';
+    menusQuery.error instanceof Error
+      ? menusQuery.error.message
+      : t('system:menus.table.loadErrorTitle');
 
   return (
     <div className="space-y-4">
@@ -278,20 +292,20 @@ export function MenusPage() {
         toolbar={
           <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
             <ClearableInput
-              aria-label="按菜单标题筛选"
-              placeholder="菜单标题"
-              clearLabel="清除菜单标题筛选"
+              aria-label={t('system:menus.filters.titleAria')}
+              placeholder={t('system:menus.filters.titlePlaceholder')}
+              clearLabel={t('system:menus.filters.clearTitle')}
               wrapperClassName="w-44"
               value={titleInput}
               onChange={(e) => setTitleInput(e.target.value)}
             />
             <ClearableSelect
               hasValue={typeInput !== 'all'}
-              clearLabel="清除类型筛选"
+              clearLabel={t('system:menus.filters.clearType')}
               onClear={() => setTypeInput('all')}
             >
               <Select
-                items={TYPE_FILTER_ITEMS}
+                items={typeFilterItems}
                 value={typeInput}
                 onValueChange={(val) => {
                   if (val === 'all' || val === '1' || val === '2' || val === '3') {
@@ -299,24 +313,24 @@ export function MenusPage() {
                   }
                 }}
               >
-                <SelectTrigger aria-label="按类型筛选" className="w-32">
+                <SelectTrigger aria-label={t('system:menus.filters.typeAria')} className="w-32">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">全部类型</SelectItem>
-                  <SelectItem value="1">目录</SelectItem>
-                  <SelectItem value="2">页面菜单</SelectItem>
-                  <SelectItem value="3">按钮</SelectItem>
+                  <SelectItem value="all">{t('system:menus.types.all')}</SelectItem>
+                  <SelectItem value="1">{t('system:menus.types.1')}</SelectItem>
+                  <SelectItem value="2">{t('system:menus.types.2')}</SelectItem>
+                  <SelectItem value="3">{t('system:menus.types.3')}</SelectItem>
                 </SelectContent>
               </Select>
             </ClearableSelect>
             <ClearableSelect
               hasValue={statusInput !== 'all'}
-              clearLabel="清除状态筛选"
+              clearLabel={t('system:menus.filters.clearStatus')}
               onClear={() => setStatusInput('all')}
             >
               <Select
-                items={STATUS_FILTER_ITEMS}
+                items={statusFilterItems}
                 value={statusInput}
                 onValueChange={(val) => {
                   if (val === 'all' || val === '1' || val === '0') {
@@ -324,23 +338,23 @@ export function MenusPage() {
                   }
                 }}
               >
-                <SelectTrigger aria-label="按状态筛选" className="w-28">
+                <SelectTrigger aria-label={t('system:menus.filters.statusAria')} className="w-28">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">全部状态</SelectItem>
-                  <SelectItem value="1">启用</SelectItem>
-                  <SelectItem value="0">禁用</SelectItem>
+                  <SelectItem value="all">{t('system:menus.filters.allStatus')}</SelectItem>
+                  <SelectItem value="1">{t('system:menus.filters.enabled')}</SelectItem>
+                  <SelectItem value="0">{t('system:menus.filters.disabled')}</SelectItem>
                 </SelectContent>
               </Select>
             </ClearableSelect>
 
             <Button type="submit" variant="secondary">
               <Search aria-hidden="true" />
-              查询
+              {t('common:actions.search')}
             </Button>
             <Button type="button" variant="outline" onClick={handleReset}>
-              重置
+              {t('common:actions.reset')}
             </Button>
             <Button
               type="button"
@@ -348,7 +362,7 @@ export function MenusPage() {
               size="sm"
               onClick={() => setCollapsedIds(new Set())}
             >
-              全部展开
+              {t('common:actions.expandAll')}
             </Button>
             <Button
               type="button"
@@ -356,7 +370,7 @@ export function MenusPage() {
               size="sm"
               onClick={() => setCollapsedIds(new Set(collectExpandableMenuIds(menuNodes)))}
             >
-              全部收起
+              {t('common:actions.collapseAll')}
             </Button>
 
             <div className="ml-auto flex items-center gap-2">
@@ -364,7 +378,7 @@ export function MenusPage() {
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label="刷新菜单树"
+                aria-label={t('common:actions.refresh')}
                 onClick={() => void handleManualRefresh()}
                 disabled={menusQuery.isFetching}
               >
@@ -373,28 +387,32 @@ export function MenusPage() {
                   aria-hidden="true"
                 />
               </Button>
-              {user?.isSuperAdmin ? <PermissionGuard code="system:menu:sync">
-                <Button type="button" variant="outline" onClick={() => setSyncDialogOpen(true)}>
-                  <WandSparkles aria-hidden="true" />
-                  一键同步菜单
-                </Button>
-              </PermissionGuard> : null}
-              {canCreate ? <PermissionGuard code="system:menu:create">
-                <Button type="button" onClick={openCreateRoot}>
-                  <Plus aria-hidden="true" />
-                  新建菜单
-                </Button>
-              </PermissionGuard> : null}
+              {user?.isSuperAdmin ? (
+                <PermissionGuard code="system:menu:sync">
+                  <Button type="button" variant="outline" onClick={() => setSyncDialogOpen(true)}>
+                    <WandSparkles aria-hidden="true" />
+                    {t('system:menus.actions.sync')}
+                  </Button>
+                </PermissionGuard>
+              ) : null}
+              {canCreate ? (
+                <PermissionGuard code="system:menu:create">
+                  <Button type="button" onClick={openCreateRoot}>
+                    <Plus aria-hidden="true" />
+                    {t('system:menus.actions.create')}
+                  </Button>
+                </PermissionGuard>
+              ) : null}
             </div>
           </form>
         }
         isPending={menusQuery.isPending}
         isError={menusQuery.isError}
         isEmpty={visibleRows.length === 0}
-        loadingView={<LoadingView label="正在加载菜单树..." />}
+        loadingView={<LoadingView label={t('common:states.loading')} />}
         errorView={
           <ErrorView
-            title="加载菜单树失败"
+            title={t('system:menus.table.loadErrorTitle')}
             message={errorMessage}
             requestId={requestId}
             onRetry={() => void menusQuery.refetch()}
@@ -402,142 +420,153 @@ export function MenusPage() {
         }
         emptyView={
           <EmptyView
-            title="暂无匹配的菜单节点"
-            description="请调整筛选条件，或点击「一键同步菜单」生成默认菜单。"
+            title={t('system:menus.table.emptyTitle')}
+            description={t('system:menus.table.emptyDescription')}
           />
         }
       >
         <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>标题</TableHead>
-                    <TableHead className="w-24">类型</TableHead>
-                    <TableHead>标识 (code)</TableHead>
-                    <TableHead>路由路径</TableHead>
-                    <TableHead>权限码</TableHead>
-                    <TableHead className="w-20">排序</TableHead>
-                    <TableHead className="w-20">显隐</TableHead>
-                    <TableHead className="w-20">状态</TableHead>
-                    {hasAnyRowAction ? <TableHead className="w-20 text-right">操作</TableHead> : null}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {visibleRows.map(({ node, depth, hasChildren }) => {
-                    const id = String(node.id);
-                    const isCollapsed = collapsedIds.has(id);
-                    const canAddChild = canCreate && node.type !== 3;
-                    return (
-                      <TableRow key={id}>
-                        <TableCell className="font-medium">
-                          <div
-                            className="flex items-center gap-1.5"
-                            style={{ paddingLeft: `${String(depth * 20)}px` }}
-                          >
-                            {hasChildren ? (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-xs"
-                                aria-label={isCollapsed ? `展开 ${node.title}` : `收起 ${node.title}`}
-                                onClick={() => toggleCollapse(id)}
-                              >
-                                {isCollapsed ? (
-                                  <ChevronRight className="size-3.5" aria-hidden="true" />
-                                ) : (
-                                  <ChevronDown className="size-3.5" aria-hidden="true" />
-                                )}
-                              </Button>
-                            ) : (
-                              <span className="inline-block w-6 shrink-0" aria-hidden="true" />
-                            )}
-                            {node.type !== 3 && node.icon ? (
-                              <MenuIcon name={node.icon} className="size-4 text-muted-foreground" />
-                            ) : null}
-                            <span>{node.title}</span>
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <Badge
-                            variant={
-                              node.type === 1
-                                ? 'outline'
-                                : node.type === 2
-                                  ? 'default'
-                                  : 'secondary'
-                            }
-                          >
-                            {getTypeLabel(node.type)}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground">
-                          {node.code}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground">
-                          {node.route_path ?? '—'}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs text-muted-foreground">
-                          {node.permission_code ?? '—'}
-                        </TableCell>
-                        <TableCell>{node.sort}</TableCell>
-                        <TableCell>
-                          {node.type === 3 ? (
-                            <span className="text-xs text-muted-foreground">—</span>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('system:menus.table.title')}</TableHead>
+              <TableHead className="w-24">{t('system:menus.table.type')}</TableHead>
+              <TableHead>{t('system:menus.table.code')}</TableHead>
+              <TableHead>{t('system:menus.table.routePath')}</TableHead>
+              <TableHead>{t('system:menus.table.permissionCode')}</TableHead>
+              <TableHead className="w-20">{t('system:menus.table.sort')}</TableHead>
+              <TableHead className="w-20">{t('system:menus.table.visible')}</TableHead>
+              <TableHead className="w-20">{t('system:menus.table.status')}</TableHead>
+              {hasAnyRowAction ? (
+                <TableHead className="w-20 text-right">{t('system:menus.table.actions')}</TableHead>
+              ) : null}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {visibleRows.map(({ node, depth, hasChildren }) => {
+              const id = String(node.id);
+              const isCollapsed = collapsedIds.has(id);
+              const canAddChild = canCreate && node.type !== 3;
+              const displayTitle = node.display_title ?? node.title;
+              return (
+                <TableRow key={id}>
+                  <TableCell className="font-medium">
+                    <div
+                      className="flex items-center gap-1.5"
+                      style={{ paddingLeft: `${String(depth * 20)}px` }}
+                    >
+                      {hasChildren ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label={
+                            isCollapsed
+                              ? t('system:menus.actions.expandRow', { title: displayTitle })
+                              : t('system:menus.actions.collapseRow', { title: displayTitle })
+                          }
+                          onClick={() => toggleCollapse(id)}
+                        >
+                          {isCollapsed ? (
+                            <ChevronRight className="size-3.5" aria-hidden="true" />
                           ) : (
-                            <Badge variant={node.visible ? 'outline' : 'secondary'}>
-                              {node.visible ? '显示' : '隐藏'}
-                            </Badge>
+                            <ChevronDown className="size-3.5" aria-hidden="true" />
                           )}
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant={node.status === 1 ? 'default' : 'destructive'}>
-                            {node.status === 1 ? '启用' : '禁用'}
-                          </Badge>
-                        </TableCell>
-                        {hasAnyRowAction ? (
-                          <TableCell className="text-right">
-                            <DropdownMenu>
-                              <DropdownMenuTrigger
-                                render={
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    aria-label={`操作 ${node.title}`}
-                                  />
-                                }
+                        </Button>
+                      ) : (
+                        <span className="inline-block w-6 shrink-0" aria-hidden="true" />
+                      )}
+                      {node.type !== 3 && node.icon ? (
+                        <MenuIcon name={node.icon} className="size-4 text-muted-foreground" />
+                      ) : null}
+                      <span>{displayTitle}</span>
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <Badge
+                      variant={
+                        node.type === 1 ? 'outline' : node.type === 2 ? 'default' : 'secondary'
+                      }
+                    >
+                      {getLocalizedTypeLabel(node.type)}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="font-mono text-xs text-muted-foreground">
+                    {node.code}
+                  </TableCell>
+                  <TableCell className="font-mono text-xs text-muted-foreground">
+                    {node.route_path ?? '—'}
+                  </TableCell>
+                  <TableCell className="font-mono text-xs text-muted-foreground">
+                    {node.permission_code ?? '—'}
+                  </TableCell>
+                  <TableCell>{node.sort}</TableCell>
+                  <TableCell>
+                    {node.type === 3 ? (
+                      <span className="text-xs text-muted-foreground">—</span>
+                    ) : (
+                      <Badge variant={node.visible ? 'outline' : 'secondary'}>
+                        {node.visible
+                          ? t('system:menus.table.visibleShown')
+                          : t('system:menus.table.visibleHidden')}
+                      </Badge>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant={node.status === 1 ? 'default' : 'destructive'}>
+                      {node.status === 1
+                        ? t('common:status.enabled')
+                        : t('common:status.disabled')}
+                    </Badge>
+                  </TableCell>
+                  {hasAnyRowAction ? (
+                    <TableCell className="text-right">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={t('system:menus.actions.moreAria', {
+                                title: displayTitle,
+                              })}
+                            />
+                          }
+                        >
+                          <MoreHorizontal className="size-4" aria-hidden="true" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          {canAddChild ? (
+                            <DropdownMenuItem onClick={() => openCreateChild(node)}>
+                              {node.type === 2
+                                ? t('system:menus.actions.createButton')
+                                : t('system:menus.actions.createChild')}
+                            </DropdownMenuItem>
+                          ) : null}
+                          {canUpdate ? (
+                            <DropdownMenuItem onClick={() => openEdit(node)}>
+                              {t('system:menus.actions.edit')}
+                            </DropdownMenuItem>
+                          ) : null}
+                          {canDelete ? (
+                            <>
+                              {canAddChild || canUpdate ? <DropdownMenuSeparator /> : null}
+                              <DropdownMenuItem
+                                variant="destructive"
+                                onClick={() => setDeleteTarget(node)}
                               >
-                                <MoreHorizontal className="size-4" aria-hidden="true" />
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                {canAddChild ? (
-                                  <DropdownMenuItem onClick={() => openCreateChild(node)}>
-                                    {node.type === 2 ? '新增按钮' : '新增子节点'}
-                                  </DropdownMenuItem>
-                                ) : null}
-                                {canUpdate ? (
-                                  <DropdownMenuItem onClick={() => openEdit(node)}>
-                                    编辑
-                                  </DropdownMenuItem>
-                                ) : null}
-                                {canDelete ? (
-                                  <>
-                                    {canAddChild || canUpdate ? <DropdownMenuSeparator /> : null}
-                                    <DropdownMenuItem
-                                      variant="destructive"
-                                      onClick={() => setDeleteTarget(node)}
-                                    >
-                                      删除
-                                    </DropdownMenuItem>
-                                  </>
-                                ) : null}
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </TableCell>
-                        ) : null}
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
+                                {t('system:menus.actions.delete')}
+                              </DropdownMenuItem>
+                            </>
+                          ) : null}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </TableCell>
+                  ) : null}
+                </TableRow>
+              );
+            })}
+          </TableBody>
         </Table>
       </DataTableCard>
 
@@ -560,17 +589,22 @@ export function MenusPage() {
 
       <ConfirmActionDialog
         open={deleteTarget !== null}
-        title="确认删除菜单节点"
+        title={t('system:menus.confirm.deleteTitle')}
         mutationKey={
-          deleteTarget ? ['system', 'menus', 'delete', String(deleteTarget.id)] : ['system', 'menus', 'delete']
+          deleteTarget
+            ? ['system', 'menus', 'delete', String(deleteTarget.id)]
+            : ['system', 'menus', 'delete']
         }
         description={
           deleteTarget
-            ? `确定永久删除「${deleteTarget.title} (${deleteTarget.code})」吗？若存在子节点将被拦截；若为模块声明节点，后续执行 system:sync-menus 会自动重建（长期隐藏请改显隐或停用）。`
+            ? t('system:menus.confirm.deleteDescription', {
+                title: deleteTarget.display_title ?? deleteTarget.title,
+                code: deleteTarget.code,
+              })
             : ''
         }
-        confirmLabel="确认删除"
-        successMessage="菜单节点已删除"
+        confirmLabel={t('system:menus.confirm.deleteConfirm')}
+        successMessage={t('system:menus.toasts.deleted')}
         destructive
         onOpenChange={(nextOpen) => {
           if (!nextOpen) {

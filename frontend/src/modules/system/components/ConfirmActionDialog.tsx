@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuthOptional } from '@/common/auth/AuthProvider';
 import { notify } from '@/common/feedback/notify';
 import { ApiError } from '@/common/http/errors';
@@ -49,6 +50,7 @@ export function ConfirmActionDialog({
   onOpenChange,
   onConfirm,
 }: ConfirmActionDialogProps) {
+  const { t } = useTranslation(['system', 'common']);
   const auth = useAuthOptional();
   const queryClient = useQueryClient();
   const [actionError, setActionError] = useState<string | null>(null);
@@ -102,10 +104,10 @@ export function ConfirmActionDialog({
         return;
       }
       if (err instanceof ApiError) {
-        setActionError(err.message || '操作失败，请重试。');
+        setActionError(err.message || t('common:states.errorMessage'));
         return;
       }
-      setActionError('网络异常，请稍后重试。');
+      setActionError(t('system:login.networkError'));
     }
   };
 
@@ -125,7 +127,7 @@ export function ConfirmActionDialog({
         ) : null}
 
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={isPending}>取消</AlertDialogCancel>
+          <AlertDialogCancel disabled={isPending}>{t('system:confirm.cancel')}</AlertDialogCancel>
           <AlertDialogAction
             type="button"
             variant={destructive ? 'destructive' : 'default'}
@@ -135,7 +137,7 @@ export function ConfirmActionDialog({
             {isPending ? (
               <>
                 <Spinner aria-hidden="true" />
-                处理中...
+                {t('system:confirm.processing')}
               </>
             ) : (
               confirmLabel

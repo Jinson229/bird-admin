@@ -3,11 +3,13 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { ClearableInput } from '@/common/components/ClearableInput';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { ClearableTextarea } from '@/common/components/ClearableTextarea';
 import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
+import { useRevalidateErrorsOnLocaleChange } from '@/common/forms/useRevalidateErrorsOnLocaleChange';
 import { ApiError } from '@/common/http/errors';
 import { useSubmitLock } from '@/common/navigation/TabsProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -33,10 +35,10 @@ import {
 import { Spinner } from '@/components/ui/spinner';
 import { createSystemUser, updateSystemUser } from '../api/users';
 import {
-  createUserFormSchema,
+  createCreateUserFormSchema,
+  createUpdateUserFormSchema,
   emptyStringToNull,
   flattenDeptTreeOptions,
-  updateUserFormSchema,
   type CreateUserFormValues,
   type CreateUserPayload,
   type DeptOptionNode,
@@ -50,11 +52,6 @@ const CREATE_USER_MUTATION_KEY = ['system', 'users', 'create'] as const;
 const UPDATE_USER_MUTATION_KEY = ['system', 'users', 'update'] as const;
 
 const NO_DEPT_VALUE = 'none';
-
-const USER_STATUS_ITEMS: Record<'1' | '0', string> = {
-  '1': '启用',
-  '0': '禁用',
-};
 
 export interface UserFormDialogProps {
   open: boolean;
@@ -83,11 +80,12 @@ function RoleCheckboxList({
   disabled: boolean;
   idPrefix: string;
 }) {
+  const { t } = useTranslation('system');
   const selectedSet = new Set(selectedIds);
   if (options.length === 0) {
     return (
       <div className="rounded-md border border-dashed p-2.5 text-xs text-muted-foreground">
-        暂无可选角色
+        {t('users.form.rolesPlaceholder')}
       </div>
     );
   }
@@ -95,7 +93,7 @@ function RoleCheckboxList({
   return (
     <div
       role="group"
-      aria-label="分配角色"
+      aria-label={t('users.form.rolesLabel')}
       className="grid max-h-36 grid-cols-1 gap-2 overflow-y-auto rounded-md border p-2.5 sm:grid-cols-2"
     >
       {options.map((opt) => {
@@ -142,16 +140,26 @@ function CreateUserForm({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { t } = useTranslation(['system', 'common']);
   const [formError, setFormError] = useState<string | null>(null);
+  const schema = useMemo(() => createCreateUserFormSchema((key) => t(`system:${key}`)), [t]);
+
+  const statusItems = useMemo<Record<'1' | '0', string>>(
+    () => ({
+      '1': t('common:status.enabled'),
+      '0': t('common:status.disabled'),
+    }),
+    [t]
+  );
 
   const flatDepts = useMemo(() => flattenDeptTreeOptions(deptOptions), [deptOptions]);
   const deptItemsMap = useMemo(() => {
-    const map: Record<string, string> = { [NO_DEPT_VALUE]: '无所属部门' };
+    const map: Record<string, string> = { [NO_DEPT_VALUE]: t('system:users.form.noDept') };
     for (const opt of flatDepts) {
       map[opt.id] = opt.label;
     }
     return map;
-  }, [flatDepts]);
+  }, [flatDepts, t]);
 
   const roleCheckboxOptions = useMemo<RoleCheckboxOption[]>(
     () => roleOptions.map((r) => ({ id: String(r.id), label: `${r.name} (${r.code})` })),
@@ -163,9 +171,10 @@ function CreateUserForm({
     control,
     handleSubmit,
     setError,
+    trigger,
     formState: { errors },
   } = useForm<CreateUserFormValues>({
-    resolver: zodResolver(createUserFormSchema),
+    resolver: zodResolver(schema),
     defaultValues: {
       username: '',
       password: '',
@@ -177,6 +186,12 @@ function CreateUserForm({
       remark: '',
       status: '1',
     },
+  });
+
+  useRevalidateErrorsOnLocaleChange({
+    errors,
+    trigger,
+    disabled: isPending,
   });
 
   const onSubmit = handleSubmit(async (values) => {
@@ -199,7 +214,7 @@ function CreateUserForm({
       if (!created) {
         return;
       }
-      notify.success('管理员创建成功');
+      notify.success(t('system:users.toasts.created'));
       onSaved();
       onClose();
     } catch (err: unknown) {
@@ -207,10 +222,10 @@ function CreateUserForm({
         return;
       }
       if (err instanceof ApiError) {
-        setFormError(err.message || '创建管理员失败');
+        setFormError(err.message || t('system:users.form.saveFailed'));
         return;
       }
-      setFormError('网络异常，请稍后重试。');
+      setFormError(t('system:users.form.networkError'));
     }
   });
 
@@ -225,10 +240,10 @@ function CreateUserForm({
         ) : null}
 
         <Field data-invalid={Boolean(errors.username) || undefined}>
-          <FieldLabel htmlFor="user-create-username">用户名</FieldLabel>
+          <FieldLabel htmlFor="user-create-username">{t('system:users.form.usernameLabel')}</FieldLabel>
           <ClearableInput
             id="user-create-username"
-            clearLabel="清除用户名"
+            clearLabel={t('system:users.form.clearUsername')}
             aria-invalid={Boolean(errors.username)}
             disabled={isPending}
             {...register('username')}
@@ -237,11 +252,11 @@ function CreateUserForm({
         </Field>
 
         <Field data-invalid={Boolean(errors.password) || undefined}>
-          <FieldLabel htmlFor="user-create-password">初始密码</FieldLabel>
+          <FieldLabel htmlFor="user-create-password">{t('system:users.form.passwordLabel')}</FieldLabel>
           <ClearableInput
             id="user-create-password"
             type="password"
-            clearLabel="清除初始密码"
+            clearLabel={t('system:users.form.clearPassword')}
             aria-invalid={Boolean(errors.password)}
             disabled={isPending}
             {...register('password')}
@@ -250,10 +265,10 @@ function CreateUserForm({
         </Field>
 
         <Field data-invalid={Boolean(errors.nickname) || undefined}>
-          <FieldLabel htmlFor="user-create-nickname">昵称</FieldLabel>
+          <FieldLabel htmlFor="user-create-nickname">{t('system:users.form.nicknameLabel')}</FieldLabel>
           <ClearableInput
             id="user-create-nickname"
-            clearLabel="清除昵称"
+            clearLabel={t('system:users.form.clearNickname')}
             aria-invalid={Boolean(errors.nickname)}
             disabled={isPending}
             {...register('nickname')}
@@ -262,7 +277,7 @@ function CreateUserForm({
         </Field>
 
         <Field data-invalid={Boolean(errors.dept_id) || undefined}>
-          <FieldLabel htmlFor="user-create-dept">所属部门（可选）</FieldLabel>
+          <FieldLabel htmlFor="user-create-dept">{t('system:users.form.deptLabel')}</FieldLabel>
           <Controller
             control={control}
             name="dept_id"
@@ -271,7 +286,7 @@ function CreateUserForm({
                 className="w-full"
                 hasValue={field.value !== NO_DEPT_VALUE}
                 disabled={isPending}
-                clearLabel="清除所属部门"
+                clearLabel={t('system:users.form.clearDept')}
                 onClear={() => field.onChange(NO_DEPT_VALUE)}
               >
                 <Select
@@ -288,7 +303,7 @@ function CreateUserForm({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value={NO_DEPT_VALUE}>无所属部门</SelectItem>
+                    <SelectItem value={NO_DEPT_VALUE}>{t('system:users.form.noDept')}</SelectItem>
                     {flatDepts.map((opt) => (
                       <SelectItem key={opt.id} value={opt.id}>
                         {opt.label}
@@ -303,7 +318,7 @@ function CreateUserForm({
         </Field>
 
         <Field data-invalid={Boolean(errors.role_ids) || undefined}>
-          <FieldLabel>分配角色（可选）</FieldLabel>
+          <FieldLabel>{t('system:users.form.rolesLabel')}</FieldLabel>
           <Controller
             control={control}
             name="role_ids"
@@ -322,10 +337,10 @@ function CreateUserForm({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field data-invalid={Boolean(errors.email) || undefined}>
-            <FieldLabel htmlFor="user-create-email">邮箱（可选）</FieldLabel>
+            <FieldLabel htmlFor="user-create-email">{t('system:users.form.emailLabel')}</FieldLabel>
             <ClearableInput
               id="user-create-email"
-              clearLabel="清除邮箱"
+              clearLabel={t('system:users.form.clearEmail')}
               aria-invalid={Boolean(errors.email)}
               disabled={isPending}
               {...register('email')}
@@ -334,10 +349,10 @@ function CreateUserForm({
           </Field>
 
           <Field data-invalid={Boolean(errors.phone) || undefined}>
-            <FieldLabel htmlFor="user-create-phone">联系电话（可选）</FieldLabel>
+            <FieldLabel htmlFor="user-create-phone">{t('system:users.form.phoneLabel')}</FieldLabel>
             <ClearableInput
               id="user-create-phone"
-              clearLabel="清除联系电话"
+              clearLabel={t('system:users.form.clearPhone')}
               aria-invalid={Boolean(errors.phone)}
               disabled={isPending}
               {...register('phone')}
@@ -347,13 +362,13 @@ function CreateUserForm({
         </div>
 
         <Field data-invalid={Boolean(errors.status) || undefined}>
-          <FieldLabel htmlFor="user-create-status">账号状态</FieldLabel>
+          <FieldLabel htmlFor="user-create-status">{t('system:users.form.statusLabel')}</FieldLabel>
           <Controller
             control={control}
             name="status"
             render={({ field }) => (
               <Select
-                items={USER_STATUS_ITEMS}
+                items={statusItems}
                 value={field.value}
                 onValueChange={(val) => {
                   if (val === '0' || val === '1') {
@@ -366,8 +381,8 @@ function CreateUserForm({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="1">启用</SelectItem>
-                  <SelectItem value="0">禁用</SelectItem>
+                  <SelectItem value="1">{t('common:status.enabled')}</SelectItem>
+                  <SelectItem value="0">{t('common:status.disabled')}</SelectItem>
                 </SelectContent>
               </Select>
             )}
@@ -376,10 +391,10 @@ function CreateUserForm({
         </Field>
 
         <Field data-invalid={Boolean(errors.remark) || undefined}>
-          <FieldLabel htmlFor="user-create-remark">备注</FieldLabel>
+          <FieldLabel htmlFor="user-create-remark">{t('system:users.form.remarkLabel')}</FieldLabel>
           <ClearableTextarea
             id="user-create-remark"
-            clearLabel="清除备注"
+            clearLabel={t('system:users.form.clearRemark')}
             aria-invalid={Boolean(errors.remark)}
             disabled={isPending}
             {...register('remark')}
@@ -390,16 +405,16 @@ function CreateUserForm({
 
       <DialogFooter>
         <Button type="button" variant="outline" disabled={isPending} onClick={onClose}>
-          取消
+          {t('common:actions.cancel')}
         </Button>
         <Button type="submit" disabled={isPending}>
           {isPending ? (
             <>
               <Spinner aria-hidden="true" />
-              创建中...
+              {t('system:users.form.creating', { defaultValue: '创建中...' })}
             </>
           ) : (
-            '确认创建'
+            t('common:actions.create')
           )}
         </Button>
       </DialogFooter>
@@ -427,7 +442,17 @@ function UpdateUserForm({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { t } = useTranslation(['system', 'common']);
   const [formError, setFormError] = useState<string | null>(null);
+  const schema = useMemo(() => createUpdateUserFormSchema((key) => t(`system:${key}`)), [t]);
+
+  const statusItems = useMemo<Record<'1' | '0', string>>(
+    () => ({
+      '1': t('common:status.enabled'),
+      '0': t('common:status.disabled'),
+    }),
+    [t]
+  );
 
   const flatDepts = useMemo(() => flattenDeptTreeOptions(deptOptions), [deptOptions]);
   const initialDeptId = editingUser.dept_id !== null ? String(editingUser.dept_id) : NO_DEPT_VALUE;
@@ -438,10 +463,11 @@ function UpdateUserForm({
     return !flatDepts.some((opt) => opt.id === initialDeptId);
   }, [flatDepts, initialDeptId]);
 
-  const disabledOriginalLabel = `${editingUser.dept_name ?? `部门 #${initialDeptId}`} (已禁用)`;
+  const disabledSuffix = t('system:profile.overview.disabledBadge');
+  const disabledOriginalLabel = `${editingUser.dept_name ?? t('system:users.form.deptFallback', { id: initialDeptId, defaultValue: `部门 #${initialDeptId}` })} (${disabledSuffix})`;
 
   const deptItemsMap = useMemo(() => {
-    const map: Record<string, string> = { [NO_DEPT_VALUE]: '无所属部门' };
+    const map: Record<string, string> = { [NO_DEPT_VALUE]: t('system:users.form.noDept') };
     if (hasDisabledOriginalDept) {
       map[initialDeptId] = disabledOriginalLabel;
     }
@@ -449,7 +475,7 @@ function UpdateUserForm({
       map[opt.id] = opt.label;
     }
     return map;
-  }, [flatDepts, hasDisabledOriginalDept, initialDeptId, disabledOriginalLabel]);
+  }, [flatDepts, hasDisabledOriginalDept, initialDeptId, disabledOriginalLabel, t]);
 
   const initialRoleIds = useMemo(() => {
     if (Array.isArray(editingUser.role_ids)) {
@@ -471,20 +497,21 @@ function UpdateUserForm({
     for (const bound of editingUser.roles ?? []) {
       const id = String(bound.id);
       if (!enabledMap.has(id)) {
-        list.unshift({ id, label: `${bound.name} (${bound.code}) (已禁用)` });
+        list.unshift({ id, label: `${bound.name} (${bound.code}) (${disabledSuffix})` });
       }
     }
     return list;
-  }, [roleOptions, editingUser.roles]);
+  }, [roleOptions, editingUser.roles, disabledSuffix]);
 
   const {
     register,
     control,
     handleSubmit,
     setError,
+    trigger,
     formState: { errors },
   } = useForm<UpdateUserFormValues>({
-    resolver: zodResolver(updateUserFormSchema),
+    resolver: zodResolver(schema),
     defaultValues: {
       nickname: editingUser.nickname,
       dept_id: initialDeptId,
@@ -494,6 +521,12 @@ function UpdateUserForm({
       remark: editingUser.remark ?? '',
       status: editingUser.status === 1 ? '1' : '0',
     },
+  });
+
+  useRevalidateErrorsOnLocaleChange({
+    errors,
+    trigger,
+    disabled: isPending,
   });
 
   const onSubmit = handleSubmit(async (values) => {
@@ -517,7 +550,7 @@ function UpdateUserForm({
       if (!updated) {
         return;
       }
-      notify.success('管理员信息已更新');
+      notify.success(t('system:users.toasts.updated'));
       onSaved();
       onClose();
     } catch (err: unknown) {
@@ -525,10 +558,10 @@ function UpdateUserForm({
         return;
       }
       if (err instanceof ApiError) {
-        setFormError(err.message || '保存失败');
+        setFormError(err.message || t('system:users.form.saveFailed'));
         return;
       }
-      setFormError('网络异常，请稍后重试。');
+      setFormError(t('system:users.form.networkError'));
     }
   });
 
@@ -543,15 +576,15 @@ function UpdateUserForm({
         ) : null}
 
         <Field>
-          <FieldLabel htmlFor="user-edit-username">用户名</FieldLabel>
+          <FieldLabel htmlFor="user-edit-username">{t('system:users.form.usernameLabel')}</FieldLabel>
           <Input id="user-edit-username" value={editingUser.username} disabled readOnly />
         </Field>
 
         <Field data-invalid={Boolean(errors.nickname) || undefined}>
-          <FieldLabel htmlFor="user-edit-nickname">昵称</FieldLabel>
+          <FieldLabel htmlFor="user-edit-nickname">{t('system:users.form.nicknameLabel')}</FieldLabel>
           <ClearableInput
             id="user-edit-nickname"
-            clearLabel="清除昵称"
+            clearLabel={t('system:users.form.clearNickname')}
             aria-invalid={Boolean(errors.nickname)}
             disabled={isPending}
             {...register('nickname')}
@@ -560,7 +593,7 @@ function UpdateUserForm({
         </Field>
 
         <Field data-invalid={Boolean(errors.dept_id) || undefined}>
-          <FieldLabel htmlFor="user-edit-dept">所属部门（可选）</FieldLabel>
+          <FieldLabel htmlFor="user-edit-dept">{t('system:users.form.deptLabel')}</FieldLabel>
           <Controller
             control={control}
             name="dept_id"
@@ -569,7 +602,7 @@ function UpdateUserForm({
                 className="w-full"
                 hasValue={field.value !== NO_DEPT_VALUE}
                 disabled={isPending}
-                clearLabel="清除所属部门"
+                clearLabel={t('system:users.form.clearDept')}
                 onClear={() => field.onChange(NO_DEPT_VALUE)}
               >
                 <Select
@@ -586,7 +619,7 @@ function UpdateUserForm({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value={NO_DEPT_VALUE}>无所属部门</SelectItem>
+                    <SelectItem value={NO_DEPT_VALUE}>{t('system:users.form.noDept')}</SelectItem>
                     {hasDisabledOriginalDept ? (
                       <SelectItem value={initialDeptId}>{disabledOriginalLabel}</SelectItem>
                     ) : null}
@@ -604,7 +637,7 @@ function UpdateUserForm({
         </Field>
 
         <Field data-invalid={Boolean(errors.role_ids) || undefined}>
-          <FieldLabel>分配角色（可选）</FieldLabel>
+          <FieldLabel>{t('system:users.form.rolesLabel')}</FieldLabel>
           <Controller
             control={control}
             name="role_ids"
@@ -623,10 +656,10 @@ function UpdateUserForm({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field data-invalid={Boolean(errors.email) || undefined}>
-            <FieldLabel htmlFor="user-edit-email">邮箱（可选）</FieldLabel>
+            <FieldLabel htmlFor="user-edit-email">{t('system:users.form.emailLabel')}</FieldLabel>
             <ClearableInput
               id="user-edit-email"
-              clearLabel="清除邮箱"
+              clearLabel={t('system:users.form.clearEmail')}
               aria-invalid={Boolean(errors.email)}
               disabled={isPending}
               {...register('email')}
@@ -635,10 +668,10 @@ function UpdateUserForm({
           </Field>
 
           <Field data-invalid={Boolean(errors.phone) || undefined}>
-            <FieldLabel htmlFor="user-edit-phone">联系电话（可选）</FieldLabel>
+            <FieldLabel htmlFor="user-edit-phone">{t('system:users.form.phoneLabel')}</FieldLabel>
             <ClearableInput
               id="user-edit-phone"
-              clearLabel="清除联系电话"
+              clearLabel={t('system:users.form.clearPhone')}
               aria-invalid={Boolean(errors.phone)}
               disabled={isPending}
               {...register('phone')}
@@ -648,13 +681,13 @@ function UpdateUserForm({
         </div>
 
         <Field data-invalid={Boolean(errors.status) || undefined}>
-          <FieldLabel htmlFor="user-edit-status">账号状态</FieldLabel>
+          <FieldLabel htmlFor="user-edit-status">{t('system:users.form.statusLabel')}</FieldLabel>
           <Controller
             control={control}
             name="status"
             render={({ field }) => (
               <Select
-                items={USER_STATUS_ITEMS}
+                items={statusItems}
                 value={field.value}
                 onValueChange={(val) => {
                   if (val === '0' || val === '1') {
@@ -667,8 +700,8 @@ function UpdateUserForm({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="1">启用</SelectItem>
-                  <SelectItem value="0">禁用</SelectItem>
+                  <SelectItem value="1">{t('common:status.enabled')}</SelectItem>
+                  <SelectItem value="0">{t('common:status.disabled')}</SelectItem>
                 </SelectContent>
               </Select>
             )}
@@ -677,10 +710,10 @@ function UpdateUserForm({
         </Field>
 
         <Field data-invalid={Boolean(errors.remark) || undefined}>
-          <FieldLabel htmlFor="user-edit-remark">备注</FieldLabel>
+          <FieldLabel htmlFor="user-edit-remark">{t('system:users.form.remarkLabel')}</FieldLabel>
           <ClearableTextarea
             id="user-edit-remark"
-            clearLabel="清除备注"
+            clearLabel={t('system:users.form.clearRemark')}
             aria-invalid={Boolean(errors.remark)}
             disabled={isPending}
             {...register('remark')}
@@ -691,16 +724,16 @@ function UpdateUserForm({
 
       <DialogFooter>
         <Button type="button" variant="outline" disabled={isPending} onClick={onClose}>
-          取消
+          {t('common:actions.cancel')}
         </Button>
         <Button type="submit" disabled={isPending}>
           {isPending ? (
             <>
               <Spinner aria-hidden="true" />
-              保存中...
+              {t('common:actions.saving')}
             </>
           ) : (
-            '保存修改'
+            t('common:actions.save')
           )}
         </Button>
       </DialogFooter>
@@ -721,6 +754,7 @@ export function UserFormDialog({
   onOpenChange,
   onSaved,
 }: UserFormDialogProps) {
+  const { t } = useTranslation('system');
   const queryClient = useQueryClient();
 
   const createMutation = useMutation({
@@ -762,7 +796,9 @@ export function UserFormDialog({
     <Dialog open={open} onOpenChange={handleOpenChange} disablePointerDismissal={isPending}>
       <DialogContent showCloseButton={!isPending} className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{editingUser ? '编辑管理员' : '新建管理员'}</DialogTitle>
+          <DialogTitle>
+            {editingUser ? t('users.form.editTitle') : t('users.form.createTitle')}
+          </DialogTitle>
         </DialogHeader>
 
         {open ? (

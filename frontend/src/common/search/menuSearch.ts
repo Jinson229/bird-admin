@@ -1,7 +1,12 @@
 import type { AuthMenuNode } from '@/common/auth/AuthProvider';
+import { getActiveLocale, translateKeyStrict, type SupportedLocale } from '@/common/i18n';
 import { normalizeRoutePath } from '@/common/module/registry';
 import type { AppRouteDefinition, MenuItemDefinition } from '@/common/module/types';
-import { PAGE_ICON_DASHBOARD, PAGE_TITLE_DASHBOARD } from '@/common/navigation/pageTitle';
+import { resolveLocalizedRouteTitle } from '@/common/navigation/displayMenus';
+import {
+  PAGE_ICON_DASHBOARD,
+  resolveSpecialPageTitle,
+} from '@/common/navigation/pageTitle';
 import type { GlobalSearchItem, GlobalSearchProvider } from './types';
 
 /** 校验路径为单斜杠开头的安全站内相对路径，拒绝 //、\ 与外链协议。 */
@@ -55,25 +60,29 @@ export function canAccessRegisteredMenuPath(options: {
 }
 
 export interface BuildMenuSearchItemsOptions {
-  /** 后端下发的动态菜单树：undefined 表示未提供（兼容回退静态菜单）；[] 表示无可见动态菜单（绝不回退）。 */
+  /** 已统一解析标题的展示导航菜单树：undefined 表示未提供（兼容回退静态菜单）；[] 表示无可见动态菜单（绝不回退）。 */
   readonly userMenus?: readonly AuthMenuNode[];
   /** 已通过权限过滤的静态回退菜单列表（仅在 userMenus === undefined 时消费）。 */
   readonly staticMenus: readonly MenuItemDefinition[];
   /** 前端模块注册表声明的全部受保护路由（用于校验已注册路由、权限码与默认图标）。 */
   readonly routes: readonly AppRouteDefinition[];
   readonly hasPermission: (code?: string) => boolean;
+  /** 当前活动语言（用于内置控制台与静态回退菜单标题本地化）。 */
+  readonly locale?: SupportedLocale;
 }
 
 /**
  * 构建与左侧边栏 100% 同源、且经过「已注册前端路由 + 当前用户权限」双重校验的菜单搜索索引：
- * - 内置「控制台」（/）固定位于首项；
- * - 目录节点（type=1）不作为独立结果项，其标题拼接至全部下属页面节点的 breadcrumb 与 searchText；
+ * - 内置「控制台 / Dashboard」（/）固定位于首项；
+ * - 目录节点（type=1）不作为独立结果项，其解析后标题拼接至全部下属页面节点的 breadcrumb 与 searchText；
  * - 按规范化路径去重，绝不暴露未注册（404）、无权（403）或非法外链菜单。
  */
 export function buildMenuSearchItems(
   options: BuildMenuSearchItemsOptions
 ): readonly GlobalSearchItem[] {
   const { userMenus, staticMenus, routes, hasPermission } = options;
+  const currentLocale = options.locale ?? getActiveLocale();
+  const dashboardTitle = resolveSpecialPageTitle('dashboard', currentLocale);
 
   const routeMap = new Map<string, AppRouteDefinition>();
   for (const route of routes) {
@@ -84,11 +93,11 @@ export function buildMenuSearchItems(
   const items: GlobalSearchItem[] = [
     {
       id: 'menu:/',
-      title: PAGE_TITLE_DASHBOARD,
-      breadcrumb: PAGE_TITLE_DASHBOARD,
+      title: dashboardTitle,
+      breadcrumb: dashboardTitle,
       path: '/',
       icon: PAGE_ICON_DASHBOARD,
-      searchText: `${PAGE_TITLE_DASHBOARD} /`.toLowerCase(),
+      searchText: `${dashboardTitle} /`.toLowerCase(),
     },
   ];
 
@@ -120,7 +129,8 @@ export function buildMenuSearchItems(
       return;
     }
 
-    const cleanTitle = entry.title.trim() || matchedRoute.title?.trim() || normalizedPath;
+    const fallbackRouteTitle = resolveLocalizedRouteTitle(matchedRoute, undefined, currentLocale);
+    const cleanTitle = entry.title.trim() || fallbackRouteTitle || normalizedPath;
     const trail = [...entry.ancestors, cleanTitle].filter((seg) => seg.trim() !== '');
     const breadcrumb = trail.join(' / ');
     seenPaths.add(normalizedPath);
@@ -163,9 +173,11 @@ export function buildMenuSearchItems(
   }
 
   for (const menu of staticMenus) {
+    const label =
+      (menu.labelKey ? translateKeyStrict(menu.labelKey, currentLocale) : null) ?? menu.label;
     appendIfAccessible({
       rawPath: menu.path,
-      title: menu.label,
+      title: label,
       ancestors: [],
       menuPermission: menu.permission,
     });
@@ -198,11 +210,14 @@ export function filterMenuSearchItems(
 
 /** 创建一期内置的同步菜单搜索提供者。 */
 export function createMenuSearchProvider(
-  items: readonly GlobalSearchItem[]
+  items: readonly GlobalSearchItem[],
+  locale?: SupportedLocale
 ): GlobalSearchProvider {
+  const active = locale ?? getActiveLocale();
+  const groupLabel = translateKeyStrict('common:search.groupMenus', active) ?? '菜单';
   return {
     id: 'menus',
-    label: '菜单',
+    label: groupLabel,
     search: (query) => filterMenuSearchItems(items, query),
   };
 }

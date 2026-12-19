@@ -226,7 +226,7 @@ test('all 31 system routes enforce full RBAC permissions, 5-tier DataScope isola
             static fn(Request $req) => $roleController->grantOptions($req)
         );
         expect($grantOptions['status'])->toBe(200)
-            ->and(array_keys($grantOptions['body']['data'][0]))->toBe(['id', 'title', 'permission_code', 'route_path', 'selectable', 'children']);
+            ->and(array_keys($grantOptions['body']['data'][0]))->toBe(['id', 'title', 'display_title', 'permission_code', 'route_path', 'selectable', 'children']);
         foreach ([[$mgrHeaders, 403], [[], 401]] as [$headers, $status]) {
             $result = dispatchSystemRoute(
                 buildSystemRequest('GET', '/api/v1/system/roles/grant-options', null, $headers),

@@ -4,6 +4,8 @@ import type {
   BackendAuthDataScope,
   BackendAuthUser,
 } from '@/common/auth/AuthProvider';
+import { i18n } from '@/common/i18n';
+import type { SupportedLocale } from '@/common/i18n/types';
 
 /** 管理员关联的角色摘要（与后端 RoleSummaryRow 对齐）。 */
 export interface UserRoleSummary {
@@ -45,6 +47,8 @@ export interface LoginResult {
   accessToken: string;
   expiresIn: number;
   user: AuthUser;
+  /** 本次登录响应中 user.menus 所属语言（优先响应头 Content-Language，缺失回退本次请求语言快照）。 */
+  menusLocale: SupportedLocale;
 }
 
 export type UserSortField = 'id' | 'username' | 'status' | 'last_login_at' | 'created_at';
@@ -180,10 +184,11 @@ export interface SaveDeptPayload {
 export type MenuNodeType = 1 | 2 | 3;
 
 /** 动态菜单树节点（对应 GET /api/v1/system/menus）。 */
-/** 角色授权选项只包含显示和勾选所需字段。 */
+/** 角色授权选项只包含显示和勾选所需字段（title 保留原库值，display_title 为当前语言展示标题）。 */
 export interface RoleGrantMenuNode {
   id: number | string;
   title: string;
+  display_title?: string;
   permission_code: string | null;
   route_path: string | null;
   selectable?: boolean;
@@ -196,6 +201,8 @@ export interface MenuTreeNode {
   code: string;
   type: MenuNodeType;
   title: string;
+  /** 按当前请求语言解析的只读展示标题（编辑表单必须始终绑定与提交原库 title）。 */
+  display_title?: string;
   icon: string | null;
   route_path: string | null;
   permission_code: string | null;
@@ -329,211 +336,276 @@ export const PHONE_PATTERN = /^[0-9+\-\s]{6,32}$/;
 export const MENU_CODE_PATTERN = /^[a-z0-9._-]{2,64}$/;
 export const PERMISSION_CODE_PATTERN = /^[a-z0-9_-]+:[a-z0-9_-]+:[a-z0-9_-]+$/;
 
-export const loginFormSchema = z.object({
-  username: z.string().trim().min(1, '请输入用户名').max(64, '用户名不能超过 64 个字符'),
-  password: z.string().min(1, '请输入密码').max(128, '密码不能超过 128 个字符'),
-});
-export type LoginFormValues = z.infer<typeof loginFormSchema>;
+export type SystemTranslator = (key: string) => string;
 
-export const profileFormSchema = z.object({
-  nickname: z.string().trim().min(1, '请输入昵称').max(64, '昵称不能超过 64 个字符'),
-  email: z
-    .string()
-    .trim()
-    .refine((val) => val === '' || (val.length <= 128 && z.string().email().safeParse(val).success), {
-      message: '请输入有效邮箱地址（不超过 128 个字符）',
-    }),
-  phone: z
-    .string()
-    .trim()
-    .refine((val) => val === '' || PHONE_PATTERN.test(val), {
-      message: '联系电话需为 6-32 位数字、空格、+ 或 -',
-    }),
-  remark: z.string().trim().max(255, '自我简介不能超过 255 个字符'),
-});
-export type ProfileFormValues = z.infer<typeof profileFormSchema>;
+const defaultSystemT: SystemTranslator = (key) => i18n.t(`system:${key}`);
 
-export const changePasswordSchema = z
-  .object({
-    current_password: z.string().min(1, '请输入当前密码').max(128, '密码不能超过 128 个字符'),
-    new_password: z.string().min(8, '新密码至少 8 位').max(64, '新密码不能超过 64 位'),
-    new_password_confirmation: z.string().min(1, '请再次输入新密码'),
-  })
-  .refine((data) => data.new_password !== data.current_password, {
-    path: ['new_password'],
-    message: '新密码不能与当前密码相同',
-  })
-  .refine((data) => data.new_password === data.new_password_confirmation, {
-    path: ['new_password_confirmation'],
-    message: '两次输入的新密码不一致',
-  });
-export type ChangePasswordFormValues = z.infer<typeof changePasswordSchema>;
-
-export const createUserFormSchema = z.object({
-  username: z
-    .string()
-    .trim()
-    .regex(USERNAME_PATTERN, '用户名需为 3-64 位字母、数字、下划线或短横线'),
-  password: z.string().min(8, '密码至少 8 位').max(64, '密码不能超过 64 位'),
-  nickname: z.string().trim().min(1, '请输入昵称').max(64, '昵称不能超过 64 个字符'),
-  dept_id: z.string(),
-  role_ids: z.array(z.string()),
-  email: z
-    .string()
-    .trim()
-    .refine((val) => val === '' || (val.length <= 128 && z.string().email().safeParse(val).success), {
-      message: '请输入有效邮箱地址（不超过 128 个字符）',
-    }),
-  phone: z
-    .string()
-    .trim()
-    .refine((val) => val === '' || PHONE_PATTERN.test(val), {
-      message: '联系电话需为 6-32 位数字、空格、+ 或 -',
-    }),
-  remark: z.string().trim().max(255, '备注不能超过 255 个字符'),
-  status: z.enum(['0', '1']),
-});
-export type CreateUserFormValues = z.infer<typeof createUserFormSchema>;
-
-export const updateUserFormSchema = z.object({
-  nickname: z.string().trim().min(1, '请输入昵称').max(64, '昵称不能超过 64 个字符'),
-  dept_id: z.string(),
-  role_ids: z.array(z.string()),
-  email: z
-    .string()
-    .trim()
-    .refine((val) => val === '' || (val.length <= 128 && z.string().email().safeParse(val).success), {
-      message: '请输入有效邮箱地址（不超过 128 个字符）',
-    }),
-  phone: z
-    .string()
-    .trim()
-    .refine((val) => val === '' || PHONE_PATTERN.test(val), {
-      message: '联系电话需为 6-32 位数字、空格、+ 或 -',
-    }),
-  remark: z.string().trim().max(255, '备注不能超过 255 个字符'),
-  status: z.enum(['0', '1']),
-});
-export type UpdateUserFormValues = z.infer<typeof updateUserFormSchema>;
-
-export const resetPasswordFormSchema = z
-  .object({
-    new_password: z.string().min(8, '新密码至少 8 位').max(64, '新密码不能超过 64 位'),
-    new_password_confirmation: z.string().min(1, '请再次输入新密码'),
-  })
-  .refine((data) => data.new_password === data.new_password_confirmation, {
-    path: ['new_password_confirmation'],
-    message: '两次输入的新密码不一致',
-  });
-export type ResetPasswordFormValues = z.infer<typeof resetPasswordFormSchema>;
-
-export const deptFormSchema = z.object({
-  name: z.string().trim().min(1, '请输入部门名称').max(64, '部门名称不能超过 64 个字符'),
-  parent_id: z.string(),
-  sort: z
-    .string()
-    .trim()
-    .refine((val) => /^\d+$/.test(val) && Number(val) >= 0 && Number(val) <= 99999, {
-      message: '排序号需为 0 至 99999 的整数',
-    }),
-  status: z.enum(['0', '1']),
-  remark: z.string().trim().max(255, '备注不能超过 255 个字符'),
-});
-export type DeptFormValues = z.infer<typeof deptFormSchema>;
-
-export const menuFormSchema = z
-  .object({
-    code: z
+export function createLoginFormSchema(t: SystemTranslator = defaultSystemT) {
+  return z.object({
+    username: z
       .string()
       .trim()
-      .regex(MENU_CODE_PATTERN, '菜单编码需为 2-64 位小写字母、数字、点、下划线或短横线'),
+      .min(1, t('validation.usernameRequired'))
+      .max(64, t('validation.usernameMax')),
+    password: z
+      .string()
+      .min(1, t('validation.passwordRequired'))
+      .max(128, t('validation.passwordLoginMax')),
+  });
+}
+export const loginFormSchema = createLoginFormSchema();
+export type LoginFormValues = z.infer<ReturnType<typeof createLoginFormSchema>>;
+
+export function createProfileFormSchema(t: SystemTranslator = defaultSystemT) {
+  return z.object({
+    nickname: z
+      .string()
+      .trim()
+      .min(1, t('validation.nicknameRequired'))
+      .max(64, t('validation.nicknameMax')),
+    email: z
+      .string()
+      .trim()
+      .refine((val) => val === '' || (val.length <= 128 && z.string().email().safeParse(val).success), {
+        message: t('validation.emailInvalid'),
+      }),
+    phone: z
+      .string()
+      .trim()
+      .refine((val) => val === '' || PHONE_PATTERN.test(val), {
+        message: t('validation.phoneInvalid'),
+      }),
+    remark: z.string().trim().max(255, t('validation.profileRemarkMax')),
+  });
+}
+export const profileFormSchema = createProfileFormSchema();
+export type ProfileFormValues = z.infer<ReturnType<typeof createProfileFormSchema>>;
+
+export function createChangePasswordSchema(t: SystemTranslator = defaultSystemT) {
+  return z
+    .object({
+      current_password: z
+        .string()
+        .min(1, t('validation.currentPasswordRequired'))
+        .max(128, t('validation.passwordLoginMax')),
+      new_password: z
+        .string()
+        .min(8, t('validation.newPasswordMin'))
+        .max(64, t('validation.newPasswordMax')),
+      new_password_confirmation: z.string().min(1, t('validation.confirmPasswordRequired')),
+    })
+    .refine((data) => data.new_password !== data.current_password, {
+      path: ['new_password'],
+      message: t('validation.newPasswordDifferent'),
+    })
+    .refine((data) => data.new_password === data.new_password_confirmation, {
+      path: ['new_password_confirmation'],
+      message: t('validation.passwordMismatch'),
+    });
+}
+export const changePasswordSchema = createChangePasswordSchema();
+export type ChangePasswordFormValues = z.infer<ReturnType<typeof createChangePasswordSchema>>;
+
+export function createCreateUserFormSchema(t: SystemTranslator = defaultSystemT) {
+  return z.object({
+    username: z.string().trim().regex(USERNAME_PATTERN, t('validation.usernamePattern')),
+    password: z
+      .string()
+      .min(8, t('validation.passwordMin'))
+      .max(64, t('validation.passwordMax')),
+    nickname: z
+      .string()
+      .trim()
+      .min(1, t('validation.nicknameRequired'))
+      .max(64, t('validation.nicknameMax')),
+    dept_id: z.string(),
+    role_ids: z.array(z.string()),
+    email: z
+      .string()
+      .trim()
+      .refine((val) => val === '' || (val.length <= 128 && z.string().email().safeParse(val).success), {
+        message: t('validation.emailInvalid'),
+      }),
+    phone: z
+      .string()
+      .trim()
+      .refine((val) => val === '' || PHONE_PATTERN.test(val), {
+        message: t('validation.phoneInvalid'),
+      }),
+    remark: z.string().trim().max(255, t('validation.remarkMax')),
+    status: z.enum(['0', '1']),
+  });
+}
+export const createUserFormSchema = createCreateUserFormSchema();
+export type CreateUserFormValues = z.infer<ReturnType<typeof createCreateUserFormSchema>>;
+
+export function createUpdateUserFormSchema(t: SystemTranslator = defaultSystemT) {
+  return z.object({
+    nickname: z
+      .string()
+      .trim()
+      .min(1, t('validation.nicknameRequired'))
+      .max(64, t('validation.nicknameMax')),
+    dept_id: z.string(),
+    role_ids: z.array(z.string()),
+    email: z
+      .string()
+      .trim()
+      .refine((val) => val === '' || (val.length <= 128 && z.string().email().safeParse(val).success), {
+        message: t('validation.emailInvalid'),
+      }),
+    phone: z
+      .string()
+      .trim()
+      .refine((val) => val === '' || PHONE_PATTERN.test(val), {
+        message: t('validation.phoneInvalid'),
+      }),
+    remark: z.string().trim().max(255, t('validation.remarkMax')),
+    status: z.enum(['0', '1']),
+  });
+}
+export const updateUserFormSchema = createUpdateUserFormSchema();
+export type UpdateUserFormValues = z.infer<ReturnType<typeof createUpdateUserFormSchema>>;
+
+export function createResetPasswordFormSchema(t: SystemTranslator = defaultSystemT) {
+  return z
+    .object({
+      new_password: z
+        .string()
+        .min(8, t('validation.newPasswordMin'))
+        .max(64, t('validation.newPasswordMax')),
+      new_password_confirmation: z.string().min(1, t('validation.confirmPasswordRequired')),
+    })
+    .refine((data) => data.new_password === data.new_password_confirmation, {
+      path: ['new_password_confirmation'],
+      message: t('validation.passwordMismatch'),
+    });
+}
+export const resetPasswordFormSchema = createResetPasswordFormSchema();
+export type ResetPasswordFormValues = z.infer<ReturnType<typeof createResetPasswordFormSchema>>;
+
+export function createDeptFormSchema(t: SystemTranslator = defaultSystemT) {
+  return z.object({
+    name: z
+      .string()
+      .trim()
+      .min(1, t('validation.deptNameRequired'))
+      .max(64, t('validation.deptNameMax')),
     parent_id: z.string(),
-    type: z.enum(['1', '2', '3']),
-    title: z.string().trim().min(1, '请输入菜单标题').max(64, '标题不能超过 64 个字符'),
-    icon: z.string(),
-    route_path: z.string().trim().max(128, '路由路径不能超过 128 个字符'),
-    permission_code: z.string().trim().max(128, '权限码不能超过 128 个字符'),
     sort: z
       .string()
       .trim()
       .refine((val) => /^\d+$/.test(val) && Number(val) >= 0 && Number(val) <= 99999, {
-        message: '排序号需为 0 至 99999 的整数',
+        message: t('validation.sortRange'),
       }),
-    visible: z.boolean(),
     status: z.enum(['0', '1']),
-  })
-  .superRefine((data, ctx) => {
-    if (data.type === '2') {
-      const path = data.route_path.trim();
-      if (
-        path === '' ||
-        !path.startsWith('/') ||
-        path.startsWith('//') ||
-        path.includes('\\') ||
-        path.includes('..') ||
-        /\s/.test(path)
-      ) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['route_path'],
-          message: '页面菜单必须填写以单斜杠 "/" 开头的合法站内路径（不得含反斜杠或相对跳转）',
-        });
-      }
-      if (data.permission_code !== '' && !PERMISSION_CODE_PATTERN.test(data.permission_code)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['permission_code'],
-          message: '权限码格式需为 <module>:<resource>:<action>',
-        });
-      }
-    } else if (data.type === '3') {
-      if (data.parent_id === '' || data.parent_id === 'none') {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['parent_id'],
-          message: '按钮节点必须挂载在页面菜单下',
-        });
-      }
-      if (!PERMISSION_CODE_PATTERN.test(data.permission_code)) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['permission_code'],
-          message: '按钮节点必须绑定合法权限码（<module>:<resource>:<action>）',
-        });
-      }
-    }
+    remark: z.string().trim().max(255, t('validation.remarkMax')),
   });
-export type MenuFormValues = z.infer<typeof menuFormSchema>;
+}
+export const deptFormSchema = createDeptFormSchema();
+export type DeptFormValues = z.infer<ReturnType<typeof createDeptFormSchema>>;
 
-export const roleFormSchema = z
-  .object({
-    code: z
-      .string()
-      .trim()
-      .regex(ROLE_CODE_PATTERN, '角色编码需为 2-64 位字母、数字、下划线或短横线'),
-    name: z.string().trim().min(1, '请输入角色名称').max(64, '角色名称不能超过 64 个字符'),
-    data_scope: z.enum(['1', '2', '3', '4', '5']),
-    sort: z
-      .string()
-      .trim()
-      .refine((val) => /^\d+$/.test(val) && Number(val) >= 0 && Number(val) <= 99999, {
-        message: '排序号需为 0 至 99999 的整数',
-      }),
-    status: z.enum(['0', '1']),
-    remark: z.string().trim().max(255, '备注不能超过 255 个字符'),
-    menu_ids: z.array(z.string()),
-    dept_ids: z.array(z.string()),
-  })
-  .superRefine((data, ctx) => {
-    if (data.data_scope === '5' && data.dept_ids.length === 0) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['dept_ids'],
-        message: '自定义数据权限至少需要选择一个部门',
-      });
-    }
-  });
-export type RoleFormValues = z.infer<typeof roleFormSchema>;
+export function createMenuFormSchema(t: SystemTranslator = defaultSystemT) {
+  return z
+    .object({
+      code: z.string().trim().regex(MENU_CODE_PATTERN, t('validation.menuCodePattern')),
+      parent_id: z.string(),
+      type: z.enum(['1', '2', '3']),
+      title: z
+        .string()
+        .trim()
+        .min(1, t('validation.menuTitleRequired'))
+        .max(64, t('validation.menuTitleMax')),
+      icon: z.string(),
+      route_path: z.string().trim().max(128, t('validation.routePathMax')),
+      permission_code: z.string().trim().max(128, t('validation.permissionCodeMax')),
+      sort: z
+        .string()
+        .trim()
+        .refine((val) => /^\d+$/.test(val) && Number(val) >= 0 && Number(val) <= 99999, {
+          message: t('validation.sortRange'),
+        }),
+      visible: z.boolean(),
+      status: z.enum(['0', '1']),
+    })
+    .superRefine((data, ctx) => {
+      if (data.type === '2') {
+        const path = data.route_path.trim();
+        if (
+          path === '' ||
+          !path.startsWith('/') ||
+          path.startsWith('//') ||
+          path.includes('\\') ||
+          path.includes('..') ||
+          /\s/.test(path)
+        ) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['route_path'],
+            message: t('validation.pageRouteInvalid'),
+          });
+        }
+        if (data.permission_code !== '' && !PERMISSION_CODE_PATTERN.test(data.permission_code)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['permission_code'],
+            message: t('validation.permissionFormat'),
+          });
+        }
+      } else if (data.type === '3') {
+        if (data.parent_id === '' || data.parent_id === 'none') {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['parent_id'],
+            message: t('validation.buttonParentRequired'),
+          });
+        }
+        if (!PERMISSION_CODE_PATTERN.test(data.permission_code)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['permission_code'],
+            message: t('validation.buttonPermissionRequired'),
+          });
+        }
+      }
+    });
+}
+export const menuFormSchema = createMenuFormSchema();
+export type MenuFormValues = z.infer<ReturnType<typeof createMenuFormSchema>>;
+
+export function createRoleFormSchema(t: SystemTranslator = defaultSystemT) {
+  return z
+    .object({
+      code: z.string().trim().regex(ROLE_CODE_PATTERN, t('validation.roleCodePattern')),
+      name: z
+        .string()
+        .trim()
+        .min(1, t('validation.roleNameRequired'))
+        .max(64, t('validation.roleNameMax')),
+      data_scope: z.enum(['1', '2', '3', '4', '5']),
+      sort: z
+        .string()
+        .trim()
+        .refine((val) => /^\d+$/.test(val) && Number(val) >= 0 && Number(val) <= 99999, {
+          message: t('validation.sortRange'),
+        }),
+      status: z.enum(['0', '1']),
+      remark: z.string().trim().max(255, t('validation.remarkMax')),
+      menu_ids: z.array(z.string()),
+      dept_ids: z.array(z.string()),
+    })
+    .superRefine((data, ctx) => {
+      if (data.data_scope === '5' && data.dept_ids.length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['dept_ids'],
+          message: t('validation.customScopeDeptRequired'),
+        });
+      }
+    });
+}
+export const roleFormSchema = createRoleFormSchema();
+export type RoleFormValues = z.infer<ReturnType<typeof createRoleFormSchema>>;
 
 /** 将表单空字符串显式转为 null，确保提交后端不混用空串与 null。 */
 export function emptyStringToNull(value: string): string | null {
@@ -589,7 +661,7 @@ export function flattenDeptTreeOptions<
   for (const node of nodes) {
     const id = String(node.id);
     const prefix = depth > 0 ? `${'— '.repeat(depth)}` : '';
-    const suffix = node.status === 0 ? ' (已禁用)' : '';
+    const suffix = node.status === 0 ? ` (${i18n.t('system:profile.overview.disabledBadge')})` : '';
     result.push({
       id,
       label: `${prefix}${node.name}${suffix}`,
@@ -617,7 +689,7 @@ export function flattenMenuParentOptions(
       const prefix = depth > 0 ? `${'— '.repeat(depth)}` : '';
       result.push({
         id,
-        label: `${prefix}${node.title} (${node.code})`,
+        label: `${prefix}${node.display_title ?? node.title} (${node.code})`,
         depth,
         disabled: disabledIds?.has(id) ?? false,
       });

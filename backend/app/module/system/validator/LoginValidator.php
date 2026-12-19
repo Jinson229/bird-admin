@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\module\system\validator;
 
 use app\common\exception\ValidationException;
+use app\common\i18n\Translator;
 use app\common\validation\BaseValidator;
 
 /**
@@ -34,8 +35,10 @@ final class LoginValidator extends BaseValidator
         $password = (string) $validated['password'];
 
         if ($username === '') {
-            throw new ValidationException('The username field is required.', [
-                'username' => ['The username field is required.'],
+            $message = Translator::trans('custom_rules.username_required', [], 'system_validation');
+
+            throw new ValidationException($message, [
+                'username' => [$message],
             ]);
         }
 

@@ -8,6 +8,7 @@ use app\common\audit\AuditLog;
 use app\common\auth\AuthContext;
 use app\common\exception\AuthException;
 use app\common\http\JsonResponder;
+use app\common\i18n\Translator;
 use app\module\system\service\RoleService;
 use app\module\system\validator\RoleListValidator;
 use support\Container;
@@ -55,7 +56,7 @@ final class RoleController
         return JsonResponder::success($this->resolveService()->detail($id));
     }
 
-    #[AuditLog('新建角色')]
+    #[AuditLog('system.role.create')]
     public function store(Request $request): Response
     {
         $actor = self::requireAuthContext();
@@ -66,7 +67,7 @@ final class RoleController
         return JsonResponder::success($this->resolveService()->create($actor, $body));
     }
 
-    #[AuditLog('编辑角色')]
+    #[AuditLog('system.role.update')]
     public function update(Request $request, int $id): Response
     {
         $actor = self::requireAuthContext();
@@ -77,7 +78,7 @@ final class RoleController
         return JsonResponder::success($this->resolveService()->update($actor, $id, $body));
     }
 
-    #[AuditLog('删除角色')]
+    #[AuditLog('system.role.delete')]
     public function destroy(Request $request, int $id): Response
     {
         $actor = self::requireAuthContext();
@@ -90,7 +91,7 @@ final class RoleController
     {
         $ctx = AuthContext::current();
         if ($ctx === null) {
-            throw new AuthException('Authentication required');
+            throw new AuthException(Translator::trans('auth.authentication_required'));
         }
 
         return $ctx;

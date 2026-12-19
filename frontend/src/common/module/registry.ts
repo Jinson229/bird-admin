@@ -1,3 +1,4 @@
+import { registerModuleLocales } from '@/common/i18n';
 import type {
   AccountActionDefinition,
   AppRouteDefinition,
@@ -17,14 +18,16 @@ function normalizePath(path: string): string {
 }
 
 /**
- * 前端模块注册表构造器：聚合全部模块的受保护路由、独立公开路由、菜单、顶栏账号操作与权限码，
- * 启动期检测重复模块名、重复路由路径、重复权限码与重复账号操作键，防止静默覆盖。
+ * 前端模块注册表构造器：聚合全部模块的受保护路由、独立公开路由、菜单、顶栏账号操作、
+ * 多语言资源与内置导航标题键映射及权限码，启动期检测重复模块名、重复路由路径、
+ * 重复权限码、重复账号操作键与重复菜单标题映射 code，防止静默覆盖。
  */
 export function createModuleRegistry(modules: readonly ModuleDefinition[]): ModuleRegistry {
   const seenNames = new Set<string>();
   const seenRoutes = new Set<string>();
   const seenPermissions = new Set<string>();
   const seenAccountActions = new Set<string>();
+  const menuTitleKeys: Record<string, string> = {};
 
   const routes: AppRouteDefinition[] = [];
   const publicRoutes: AppRouteDefinition[] = [];
@@ -80,10 +83,26 @@ export function createModuleRegistry(modules: readonly ModuleDefinition[]): Modu
       accountActions.push(action);
     }
 
+    for (const [menuCode, titleKey] of Object.entries(mod.menuTitleKeys ?? {})) {
+      const cleanCode = menuCode.trim();
+      const cleanTitleKey = titleKey.trim();
+      if (cleanCode === '' || cleanTitleKey === '') {
+        throw new Error(`Invalid menuTitleKeys entry in module "${cleanName}".`);
+      }
+      if (Object.prototype.hasOwnProperty.call(menuTitleKeys, cleanCode)) {
+        throw new Error(
+          `Duplicate frontend menuTitleKeys code "${cleanCode}" in module "${cleanName}".`
+        );
+      }
+      menuTitleKeys[cleanCode] = cleanTitleKey;
+    }
+
     for (const menu of mod.menus) {
       menus.push(menu);
     }
   }
+
+  registerModuleLocales(modules);
 
   menus.sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
   accountActions.sort((a, b) => (a.order ?? 100) - (b.order ?? 100));
@@ -95,6 +114,7 @@ export function createModuleRegistry(modules: readonly ModuleDefinition[]): Modu
     menus,
     accountActions,
     permissions,
+    menuTitleKeys: Object.freeze(menuTitleKeys),
     getAccessibleMenus: (hasPermission) =>
       menus.filter((item) => hasPermission(item.permission)),
   };

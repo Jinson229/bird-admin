@@ -1,7 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ThemeProvider } from 'next-themes';
 import { useCallback, useState, type ReactNode } from 'react';
-import { AuthProvider, type AuthUser } from '@/common/auth/AuthProvider';
+import {
+  AuthProvider,
+  type AuthUser,
+  type FetchCurrentUserResult,
+} from '@/common/auth/AuthProvider';
+import { I18nProvider } from '@/common/i18n/I18nProvider';
+import type { SupportedLocale } from '@/common/i18n/types';
+import { NavigationLocaleSyncProvider } from '@/common/navigation/NavigationLocaleSyncProvider';
 import {
   SseNotificationProvider,
   type SseBroadcastChannelLike,
@@ -17,11 +24,13 @@ export type ThemePreference = 'light' | 'dark' | 'system';
 export interface AppProvidersProps {
   children: ReactNode;
   defaultTheme?: ThemePreference;
-  initialSession?: { token: string; user: AuthUser } | null;
+  initialLocale?: SupportedLocale;
+  initialSession?: { token: string; user: AuthUser; menusLocale?: SupportedLocale | null } | null;
   initialToken?: string | null;
   initialUser?: AuthUser | null;
+  initialMenusLocale?: SupportedLocale | null;
   disableAutoHydrate?: boolean;
-  fetchCurrentUser?: (token: string, signal: AbortSignal) => Promise<AuthUser>;
+  fetchCurrentUser?: (token: string, signal: AbortSignal) => Promise<FetchCurrentUserResult>;
   performLogout?: (token: string) => Promise<void>;
   queryClient?: QueryClient;
   disableSse?: boolean;
@@ -39,9 +48,11 @@ export interface AppProvidersProps {
 export function AppProviders({
   children,
   defaultTheme = 'system',
+  initialLocale,
   initialSession,
   initialToken,
   initialUser,
+  initialMenusLocale,
   disableAutoHydrate,
   fetchCurrentUser,
   performLogout,
@@ -73,43 +84,48 @@ export function AppProviders({
 
   // createRoot 应用由 next-themes 的 effect 应用主题，无需执行 SSR 初始化脚本。
   return (
-    <ThemeProvider
-      attribute="class"
-      defaultTheme={defaultTheme}
-      enableSystem
-      disableTransitionOnChange
-      scriptProps={{ type: 'text/plain' }}
-    >
-      <TooltipProvider>
-        <QueryClientProvider client={queryClient}>
-          <AuthProvider
-            initialSession={initialSession}
-            initialToken={initialToken}
-            initialUser={initialUser}
-            disableAutoHydrate={disableAutoHydrate}
-            fetchCurrentUser={fetchCurrentUser}
-            performLogout={performLogout}
-            onSessionChange={handleSessionChange}
-          >
-            <SseNotificationProvider
-              disabled={disableSse}
-              fetchImpl={sseFetchImpl}
-              createChannel={sseCreateChannel}
-              createClient={sseCreateClient}
-              manager={sseManager}
-              onViewportHeightChange={setSseViewportHeight}
+    <I18nProvider initialLocale={initialLocale}>
+      <ThemeProvider
+        attribute="class"
+        defaultTheme={defaultTheme}
+        enableSystem
+        disableTransitionOnChange
+        scriptProps={{ type: 'text/plain' }}
+      >
+        <TooltipProvider>
+          <QueryClientProvider client={queryClient}>
+            <AuthProvider
+              initialSession={initialSession}
+              initialToken={initialToken}
+              initialUser={initialUser}
+              initialMenusLocale={initialMenusLocale}
+              disableAutoHydrate={disableAutoHydrate}
+              fetchCurrentUser={fetchCurrentUser}
+              performLogout={performLogout}
+              onSessionChange={handleSessionChange}
             >
-              {children}
-            </SseNotificationProvider>
-            <Toaster
-              richColors
-              position="top-right"
-              offset={sseViewportHeight > 0 ? { top: sseViewportHeight + 36 } : undefined}
-              mobileOffset={sseViewportHeight > 0 ? { top: sseViewportHeight + 28 } : undefined}
-            />
-          </AuthProvider>
-        </QueryClientProvider>
-      </TooltipProvider>
-    </ThemeProvider>
+              <NavigationLocaleSyncProvider>
+                <SseNotificationProvider
+                  disabled={disableSse}
+                  fetchImpl={sseFetchImpl}
+                  createChannel={sseCreateChannel}
+                  createClient={sseCreateClient}
+                  manager={sseManager}
+                  onViewportHeightChange={setSseViewportHeight}
+                >
+                  {children}
+                </SseNotificationProvider>
+                <Toaster
+                  richColors
+                  position="top-right"
+                  offset={sseViewportHeight > 0 ? { top: sseViewportHeight + 36 } : undefined}
+                  mobileOffset={sseViewportHeight > 0 ? { top: sseViewportHeight + 28 } : undefined}
+                />
+              </NavigationLocaleSyncProvider>
+            </AuthProvider>
+          </QueryClientProvider>
+        </TooltipProvider>
+      </ThemeProvider>
+    </I18nProvider>
   );
 }

@@ -287,7 +287,7 @@ test('role options list and omitted null empty grant contracts stay explicit', f
         $roles = new RoleService();
         $options = $roles->listGrantOptions($actor);
         expect($options[0]['selectable'])->toBeFalse()->and(array_column($options[0]['children'], 'id'))->toBe([$allowed]);
-        expect(array_keys($options[0]))->toBe(['id', 'title', 'permission_code', 'route_path', 'selectable', 'children']);
+        expect(array_keys($options[0]))->toBe(['id', 'title', 'display_title', 'permission_code', 'route_path', 'selectable', 'children']);
         expect(static fn() => $roles->listGrantOptions(new AuthContext(99)))->toThrow(ForbiddenException::class);
         $super = new AuthContext(99, [], ['all' => true], true);
         $role = $roles->create($super, ['code' => 'custom_keep', 'name' => 'literal_%', 'data_scope' => 5, 'dept_ids' => [1], 'menu_ids' => [$allowed]]);

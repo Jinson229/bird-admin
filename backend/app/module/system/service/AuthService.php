@@ -13,6 +13,7 @@ use app\common\exception\TooManyRequestsException;
 use app\common\exception\ValidationException;
 use app\common\http\JsonSerializer;
 use app\common\http\RequestId;
+use app\common\i18n\Translator;
 use app\common\sse\SseNotifier;
 use app\module\system\enum\UserStatus;
 use app\module\system\event\AdminLoggedOutEvent;
@@ -149,7 +150,7 @@ final class AuthService
                 $this->nowIso8601()
             ));
 
-            throw new AuthException('Invalid username or password');
+            throw new AuthException(Translator::trans('auth.invalid_credentials', [], 'system'));
         }
 
         $status = (int) ($row[UserTable::STATUS] ?? UserStatus::DISABLED->value);
@@ -165,7 +166,7 @@ final class AuthService
                 $this->nowIso8601()
             ));
 
-            throw new AuthException('Invalid username or password');
+            throw new AuthException(Translator::trans('auth.invalid_credentials', [], 'system'));
         }
 
         if ($verifiedPasswordHash === '' || !password_verify($password, $verifiedPasswordHash)) {
@@ -179,7 +180,7 @@ final class AuthService
                 $this->nowIso8601()
             ));
 
-            throw new AuthException('Invalid username or password');
+            throw new AuthException(Translator::trans('auth.invalid_credentials', [], 'system'));
         }
 
         $userId = (int) $row[UserTable::ID];
@@ -226,7 +227,7 @@ final class AuthService
                 $nowIso
             ));
 
-            throw new AuthException('Invalid username or password');
+            throw new AuthException(Translator::trans('auth.invalid_credentials', [], 'system'));
         }
 
         // 签发前复核数据库权威版本与状态，阻断 DB 提交后到签发前的并发踢人/改密/禁用
@@ -240,7 +241,7 @@ final class AuthService
                 $nowIso
             ));
 
-            throw new AuthException('Invalid username or password');
+            throw new AuthException(Translator::trans('auth.invalid_credentials', [], 'system'));
         }
 
         $issued = $store->issueToken($userId, $expectedVersion, $clientIp, $userAgent);
@@ -280,16 +281,16 @@ final class AuthService
             $nowIso
         ));
 
-        // 为本次新签发令牌登记一次性短 TTL 登录欢迎通知，前端建立 SSE 连接后自动接收并消费即焚
+        // 为本次新签发令牌登记一次性短 TTL 登录欢迎通知（按当前登录请求语言生成），前端建立 SSE 连接后自动接收并消费即焚
         $displayName = trim($userPayload['nickname']);
         if ($displayName === '') {
             $displayName = $userPayload['username'];
         }
         $this->resolveSseNotifier()->queuePendingForToken($issued['token_hash'], [
             'level' => 'success',
-            'title' => '登录成功',
-            'content' => sprintf('欢迎回来，%s', $displayName),
-            'category' => '登录提醒',
+            'title' => Translator::trans('auth.welcome_title', [], 'system'),
+            'content' => Translator::trans('auth.welcome_content', ['name' => $displayName], 'system'),
+            'category' => Translator::trans('auth.welcome_category', [], 'system'),
             'duration_ms' => 4000,
         ]);
 
@@ -315,7 +316,7 @@ final class AuthService
             $store = $this->resolveSessionStore();
             $token = $store->getTokenPayload($authContext->tokenHash());
             if ($token === null || $token['user_id'] !== $userId) {
-                throw new AuthException('Invalid or expired access token');
+                throw new AuthException(Translator::trans('auth.invalid_or_expired_token', [], 'system'));
             }
             $expectedVersion = $token['session_version'];
         }
@@ -346,7 +347,7 @@ final class AuthService
             $store = $this->resolveSessionStore();
             $token = $store->getTokenPayload($authContext->tokenHash());
             if ($token === null || $token['user_id'] !== $userId) {
-                throw new AuthException('Invalid or expired access token');
+                throw new AuthException(Translator::trans('auth.invalid_or_expired_token', [], 'system'));
             }
             $expectedVersion = $token['session_version'];
         }
@@ -422,7 +423,7 @@ final class AuthService
         if ($authContext->tokenHash() !== null) {
             $token = $this->resolveSessionStore()->getTokenPayload($authContext->tokenHash());
             if ($token === null || $token['user_id'] !== $userId) {
-                throw new AuthException('Invalid or expired access token');
+                throw new AuthException(Translator::trans('auth.invalid_or_expired_token', [], 'system'));
             }
             $expectedVersion = $token['session_version'];
         }
@@ -445,20 +446,20 @@ final class AuthService
         TransactionManager::run(static function () use ($userId, $expectedVersion, $updateData): void {
             $lockedRow = UserTable::findByIdForUpdate($userId);
             if ($lockedRow === null) {
-                throw new AuthException('Account does not exist');
+                throw new AuthException(Translator::trans('auth.account_not_found', [], 'system'));
             }
 
             if ((int) ($lockedRow[UserTable::STATUS] ?? 0) !== UserStatus::ENABLED->value) {
-                throw new AuthException('Account is disabled');
+                throw new AuthException(Translator::trans('auth.account_disabled', [], 'system'));
             }
 
             if ($expectedVersion !== null && (int) ($lockedRow[UserTable::SESSION_VERSION] ?? 0) !== $expectedVersion) {
-                throw new AuthException('Session has been revoked');
+                throw new AuthException(Translator::trans('auth.session_revoked', [], 'system'));
             }
 
             $affected = UserTable::updateProfile($userId, $updateData);
             if ($affected !== 1) {
-                throw new AuthException('Account state changed concurrently');
+                throw new AuthException(Translator::trans('auth.account_state_changed', [], 'system'));
             }
         });
 
@@ -498,7 +499,7 @@ final class AuthService
         );
 
         if ($revokedTokenHash === null) {
-            throw new NotFoundException('Online session not found');
+            throw new NotFoundException(Translator::trans('auth.online_session_not_found', [], 'system'));
         }
 
         $this->resolveSseNotifier()->revokeTokenSessions([$revokedTokenHash], 'session_revoked');
@@ -568,17 +569,19 @@ final class AuthService
         $newSessionVersion = TransactionManager::run(static function () use ($userId, $currentPassword, $newHash, $nowDb): int {
             $lockedRow = UserTable::findByIdForUpdate($userId);
             if ($lockedRow === null) {
-                throw new AuthException('Account does not exist');
+                throw new AuthException(Translator::trans('auth.account_not_found', [], 'system'));
             }
 
             if ((int) ($lockedRow[UserTable::STATUS] ?? 0) !== UserStatus::ENABLED->value) {
-                throw new AuthException('Account is disabled');
+                throw new AuthException(Translator::trans('auth.account_disabled', [], 'system'));
             }
 
             $storedHash = (string) ($lockedRow[UserTable::PASSWORD_HASH] ?? '');
             if ($storedHash === '' || !password_verify($currentPassword, $storedHash)) {
-                throw new ValidationException('The current_password is incorrect.', [
-                    'current_password' => ['The current_password is incorrect.'],
+                $message = Translator::trans('auth.current_password_incorrect', [], 'system');
+
+                throw new ValidationException($message, [
+                    'current_password' => [$message],
                 ]);
             }
 
@@ -592,7 +595,7 @@ final class AuthService
             );
 
             if ($affected !== 1) {
-                throw new AuthException('Password or session state changed concurrently');
+                throw new AuthException(Translator::trans('auth.password_or_session_changed', [], 'system'));
             }
 
             return $expectedVersion + 1;
@@ -727,22 +730,22 @@ final class AuthService
         if ($authContext->tokenHash() !== null) {
             $token = $this->resolveSessionStore()->getTokenPayload($authContext->tokenHash());
             if ($token === null || $token['user_id'] !== $userId) {
-                throw new AuthException('Invalid or expired access token');
+                throw new AuthException(Translator::trans('auth.invalid_or_expired_token', [], 'system'));
             }
             $expectedVersion = $token['session_version'];
         }
 
         $row = UserTable::findForAuthContext($userId);
         if ($row === null) {
-            throw new AuthException('Account does not exist');
+            throw new AuthException(Translator::trans('auth.account_not_found', [], 'system'));
         }
         if ((int) ($row[UserTable::STATUS] ?? 0) !== UserStatus::ENABLED->value) {
-            throw new AuthException('Account is disabled');
+            throw new AuthException(Translator::trans('auth.account_disabled', [], 'system'));
         }
 
         $activeVersion = (int) ($row[UserTable::SESSION_VERSION] ?? 1);
         if ($expectedVersion !== null && $activeVersion !== $expectedVersion) {
-            throw new AuthException('Session has been revoked');
+            throw new AuthException(Translator::trans('auth.session_revoked', [], 'system'));
         }
 
         return $activeVersion;

@@ -38,6 +38,7 @@ use Webman\Route;
  *     routes: string|null,
  *     migrations: string|null,
  *     seeds: string|null,
+ *     lang: string|null,
  *     permissions: list<string>,
  *     listeners: array<class-string, list<array{0: class-string, 1: string}>>,
  *     commands: list<class-string>,
@@ -99,6 +100,9 @@ final class ModuleRegistry
     /** @var list<ModuleMenuManifest> 按模块拓扑序与菜单父子拓扑序排列的只读菜单清单 */
     private array $orderedMenus = [];
 
+    /** @var array<string, ModuleMenuManifest> 按 code 索引的只读菜单清单（供方案 A1 标题比对） */
+    private array $menusByCode = [];
+
     /** @var array<string, AuditLog|null> 启动期预解析的 Controller::action => #[AuditLog] 只读映射 */
     private array $auditLogMap = [];
 
@@ -151,6 +155,7 @@ final class ModuleRegistry
         $this->permissionOwners = [];
         $this->commandOwners = [];
         $this->orderedMenus = [];
+        $this->menusByCode = [];
         $this->auditLogMap = [];
         $this->booted = false;
 
@@ -259,6 +264,33 @@ final class ModuleRegistry
     public function menus(): array
     {
         return $this->orderedMenus;
+    }
+
+    /**
+     * 按菜单稳定键 code 查找模块清单中的内置菜单定义（未声明时返回 null）。
+     *
+     * @return ModuleMenuManifest|null
+     */
+    public function findMenuManifestByCode(string $code): ?array
+    {
+        return $this->menusByCode[$code] ?? null;
+    }
+
+    /**
+     * 按模块拓扑顺序返回全部已声明的多语言目录映射（moduleName => langDir）。
+     *
+     * @return array<string, string>
+     */
+    public function langDirectories(): array
+    {
+        $dirs = [];
+        foreach ($this->orderedModules() as $module) {
+            if ($module['lang'] !== null) {
+                $dirs[$module['name']] = $module['lang'];
+            }
+        }
+
+        return $dirs;
     }
 
     /**
@@ -602,6 +634,18 @@ final class ModuleRegistry
             }
         }
 
+        $lang = $raw['lang'] ?? null;
+        if ($lang !== null) {
+            if (!is_string($lang) || $lang === '' || !is_dir($lang)) {
+                throw new ModuleConfigException(sprintf(
+                    'Invalid or missing lang directory "%s" in module "%s" (%s).',
+                    is_scalar($lang) ? (string) $lang : gettype($lang),
+                    $name,
+                    $source
+                ));
+            }
+        }
+
         $permissions = $this->parseStringList($raw['permissions'] ?? [], 'permissions', $source);
         foreach ($permissions as $permission) {
             if (!self::isValidPermissionFormat($permission)) {
@@ -657,6 +701,7 @@ final class ModuleRegistry
             'routes' => $routes,
             'migrations' => $migrations,
             'seeds' => $seeds,
+            'lang' => $lang,
             'permissions' => $permissions,
             'listeners' => $listeners,
             'commands' => $commands,
@@ -1043,6 +1088,7 @@ final class ModuleRegistry
 
         if ($byCode === []) {
             $this->orderedMenus = [];
+            $this->menusByCode = [];
 
             return;
         }
@@ -1165,6 +1211,7 @@ final class ModuleRegistry
         }
 
         $this->orderedMenus = $ordered;
+        $this->menusByCode = $byCode;
     }
 
     /**

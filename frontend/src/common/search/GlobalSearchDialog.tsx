@@ -1,5 +1,6 @@
 import { CornerDownLeft, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { MenuIcon } from '@/common/components/MenuIcon';
 import {
   Command,
@@ -126,6 +127,7 @@ function GlobalSearchDialogBody({
   onCloseByCancel,
   onCloseByNavigation,
 }: GlobalSearchDialogBodyProps) {
+  const { t } = useTranslation('common');
   const [query, setQuery] = useState('');
   const commandRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -193,7 +195,7 @@ function GlobalSearchDialogBody({
   return (
     <Command
       ref={commandRef}
-      label="搜索菜单输入框"
+      label={t('search.inputAria')}
       shouldFilter={false}
       loop
       vimBindings={false}
@@ -210,8 +212,8 @@ function GlobalSearchDialogBody({
     >
       <CommandInput
         ref={inputRef}
-        aria-label="搜索菜单输入框"
-        placeholder="搜索菜单名称、目录或路径..."
+        aria-label={t('search.inputAria')}
+        placeholder={t('search.inputPlaceholder')}
         value={query}
         onValueChange={setQuery}
         endAddon={
@@ -219,7 +221,7 @@ function GlobalSearchDialogBody({
             {query !== '' ? (
               <InputGroupButton
                 size="icon-xs"
-                aria-label="清空搜索关键词"
+                aria-label={t('search.clearKeywordAria')}
                 onClick={() => {
                   setQuery('');
                   inputRef.current?.focus();
@@ -234,12 +236,12 @@ function GlobalSearchDialogBody({
       />
 
       <CommandList
-        label="菜单搜索结果"
+        label={t('search.resultsAria')}
         data-slot="global-search-results"
         className="min-h-0 max-h-none flex-1 overflow-y-auto p-1"
       >
         <CommandEmpty className="py-10 text-muted-foreground">
-          <span role="status">未找到匹配的菜单</span>
+          <span role="status">{t('search.empty')}</span>
         </CommandEmpty>
 
         {groups.map((group) => (
@@ -272,8 +274,8 @@ function GlobalSearchDialogBody({
       </CommandList>
 
       <div className="flex shrink-0 items-center justify-between border-t bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground">
-        <span>↑↓ 选择 · Enter 打开 · Esc 关闭</span>
-        <span>共 {flatItems.length} 项</span>
+        <span>{t('search.footerHints')}</span>
+        <span>{t('search.footerTotal', { count: flatItems.length })}</span>
       </div>
     </Command>
   );
@@ -293,6 +295,7 @@ export function GlobalSearchDialog({
   canSelectPath,
   onSelectPath,
 }: GlobalSearchDialogProps) {
+  const { t } = useTranslation('common');
   const restoreFocusElRef = useRef<HTMLElement | null>(null);
   const closedByNavigationRef = useRef(false);
   const wasOpenRef = useRef(false);
@@ -334,9 +337,9 @@ export function GlobalSearchDialog({
         showCloseButton={false}
         className="flex max-h-[min(75vh,560px)] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg"
       >
-        <DialogTitle className="sr-only">全局菜单搜索</DialogTitle>
+        <DialogTitle className="sr-only">{t('search.dialogTitle')}</DialogTitle>
         <DialogDescription className="sr-only">
-          输入菜单名称、目录或路径快速跳转目标页面
+          {t('search.dialogDescription')}
         </DialogDescription>
 
         {open ? (

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\common\auth;
 
 use app\common\exception\AuthException;
+use app\common\i18n\Translator;
 use Webman\Http\Request;
 
 /**
@@ -14,6 +15,6 @@ final class DenyAllAuthenticator implements AuthenticatorInterface
 {
     public function authenticate(Request $request): AuthContext
     {
-        throw new AuthException('Authentication required');
+        throw new AuthException(Translator::trans('auth.authentication_required'));
     }
 }

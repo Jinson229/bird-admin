@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { ErrorView, LoadingView } from '@/common/components/StateViews';
 import { ApiError } from '@/common/http/errors';
 import { formatDateTime } from '@/common/utils/dateTime';
@@ -11,6 +12,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { getOpsLoginLog, getOpsOperationLog } from '../api/logs';
+import { resolveAuditActionLabel } from '../auditActionLabel';
 import type { OpsId } from '../types';
 
 /**
@@ -47,6 +49,8 @@ function DetailRow({ label, value }: { readonly label: string; readonly value: R
 
 /** 审计日志只读详情弹窗（登录日志 / 操作日志通用），按需拉取详情载荷并支持 JSON 格式化回退展示。 */
 export function LogDetailDialog({ mode, logId, open, onOpenChange }: LogDetailDialogProps) {
+  const { t } = useTranslation(['ops', 'common']);
+
   const loginQuery = useQuery({
     queryKey: ['ops', 'login-log-detail', logId !== null ? String(logId) : ''],
     queryFn: ({ signal }) => {
@@ -77,18 +81,22 @@ export function LogDetailDialog({ mode, logId, open, onOpenChange }: LogDetailDi
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>{mode === 'login' ? '登录日志详情' : '操作日志详情'}</DialogTitle>
+          <DialogTitle>
+            {mode === 'login'
+              ? t('ops:detailDialog.loginTitle')
+              : t('ops:detailDialog.operationTitle')}
+          </DialogTitle>
           <DialogDescription>
-            {logId !== null ? `记录 ID: #${String(logId)}` : ''}
+            {logId !== null ? t('ops:detailDialog.recordId', { id: String(logId) }) : ''}
           </DialogDescription>
         </DialogHeader>
 
         {activeQuery.isPending ? (
-          <LoadingView label="正在加载日志详情..." />
+          <LoadingView label={t('ops:detailDialog.loading')} />
         ) : activeQuery.isError ? (
           <ErrorView
-            title="加载日志详情失败"
-            message={errorObj instanceof Error ? errorObj.message : '请稍后重试'}
+            title={t('ops:detailDialog.loadErrorTitle')}
+            message={errorObj instanceof Error ? errorObj.message : t('common:states.errorMessage')}
             requestId={errorRequestId}
             onRetry={() => {
               void activeQuery.refetch();
@@ -96,27 +104,36 @@ export function LogDetailDialog({ mode, logId, open, onOpenChange }: LogDetailDi
           />
         ) : mode === 'login' && loginQuery.data ? (
           <div className="space-y-1">
-            <DetailRow label="用户名" value={loginQuery.data.username || '-'} />
-            <DetailRow label="昵称" value={loginQuery.data.nickname ?? '-'} />
+            <DetailRow label={t('ops:detailDialog.username')} value={loginQuery.data.username || '-'} />
+            <DetailRow label={t('ops:detailDialog.nickname')} value={loginQuery.data.nickname ?? '-'} />
             <DetailRow
-              label="动作"
-              value={loginQuery.data.action === 'logout' ? '退出登录' : '账号登录'}
+              label={t('ops:detailDialog.action')}
+              value={
+                loginQuery.data.action === 'logout'
+                  ? t('ops:loginLogs.filters.logout')
+                  : t('ops:loginLogs.filters.login')
+              }
             />
             <DetailRow
-              label="结果"
+              label={t('ops:detailDialog.result')}
               value={
                 <Badge variant={loginQuery.data.status === 1 ? 'default' : 'destructive'}>
-                  {loginQuery.data.status === 1 ? '成功' : '失败'}
+                  {loginQuery.data.status === 1
+                    ? t('ops:loginLogs.filters.success')
+                    : t('ops:loginLogs.filters.failed')}
                 </Badge>
               }
             />
-            <DetailRow label="失败原因" value={loginQuery.data.reason || '-'} />
-            <DetailRow label="客户端 IP" value={loginQuery.data.client_ip || '-'} />
+            <DetailRow label={t('ops:detailDialog.reason')} value={loginQuery.data.reason || '-'} />
+            <DetailRow label={t('ops:detailDialog.clientIp')} value={loginQuery.data.client_ip || '-'} />
             <DetailRow
               label="X-Request-Id"
               value={<code className="text-xs">{loginQuery.data.request_id ?? '-'}</code>}
             />
-            <DetailRow label="记录时间" value={formatDateTime(loginQuery.data.created_at)} />
+            <DetailRow
+              label={t('ops:detailDialog.createdAt')}
+              value={formatDateTime(loginQuery.data.created_at)}
+            />
             <DetailRow
               label="User-Agent"
               value={
@@ -129,11 +146,14 @@ export function LogDetailDialog({ mode, logId, open, onOpenChange }: LogDetailDi
         ) : mode === 'operation' && operationQuery.data ? (
           <div className="space-y-1">
             <DetailRow
-              label="操作描述"
-              value={operationQuery.data.action_label || operationQuery.data.route_name || '-'}
+              label={t('ops:detailDialog.actionLabel')}
+              value={resolveAuditActionLabel(
+                operationQuery.data.action_label,
+                operationQuery.data.route_name
+              )}
             />
             <DetailRow
-              label="操作人"
+              label={t('ops:detailDialog.operator')}
               value={
                 operationQuery.data.nickname
                   ? `${operationQuery.data.username} (${operationQuery.data.nickname})`
@@ -141,17 +161,23 @@ export function LogDetailDialog({ mode, logId, open, onOpenChange }: LogDetailDi
               }
             />
             <DetailRow
-              label="请求接口"
+              label={t('ops:detailDialog.endpoint')}
               value={
                 <span className="font-mono text-xs">
                   {operationQuery.data.method} {operationQuery.data.path}
                 </span>
               }
             />
-            <DetailRow label="路由名称" value={operationQuery.data.route_name ?? '-'} />
-            <DetailRow label="权限码" value={operationQuery.data.permission_code ?? '-'} />
             <DetailRow
-              label="响应状态"
+              label={t('ops:detailDialog.routeName')}
+              value={operationQuery.data.route_name ?? '-'}
+            />
+            <DetailRow
+              label={t('ops:detailDialog.permissionCode')}
+              value={operationQuery.data.permission_code ?? '-'}
+            />
+            <DetailRow
+              label={t('ops:detailDialog.responseStatus')}
               value={
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge
@@ -165,15 +191,24 @@ export function LogDetailDialog({ mode, logId, open, onOpenChange }: LogDetailDi
                 </div>
               }
             />
-            <DetailRow label="错误摘要" value={operationQuery.data.error_message || '-'} />
-            <DetailRow label="客户端 IP" value={operationQuery.data.client_ip || '-'} />
+            <DetailRow
+              label={t('ops:detailDialog.errorMessage')}
+              value={operationQuery.data.error_message || '-'}
+            />
+            <DetailRow
+              label={t('ops:detailDialog.clientIp')}
+              value={operationQuery.data.client_ip || '-'}
+            />
             <DetailRow
               label="X-Request-Id"
               value={<code className="text-xs">{operationQuery.data.request_id ?? '-'}</code>}
             />
-            <DetailRow label="记录时间" value={formatDateTime(operationQuery.data.created_at)} />
             <DetailRow
-              label="查询参数"
+              label={t('ops:detailDialog.createdAt')}
+              value={formatDateTime(operationQuery.data.created_at)}
+            />
+            <DetailRow
+              label={t('ops:detailDialog.requestQuery')}
               value={
                 <pre
                   data-testid="detail-request-query"
@@ -184,7 +219,7 @@ export function LogDetailDialog({ mode, logId, open, onOpenChange }: LogDetailDi
               }
             />
             <DetailRow
-              label="请求体"
+              label={t('ops:detailDialog.requestBody')}
               value={
                 <pre
                   data-testid="detail-request-body"

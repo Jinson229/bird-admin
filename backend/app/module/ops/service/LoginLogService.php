@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\module\ops\service;
 
 use app\common\exception\NotFoundException;
+use app\common\i18n\Translator;
 use app\module\ops\table\LoginLogTable;
 use app\module\system\api\UserApi;
 use support\Container;
@@ -98,7 +99,7 @@ final class LoginLogService
     {
         $row = LoginLogTable::find($id, LoginLogTable::DETAIL_COLUMNS);
         if ($row === null) {
-            throw new NotFoundException('Login log not found');
+            throw new NotFoundException(Translator::trans('login_log.not_found', [], 'ops'));
         }
 
         $nickMap = $this->loadNicknamesForRows([$row]);

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\module\system\validator;
 
 use app\common\exception\ValidationException;
+use app\common\i18n\Translator;
 use app\common\validation\BaseValidator;
 
 /**
@@ -30,8 +31,10 @@ final class ChangePasswordValidator extends BaseValidator
         $newPassword = (string) $validated['new_password'];
 
         if ($currentPassword === $newPassword) {
-            throw new ValidationException('The new_password must be different from current_password.', [
-                'new_password' => ['The new_password must be different from current_password.'],
+            $message = Translator::trans('custom_rules.new_password_different', [], 'system_validation');
+
+            throw new ValidationException($message, [
+                'new_password' => [$message],
             ]);
         }
 

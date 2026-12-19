@@ -1,3 +1,4 @@
+import type { SupportedLocale } from '@/common/i18n/types';
 import {
   Activity,
   Bell,
@@ -63,6 +64,30 @@ export const MENU_ICON_LABELS: Readonly<Record<MenuIconName, string>> = {
   ClipboardList: '任务清单 (ClipboardList)',
   SlidersHorizontal: '参数配置 (SlidersHorizontal)',
 };
+
+export const MENU_ICON_LABELS_EN: Readonly<Record<MenuIconName, string>> = {
+  LayoutDashboard: 'Dashboard (LayoutDashboard)',
+  Settings: 'Settings (Settings)',
+  Users: 'Users (Users)',
+  Building2: 'Organization (Building2)',
+  Menu: 'Navigation Menu (Menu)',
+  Shield: 'Security & Roles (Shield)',
+  FolderKanban: 'Directory (FolderKanban)',
+  FileText: 'Documents & Logs (FileText)',
+  KeyRound: 'Auth & Keys (KeyRound)',
+  Lock: 'Access Lock (Lock)',
+  Layers: 'Layers (Layers)',
+  Database: 'Database (Database)',
+  Activity: 'Monitoring (Activity)',
+  Bell: 'Notifications (Bell)',
+  ClipboardList: 'Audit List (ClipboardList)',
+  SlidersHorizontal: 'Configuration (SlidersHorizontal)',
+};
+
+/** 按当前语言返回白名单图标的可读展示名称。 */
+export function getMenuIconLabel(iconName: MenuIconName, locale: SupportedLocale): string {
+  return locale === 'en-US' ? MENU_ICON_LABELS_EN[iconName] : MENU_ICON_LABELS[iconName];
+}
 
 /**
  * 根据后端下发的图标名称返回对应 Lucide 组件；未知或空图标安全回退至 FolderKanban。

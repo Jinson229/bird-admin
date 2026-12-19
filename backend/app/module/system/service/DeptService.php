@@ -9,6 +9,7 @@ use app\common\database\TransactionManager;
 use app\common\exception\ConflictException;
 use app\common\exception\NotFoundException;
 use app\common\exception\ValidationException;
+use app\common\i18n\Translator;
 use app\module\system\enum\UserStatus;
 use app\module\system\table\DeptTable;
 use app\module\system\table\RbacMetaTable;
@@ -95,7 +96,7 @@ final class DeptService
     {
         $row = DeptTable::find($id);
         if ($row === null) {
-            throw new NotFoundException('Department not found');
+            throw new NotFoundException(Translator::trans('dept.not_found', [], 'system'));
         }
 
         return DeptTable::normalizeRow($row);
@@ -118,14 +119,16 @@ final class DeptService
                 $ancestors = '/';
                 if ($parentId !== null) {
                     if (!isset($locked[$parentId])) {
-                        throw new ValidationException('Parent department does not exist.', [
-                            'parent_id' => ['The selected parent department does not exist.'],
+                        $message = Translator::trans('dept.parent_not_found', [], 'system');
+
+                        throw new ValidationException($message, [
+                            'parent_id' => [$message],
                         ]);
                     }
 
                     $parent = $locked[$parentId];
                     if ($data['status'] === UserStatus::ENABLED->value && (int) $parent[DeptTable::STATUS] !== UserStatus::ENABLED->value) {
-                        throw new ConflictException('Cannot create an enabled department under a disabled parent department');
+                        throw new ConflictException(Translator::trans('dept.cannot_create_enabled_under_disabled', [], 'system'));
                     }
 
                     $ancestors = ((string) $parent[DeptTable::ANCESTORS]) . $parentId . '/';
@@ -151,7 +154,7 @@ final class DeptService
             });
         } catch (QueryException $e) {
             if (BaseTable::isDuplicateKeyException($e)) {
-                throw new ConflictException('A sibling department with the same name already exists', 40900, $e);
+                throw new ConflictException(Translator::trans('dept.sibling_name_exists', [], 'system'), 40900, $e);
             }
 
             throw $e;
@@ -182,7 +185,7 @@ final class DeptService
             TransactionManager::run(function () use ($id, $data): void {
                 $locked = DeptTable::lockAllForUpdate();
                 if (!isset($locked[$id])) {
-                    throw new NotFoundException('Department not found');
+                    throw new NotFoundException(Translator::trans('dept.not_found', [], 'system'));
                 }
 
                 $current = $locked[$id];
@@ -196,22 +199,24 @@ final class DeptService
 
                 if ($targetParentId !== null) {
                     if ($targetParentId === $id) {
-                        throw new ConflictException('A department cannot be its own parent');
+                        throw new ConflictException(Translator::trans('dept.cannot_be_own_parent', [], 'system'));
                     }
                     if (!isset($locked[$targetParentId])) {
-                        throw new ValidationException('Parent department does not exist.', [
-                            'parent_id' => ['The selected parent department does not exist.'],
+                        $message = Translator::trans('dept.parent_not_found', [], 'system');
+
+                        throw new ValidationException($message, [
+                            'parent_id' => [$message],
                         ]);
                     }
 
                     $targetParent = $locked[$targetParentId];
                     $targetParentAncestors = (string) $targetParent[DeptTable::ANCESTORS];
                     if (str_starts_with($targetParentAncestors, $oldPrefix)) {
-                        throw new ConflictException('Cannot move a department under one of its descendants');
+                        throw new ConflictException(Translator::trans('dept.cannot_move_under_descendant', [], 'system'));
                     }
 
                     if ($data['status'] === UserStatus::ENABLED->value && (int) $targetParent[DeptTable::STATUS] !== UserStatus::ENABLED->value) {
-                        throw new ConflictException('Cannot enable or move an enabled department under a disabled parent department');
+                        throw new ConflictException(Translator::trans('dept.cannot_enable_under_disabled_parent', [], 'system'));
                     }
 
                     $newAncestors = $targetParentAncestors . $targetParentId . '/';
@@ -229,7 +234,7 @@ final class DeptService
                             str_starts_with((string) $candidateRow[DeptTable::ANCESTORS], $oldPrefix)
                             && (int) $candidateRow[DeptTable::STATUS] === UserStatus::ENABLED->value
                         ) {
-                            throw new ConflictException('Cannot disable a department while it still has enabled sub-departments');
+                            throw new ConflictException(Translator::trans('dept.cannot_disable_with_enabled_children', [], 'system'));
                         }
                     }
                 }
@@ -282,7 +287,7 @@ final class DeptService
             });
         } catch (QueryException $e) {
             if (BaseTable::isDuplicateKeyException($e)) {
-                throw new ConflictException('A sibling department with the same name already exists', 40900, $e);
+                throw new ConflictException(Translator::trans('dept.sibling_name_exists', [], 'system'), 40900, $e);
             }
 
             throw $e;
@@ -300,7 +305,7 @@ final class DeptService
         TransactionManager::run(static function () use ($id): void {
             $locked = DeptTable::lockAllForUpdate();
             if (!isset($locked[$id])) {
-                throw new NotFoundException('Department not found');
+                throw new NotFoundException(Translator::trans('dept.not_found', [], 'system'));
             }
 
             foreach ($locked as $candidateId => $candidateRow) {
@@ -308,16 +313,16 @@ final class DeptService
                     continue;
                 }
                 if (isset($candidateRow[DeptTable::PARENT_ID]) && (int) $candidateRow[DeptTable::PARENT_ID] === $id) {
-                    throw new ConflictException('Cannot delete a department that still has sub-departments');
+                    throw new ConflictException(Translator::trans('dept.cannot_delete_with_children', [], 'system'));
                 }
             }
 
             if (RoleDeptTable::existsByDeptIdForShare($id)) {
-                throw new ConflictException('Cannot delete a department that is referenced by role custom data scope');
+                throw new ConflictException(Translator::trans('dept.cannot_delete_referenced_by_role', [], 'system'));
             }
 
             if (UserTable::existsByDeptIdForShare($id)) {
-                throw new ConflictException('Cannot delete a department that still has assigned administrators');
+                throw new ConflictException(Translator::trans('dept.cannot_delete_with_users', [], 'system'));
             }
 
             DeptTable::deleteById($id);
@@ -451,7 +456,7 @@ final class DeptService
             }
             $candidateParent = isset($row[DeptTable::PARENT_ID]) ? (int) $row[DeptTable::PARENT_ID] : null;
             if ($candidateParent === $parentId && mb_strtolower((string) $row[DeptTable::NAME]) === $normalizedTarget) {
-                throw new ConflictException('A sibling department with the same name already exists');
+                throw new ConflictException(Translator::trans('dept.sibling_name_exists', [], 'system'));
             }
         }
     }
@@ -459,8 +464,10 @@ final class DeptService
     private static function assertAncestorsLength(string $ancestors): void
     {
         if (strlen($ancestors) > DeptTable::MAX_ANCESTORS_LENGTH) {
-            throw new ValidationException('Department hierarchy path exceeds the maximum length of 512 bytes.', [
-                'parent_id' => ['Moving or creating this department would exceed the 512-byte ancestors path limit.'],
+            $message = Translator::trans('dept.hierarchy_path_too_long', [], 'system');
+
+            throw new ValidationException($message, [
+                'parent_id' => [$message],
             ]);
         }
     }

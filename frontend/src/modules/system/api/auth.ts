@@ -1,4 +1,9 @@
-import { mapBackendAuthUser, type AuthUser, type BackendAuthUser } from '@/common/auth/AuthProvider';
+import {
+  mapBackendAuthUser,
+  resolveMenusLocaleFromMeta,
+  type AuthUserWithLocale,
+  type BackendAuthUser,
+} from '@/common/auth/AuthProvider';
 import { httpClient } from '@/common/http/client';
 import type {
   BackendLoginResponse,
@@ -12,25 +17,34 @@ import type {
 
 /**
  * 管理员登录：显式跳过全局 401 清理拦截，将密码错误/限流错误留给登录表单呈现，
- * 并显式映射后端 is_super_admin -> isSuperAdmin。
+ * 显式映射后端 is_super_admin -> isSuperAdmin，并透传响应 Content-Language / 请求语言快照。
  */
 export async function loginAdmin(username: string, password: string): Promise<LoginResult> {
-  const raw = await httpClient.post<BackendLoginResponse>(
-    '/api/v1/auth/login',
-    { username, password },
-    { skipUnauthorizedHandler: true }
-  );
+  const { data: raw, contentLanguage, requestLocale } =
+    await httpClient.requestWithMeta<BackendLoginResponse>('/api/v1/auth/login', {
+      method: 'POST',
+      body: { username, password },
+      skipUnauthorizedHandler: true,
+    });
 
   return {
     accessToken: raw.access_token,
     expiresIn: raw.expires_in,
     user: mapBackendAuthUser(raw.user),
+    menusLocale: resolveMenusLocaleFromMeta(contentLanguage, requestLocale),
   };
 }
 
-export async function fetchCurrentAdmin(signal?: AbortSignal): Promise<AuthUser> {
-  const raw = await httpClient.get<BackendAuthUser>('/api/v1/auth/me', { signal });
-  return mapBackendAuthUser(raw);
+export async function fetchCurrentAdmin(signal?: AbortSignal): Promise<AuthUserWithLocale> {
+  const { data: raw, contentLanguage, requestLocale } =
+    await httpClient.requestWithMeta<BackendAuthUser>('/api/v1/auth/me', {
+      method: 'GET',
+      signal,
+    });
+  return {
+    user: mapBackendAuthUser(raw),
+    menusLocale: resolveMenusLocaleFromMeta(contentLanguage, requestLocale),
+  };
 }
 
 export async function logoutAdmin(): Promise<void> {

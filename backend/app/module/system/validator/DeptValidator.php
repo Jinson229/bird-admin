@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\module\system\validator;
 
 use app\common\exception\ValidationException;
+use app\common\i18n\Translator;
 use app\common\validation\BaseValidator;
 use app\module\system\enum\UserStatus;
 
@@ -43,11 +44,11 @@ final class DeptValidator extends BaseValidator
         $name = null;
         if (array_key_exists('name', $query) && $query['name'] !== null && $query['name'] !== '') {
             if (!is_string($query['name'])) {
-                $errors['name'][] = 'The name filter must be a string.';
+                $errors['name'][] = Translator::trans('custom_rules.filter_string', ['field' => Translator::trans('attributes.name', [], 'system_validation')], 'system_validation');
             } else {
                 $trimmed = trim($query['name']);
                 if (mb_strlen($trimmed) > 64) {
-                    $errors['name'][] = 'The name filter may not be greater than 64 characters.';
+                    $errors['name'][] = Translator::trans('custom_rules.filter_max_64', ['field' => Translator::trans('attributes.name', [], 'system_validation')], 'system_validation');
                 } elseif ($trimmed !== '') {
                     $name = $trimmed;
                 }
@@ -58,11 +59,11 @@ final class DeptValidator extends BaseValidator
         if (array_key_exists('status', $query) && $query['status'] !== null && $query['status'] !== '') {
             $rawStatus = $query['status'];
             if (is_bool($rawStatus) || (!is_int($rawStatus) && (!is_string($rawStatus) || preg_match('/^[01]$/', trim($rawStatus)) !== 1))) {
-                $errors['status'][] = 'The status filter must be 0 or 1.';
+                $errors['status'][] = Translator::trans('custom_rules.filter_status_binary', [], 'system_validation');
             } else {
                 $parsed = is_int($rawStatus) ? $rawStatus : (int) trim($rawStatus);
                 if ($parsed !== 0 && $parsed !== 1) {
-                    $errors['status'][] = 'The status filter must be 0 or 1.';
+                    $errors['status'][] = Translator::trans('custom_rules.filter_status_binary', [], 'system_validation');
                 } else {
                     $status = $parsed;
                 }
@@ -177,16 +178,16 @@ final class DeptValidator extends BaseValidator
         if (array_key_exists('parent_id', $prepared) && $prepared['parent_id'] !== null) {
             $rawParent = $prepared['parent_id'];
             if (is_bool($rawParent) || $rawParent === '' || (!is_int($rawParent) && (!is_string($rawParent) || preg_match('/^[1-9]\d*$/', trim($rawParent)) !== 1))) {
-                $extraErrors['parent_id'][] = 'The parent_id field must be a positive integer or null.';
+                $extraErrors['parent_id'][] = Translator::trans('custom_rules.parent_id_positive_or_null', [], 'system_validation');
             }
         }
 
         if (array_key_exists('sort', $prepared) && $prepared['sort'] !== null && is_bool($prepared['sort'])) {
-            $extraErrors['sort'][] = 'The sort field must be an integer between 0 and 99999.';
+            $extraErrors['sort'][] = Translator::trans('custom_rules.sort_range', [], 'system_validation');
         }
 
         if (array_key_exists('status', $prepared) && is_bool($prepared['status'])) {
-            $extraErrors['status'][] = 'The status field must be 0 or 1.';
+            $extraErrors['status'][] = Translator::trans('custom_rules.status_zero_or_one', [], 'system_validation');
         }
 
         try {

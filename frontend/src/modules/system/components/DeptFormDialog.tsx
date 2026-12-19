@@ -3,11 +3,13 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { ClearableInput } from '@/common/components/ClearableInput';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { ClearableTextarea } from '@/common/components/ClearableTextarea';
 import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
+import { useRevalidateErrorsOnLocaleChange } from '@/common/forms/useRevalidateErrorsOnLocaleChange';
 import { ApiError } from '@/common/http/errors';
 import { useSubmitLock } from '@/common/navigation/TabsProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -32,7 +34,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { createSystemDept, updateSystemDept } from '../api/depts';
 import {
   collectSelfAndDescendantIds,
-  deptFormSchema,
+  createDeptFormSchema,
   flattenDeptTreeOptions,
   type DeptFormValues,
   type DeptTreeNode,
@@ -43,11 +45,6 @@ const CREATE_DEPT_MUTATION_KEY = ['system', 'depts', 'create'] as const;
 const UPDATE_DEPT_MUTATION_KEY = ['system', 'depts', 'update'] as const;
 
 const ROOT_PARENT_VALUE = 'root';
-
-const DEPT_STATUS_ITEMS: Record<'1' | '0', string> = {
-  '1': '启用',
-  '0': '禁用',
-};
 
 export interface DeptFormDialogProps {
   open: boolean;
@@ -75,7 +72,18 @@ function DeptFormBody({
   onClose: () => void;
   onSaved: (savedDept: DeptTreeNode) => void;
 }) {
+  const { t } = useTranslation(['system', 'common']);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const schema = useMemo(() => createDeptFormSchema((key) => t(`system:${key}`)), [t]);
+
+  const deptStatusItems = useMemo<Record<'1' | '0', string>>(
+    () => ({
+      '1': t('common:status.enabled'),
+      '0': t('common:status.disabled'),
+    }),
+    [t]
+  );
 
   const disabledIds = useMemo(() => {
     if (!editingDept) {
@@ -90,12 +98,12 @@ function DeptFormBody({
   );
 
   const parentItemsMap = useMemo(() => {
-    const map: Record<string, string> = { [ROOT_PARENT_VALUE]: '无（作为根部门）' };
+    const map: Record<string, string> = { [ROOT_PARENT_VALUE]: t('system:depts.form.rootNode') };
     for (const opt of parentOptions) {
       map[opt.id] = opt.label;
     }
     return map;
-  }, [parentOptions]);
+  }, [parentOptions, t]);
 
   const initialParentValue = editingDept
     ? editingDept.parent_id !== null
@@ -110,9 +118,10 @@ function DeptFormBody({
     control,
     handleSubmit,
     setError,
+    trigger,
     formState: { errors },
   } = useForm<DeptFormValues>({
-    resolver: zodResolver(deptFormSchema),
+    resolver: zodResolver(schema),
     defaultValues: {
       name: editingDept?.name ?? '',
       parent_id: initialParentValue,
@@ -120,6 +129,12 @@ function DeptFormBody({
       status: editingDept?.status === 0 ? '0' : '1',
       remark: editingDept?.remark ?? '',
     },
+  });
+
+  useRevalidateErrorsOnLocaleChange({
+    errors,
+    trigger,
+    disabled: isPending,
   });
 
   const onSubmit = handleSubmit(async (values) => {
@@ -137,7 +152,9 @@ function DeptFormBody({
       if (!saved) {
         return;
       }
-      notify.success(editingDept ? '部门信息已更新' : '部门创建成功');
+      notify.success(
+        editingDept ? t('system:depts.toasts.updated') : t('system:depts.toasts.created')
+      );
       onSaved(saved);
       onClose();
     } catch (err: unknown) {
@@ -145,10 +162,10 @@ function DeptFormBody({
         return;
       }
       if (err instanceof ApiError) {
-        setFormError(err.message || '保存失败');
+        setFormError(err.message || t('system:depts.form.saveFailed'));
         return;
       }
-      setFormError('网络异常，请稍后重试。');
+      setFormError(t('system:depts.form.networkError'));
     }
   });
 
@@ -163,7 +180,7 @@ function DeptFormBody({
         ) : null}
 
         <Field data-invalid={Boolean(errors.parent_id) || undefined}>
-          <FieldLabel htmlFor="dept-form-parent">上级部门</FieldLabel>
+          <FieldLabel htmlFor="dept-form-parent">{t('system:depts.form.parentLabel')}</FieldLabel>
           <Controller
             control={control}
             name="parent_id"
@@ -172,7 +189,7 @@ function DeptFormBody({
                 className="w-full"
                 hasValue={field.value !== ROOT_PARENT_VALUE}
                 disabled={isPending}
-                clearLabel="清除上级部门"
+                clearLabel={t('system:depts.form.clearParent')}
                 onClear={() => field.onChange(ROOT_PARENT_VALUE)}
               >
                 <Select
@@ -189,7 +206,9 @@ function DeptFormBody({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value={ROOT_PARENT_VALUE}>无（作为根部门）</SelectItem>
+                    <SelectItem value={ROOT_PARENT_VALUE}>
+                      {t('system:depts.form.rootNode')}
+                    </SelectItem>
                     {parentOptions.map((opt) => (
                       <SelectItem key={opt.id} value={opt.id} disabled={opt.disabled}>
                         {opt.label}
@@ -204,11 +223,11 @@ function DeptFormBody({
         </Field>
 
         <Field data-invalid={Boolean(errors.name) || undefined}>
-          <FieldLabel htmlFor="dept-form-name">部门名称</FieldLabel>
+          <FieldLabel htmlFor="dept-form-name">{t('system:depts.form.nameLabel')}</FieldLabel>
           <ClearableInput
             id="dept-form-name"
-            placeholder="例如：研发中心"
-            clearLabel="清除部门名称"
+            placeholder={t('system:depts.form.namePlaceholder')}
+            clearLabel={t('system:depts.form.clearName')}
             aria-invalid={Boolean(errors.name)}
             disabled={isPending}
             {...register('name')}
@@ -218,7 +237,7 @@ function DeptFormBody({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field data-invalid={Boolean(errors.sort) || undefined}>
-            <FieldLabel htmlFor="dept-form-sort">排序号</FieldLabel>
+            <FieldLabel htmlFor="dept-form-sort">{t('system:depts.form.sortLabel')}</FieldLabel>
             <Input
               id="dept-form-sort"
               type="number"
@@ -232,13 +251,13 @@ function DeptFormBody({
           </Field>
 
           <Field data-invalid={Boolean(errors.status) || undefined}>
-            <FieldLabel htmlFor="dept-form-status">状态</FieldLabel>
+            <FieldLabel htmlFor="dept-form-status">{t('system:depts.form.statusLabel')}</FieldLabel>
             <Controller
               control={control}
               name="status"
               render={({ field }) => (
                 <Select
-                  items={DEPT_STATUS_ITEMS}
+                  items={deptStatusItems}
                   value={field.value}
                   onValueChange={(val) => {
                     if (val === '0' || val === '1') {
@@ -251,8 +270,8 @@ function DeptFormBody({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="1">启用</SelectItem>
-                    <SelectItem value="0">禁用</SelectItem>
+                    <SelectItem value="1">{t('common:status.enabled')}</SelectItem>
+                    <SelectItem value="0">{t('common:status.disabled')}</SelectItem>
                   </SelectContent>
                 </Select>
               )}
@@ -262,11 +281,11 @@ function DeptFormBody({
         </div>
 
         <Field data-invalid={Boolean(errors.remark) || undefined}>
-          <FieldLabel htmlFor="dept-form-remark">备注</FieldLabel>
+          <FieldLabel htmlFor="dept-form-remark">{t('system:depts.form.remarkLabel')}</FieldLabel>
           <ClearableTextarea
             id="dept-form-remark"
-            placeholder="可选，不超过 255 字符"
-            clearLabel="清除备注"
+            placeholder={t('system:depts.form.remarkPlaceholder')}
+            clearLabel={t('system:depts.form.clearRemark')}
             aria-invalid={Boolean(errors.remark)}
             disabled={isPending}
             {...register('remark')}
@@ -277,18 +296,18 @@ function DeptFormBody({
 
       <DialogFooter>
         <Button type="button" variant="outline" disabled={isPending} onClick={onClose}>
-          取消
+          {t('common:actions.cancel')}
         </Button>
         <Button type="submit" disabled={isPending}>
           {isPending ? (
             <>
               <Spinner aria-hidden="true" />
-              提交中...
+              {t('common:actions.submitting')}
             </>
           ) : editingDept ? (
-            '保存修改'
+            t('common:actions.save')
           ) : (
-            '确认创建'
+            t('common:actions.create')
           )}
         </Button>
       </DialogFooter>
@@ -308,6 +327,7 @@ export function DeptFormDialog({
   onOpenChange,
   onSaved,
 }: DeptFormDialogProps) {
+  const { t } = useTranslation('system');
   const queryClient = useQueryClient();
 
   const createMutation = useMutation({
@@ -349,7 +369,9 @@ export function DeptFormDialog({
     <Dialog open={open} onOpenChange={handleOpenChange} disablePointerDismissal={isPending}>
       <DialogContent showCloseButton={!isPending} className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{editingDept ? '编辑部门' : '新建部门'}</DialogTitle>
+          <DialogTitle>
+            {editingDept ? t('depts.form.editTitle') : t('depts.form.createTitle')}
+          </DialogTitle>
         </DialogHeader>
 
         {open ? (

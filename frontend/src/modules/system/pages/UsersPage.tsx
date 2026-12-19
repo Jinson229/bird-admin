@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { MoreHorizontal, Plus, RefreshCw, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
 import { ClearableInput } from '@/common/components/ClearableInput';
@@ -60,25 +61,6 @@ import {
 
 type StatusFilterValue = 'all' | '1' | '0';
 
-const STATUS_FILTER_ITEMS: Record<StatusFilterValue, string> = {
-  all: '全部状态',
-  '1': '启用',
-  '0': '禁用',
-};
-
-const SORT_FIELD_ITEMS: Record<UserSortField, string> = {
-  id: '按 ID 排序',
-  username: '按用户名排序',
-  status: '按状态排序',
-  last_login_at: '按最近登录排序',
-  created_at: '按创建时间排序',
-};
-
-const SORT_DIR_ITEMS: Record<SortDirection, string> = {
-  desc: '降序',
-  asc: '升序',
-};
-
 type PendingConfirmAction =
   | { type: 'delete'; user: SystemUserRecord }
   | { type: 'kick'; user: SystemUserRecord }
@@ -121,8 +103,37 @@ function createInitialUsersPageState(): UsersPagePersistedState {
  * - 可选筛选（部门/角色/状态）提供独立一键清除入口，排序等必选项无清除入口。
  */
 export function UsersPage() {
+  const { t } = useTranslation(['system', 'common']);
   const queryClient = useQueryClient();
   const { hasPermission } = useAuth();
+
+  const statusFilterItems = useMemo<Record<StatusFilterValue, string>>(
+    () => ({
+      all: t('system:users.filters.allStatus'),
+      '1': t('system:users.filters.enabled'),
+      '0': t('system:users.filters.disabled'),
+    }),
+    [t]
+  );
+
+  const sortFieldItems = useMemo<Record<UserSortField, string>>(
+    () => ({
+      id: t('system:users.sort.id', { defaultValue: '按 ID 排序' }),
+      username: t('system:users.sort.username', { defaultValue: '按用户名排序' }),
+      status: t('system:users.sort.status', { defaultValue: '按状态排序' }),
+      last_login_at: t('system:users.sort.lastLoginAt', { defaultValue: '按最近登录排序' }),
+      created_at: t('system:users.sort.createdAt', { defaultValue: '按创建时间排序' }),
+    }),
+    [t]
+  );
+
+  const sortDirItems = useMemo<Record<SortDirection, string>>(
+    () => ({
+      desc: t('common:sort.desc', { defaultValue: '降序' }),
+      asc: t('common:sort.asc', { defaultValue: '升序' }),
+    }),
+    [t]
+  );
 
   const [pageState, setPageState] = useTabPageState('/system/users', createInitialUsersPageState);
   const { usernameInput, nicknameInput, statusInput, deptFilterInput, roleFilterInput, query } =
@@ -160,8 +171,8 @@ export function UsersPage() {
   const handleManualRefresh = useManualRefetch(usersQuery.refetch, {
     queryKey: usersQueryKey,
     id: 'refresh-users',
-    successMessage: '管理员列表已刷新',
-    errorMessage: '刷新管理员列表失败',
+    successMessage: t('common:actions.refresh'),
+    errorMessage: t('system:users.table.loadErrorTitle'),
   });
 
   useRestoreTabScroll('/system/users', !usersQuery.isPending);
@@ -190,20 +201,20 @@ export function UsersPage() {
   );
   const flatDeptFilterOptions = useMemo(() => flattenDeptTreeOptions(deptOptions), [deptOptions]);
   const deptFilterItemsMap = useMemo(() => {
-    const map: Record<string, string> = { all: '全部部门' };
+    const map: Record<string, string> = { all: t('system:users.filters.allDepts') };
     for (const opt of flatDeptFilterOptions) {
       map[opt.id] = opt.label;
     }
     return map;
-  }, [flatDeptFilterOptions]);
+  }, [flatDeptFilterOptions, t]);
 
   const roleFilterItemsMap = useMemo(() => {
-    const map: Record<string, string> = { all: '全部角色' };
+    const map: Record<string, string> = { all: t('system:users.filters.allRoles') };
     for (const opt of roleOptions) {
       map[String(opt.id)] = opt.name;
     }
     return map;
-  }, [roleOptions]);
+  }, [roleOptions, t]);
 
   const invalidateUsers = () => {
     void queryClient.invalidateQueries({ queryKey: ['system', 'users'] });
@@ -254,41 +265,48 @@ export function UsersPage() {
       return {
         title: '',
         description: '',
-        confirmLabel: '确认',
+        confirmLabel: t('common:actions.confirm'),
         successMessage: '',
         destructive: false,
       };
     }
     if (action.type === 'delete') {
       return {
-        title: '确认删除管理员',
-        description: `将永久删除管理员「${action.user.username}」并立即吊销其全部在线会话，此操作不可恢复。`,
-        confirmLabel: '确认删除',
-        successMessage: `已删除管理员「${action.user.username}」`,
+        title: t('system:users.confirm.deleteTitle'),
+        description: t('system:users.confirm.deleteDescription', { name: action.user.username }),
+        confirmLabel: t('system:users.confirm.deleteConfirm'),
+        successMessage: t('system:users.toasts.deleted', { name: action.user.username }),
         destructive: true,
       };
     }
     if (action.type === 'kick') {
       return {
-        title: '确认强制下线',
-        description: `将立即吊销管理员「${action.user.username}」在所有设备上的登录会话。`,
-        confirmLabel: '确认下线',
-        successMessage: `已强制「${action.user.username}」下线`,
+        title: t('system:users.confirm.kickTitle'),
+        description: t('system:users.confirm.kickDescription', { name: action.user.username }),
+        confirmLabel: t('system:users.confirm.kickConfirm'),
+        successMessage: t('system:users.toasts.kicked'),
         destructive: false,
       };
     }
+    const isDisable = action.nextStatus === 0;
     return {
-      title: action.nextStatus === 0 ? '确认禁用管理员' : '确认启用管理员',
-      description:
-        action.nextStatus === 0
-          ? `禁用「${action.user.username}」后，该账号将无法登录且所有活跃会话立即失效。`
-          : `启用「${action.user.username}」后，该账号可重新登录后台。`,
-      confirmLabel: action.nextStatus === 0 ? '确认禁用' : '确认启用',
-      successMessage:
-        action.nextStatus === 0
-          ? `已禁用管理员「${action.user.username}」`
-          : `已启用管理员「${action.user.username}」`,
-      destructive: action.nextStatus === 0,
+      title: isDisable
+        ? t('system:users.confirm.disableTitle', { defaultValue: '确认禁用管理员' })
+        : t('system:users.confirm.enableTitle', { defaultValue: '确认启用管理员' }),
+      description: isDisable
+        ? t('system:users.confirm.disableDescription', {
+            name: action.user.username,
+            defaultValue: `禁用「${action.user.username}」后，该账号将无法登录且所有活跃会话立即失效。`,
+          })
+        : t('system:users.confirm.enableDescription', {
+            name: action.user.username,
+            defaultValue: `启用「${action.user.username}」后，该账号可重新登录后台。`,
+          }),
+      confirmLabel: isDisable
+        ? t('system:users.confirm.disableConfirm', { defaultValue: '确认禁用' })
+        : t('system:users.confirm.enableConfirm', { defaultValue: '确认启用' }),
+      successMessage: t('system:users.toasts.updated'),
+      destructive: isDisable,
     };
   };
 
@@ -326,24 +344,24 @@ export function UsersPage() {
             }}
           >
             <ClearableInput
-              aria-label="按用户名筛选"
-              placeholder="用户名"
-              clearLabel="清除用户名筛选"
+              aria-label={t('system:users.filters.usernameAria')}
+              placeholder={t('system:users.table.username')}
+              clearLabel={t('system:users.filters.clearUsername')}
               wrapperClassName="w-36"
               value={usernameInput}
               onChange={(e) => setUsernameInput(e.target.value)}
             />
             <ClearableInput
-              aria-label="按昵称筛选"
-              placeholder="昵称"
-              clearLabel="清除昵称筛选"
+              aria-label={t('system:users.filters.nicknameAria')}
+              placeholder={t('system:users.table.nickname')}
+              clearLabel={t('system:users.filters.clearNickname')}
               wrapperClassName="w-36"
               value={nicknameInput}
               onChange={(e) => setNicknameInput(e.target.value)}
             />
             <ClearableSelect
               hasValue={deptFilterInput !== 'all'}
-              clearLabel="清除部门筛选"
+              clearLabel={t('system:users.filters.clearDept')}
               onClear={() => setDeptFilterInput('all')}
             >
               <Select
@@ -355,11 +373,11 @@ export function UsersPage() {
                   }
                 }}
               >
-                <SelectTrigger aria-label="按部门筛选" className="w-40">
+                <SelectTrigger aria-label={t('system:users.filters.deptAria')} className="w-40">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">全部部门</SelectItem>
+                  <SelectItem value="all">{t('system:users.filters.allDepts')}</SelectItem>
                   {flatDeptFilterOptions.map((opt) => (
                     <SelectItem key={opt.id} value={opt.id}>
                       {opt.label}
@@ -370,7 +388,7 @@ export function UsersPage() {
             </ClearableSelect>
             <ClearableSelect
               hasValue={roleFilterInput !== 'all'}
-              clearLabel="清除角色筛选"
+              clearLabel={t('system:users.filters.clearRole')}
               onClear={() => setRoleFilterInput('all')}
             >
               <Select
@@ -382,11 +400,11 @@ export function UsersPage() {
                   }
                 }}
               >
-                <SelectTrigger aria-label="按角色筛选" className="w-36">
+                <SelectTrigger aria-label={t('system:users.filters.roleAria')} className="w-36">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">全部角色</SelectItem>
+                  <SelectItem value="all">{t('system:users.filters.allRoles')}</SelectItem>
                   {roleOptions.map((opt) => (
                     <SelectItem key={String(opt.id)} value={String(opt.id)}>
                       {opt.name}
@@ -397,11 +415,11 @@ export function UsersPage() {
             </ClearableSelect>
             <ClearableSelect
               hasValue={statusInput !== 'all'}
-              clearLabel="清除状态筛选"
+              clearLabel={t('system:users.filters.clearStatus')}
               onClear={() => setStatusInput('all')}
             >
               <Select
-                items={STATUS_FILTER_ITEMS}
+                items={statusFilterItems}
                 value={statusInput}
                 onValueChange={(val) => {
                   if (val === 'all' || val === '1' || val === '0') {
@@ -409,18 +427,18 @@ export function UsersPage() {
                   }
                 }}
               >
-                <SelectTrigger aria-label="按状态筛选" className="w-28">
+                <SelectTrigger aria-label={t('system:users.filters.statusAria')} className="w-28">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">全部状态</SelectItem>
-                  <SelectItem value="1">启用</SelectItem>
-                  <SelectItem value="0">禁用</SelectItem>
+                  <SelectItem value="all">{t('system:users.filters.allStatus')}</SelectItem>
+                  <SelectItem value="1">{t('system:users.filters.enabled')}</SelectItem>
+                  <SelectItem value="0">{t('system:users.filters.disabled')}</SelectItem>
                 </SelectContent>
               </Select>
             </ClearableSelect>
             <Select
-              items={SORT_FIELD_ITEMS}
+              items={sortFieldItems}
               value={query.sort_by ?? 'id'}
               onValueChange={(val) => {
                 if (
@@ -438,19 +456,22 @@ export function UsersPage() {
                 }
               }}
             >
-              <SelectTrigger aria-label="排序字段" className="w-36">
+              <SelectTrigger
+                aria-label={t('common:sort.fieldAria', { defaultValue: '排序字段' })}
+                className="w-36"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="id">按 ID 排序</SelectItem>
-                <SelectItem value="username">按用户名排序</SelectItem>
-                <SelectItem value="status">按状态排序</SelectItem>
-                <SelectItem value="last_login_at">按最近登录排序</SelectItem>
-                <SelectItem value="created_at">按创建时间排序</SelectItem>
+                <SelectItem value="id">{sortFieldItems.id}</SelectItem>
+                <SelectItem value="username">{sortFieldItems.username}</SelectItem>
+                <SelectItem value="status">{sortFieldItems.status}</SelectItem>
+                <SelectItem value="last_login_at">{sortFieldItems.last_login_at}</SelectItem>
+                <SelectItem value="created_at">{sortFieldItems.created_at}</SelectItem>
               </SelectContent>
             </Select>
             <Select
-              items={SORT_DIR_ITEMS}
+              items={sortDirItems}
               value={query.sort_dir ?? 'desc'}
               onValueChange={(val) => {
                 if (val === 'desc' || val === 'asc') {
@@ -462,21 +483,24 @@ export function UsersPage() {
                 }
               }}
             >
-              <SelectTrigger aria-label="排序方向" className="w-24">
+              <SelectTrigger
+                aria-label={t('common:sort.dirAria', { defaultValue: '排序方向' })}
+                className="w-24"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="desc">降序</SelectItem>
-                <SelectItem value="asc">升序</SelectItem>
+                <SelectItem value="desc">{sortDirItems.desc}</SelectItem>
+                <SelectItem value="asc">{sortDirItems.asc}</SelectItem>
               </SelectContent>
             </Select>
 
             <Button type="submit" variant="secondary">
               <Search aria-hidden="true" />
-              查询
+              {t('common:actions.search')}
             </Button>
             <Button type="button" variant="outline" onClick={handleResetFilters}>
-              重置
+              {t('common:actions.reset')}
             </Button>
 
             <div className="ml-auto flex items-center gap-2">
@@ -484,7 +508,7 @@ export function UsersPage() {
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label="刷新"
+                aria-label={t('common:actions.refresh')}
                 onClick={() => void handleManualRefresh()}
                 disabled={usersQuery.isFetching}
               >
@@ -502,7 +526,7 @@ export function UsersPage() {
                   }}
                 >
                   <Plus aria-hidden="true" />
-                  新建管理员
+                  {t('system:users.actions.create')}
                 </Button>
               </PermissionGuard>
             </div>
@@ -511,21 +535,24 @@ export function UsersPage() {
         isPending={usersQuery.isPending}
         isError={usersQuery.isError}
         isEmpty={items.length === 0}
-        loadingView={<LoadingView label="正在加载管理员列表..." />}
+        loadingView={<LoadingView label={t('common:states.loading')} />}
         errorView={
           <ErrorView
-            title="加载管理员列表失败"
+            title={t('system:users.table.loadErrorTitle')}
             message={
               usersQuery.error instanceof Error
                 ? usersQuery.error.message
-                : '请求失败，请稍后重试。'
+                : t('common:states.errorMessage')
             }
             requestId={usersQuery.error instanceof ApiError ? usersQuery.error.requestId : null}
             onRetry={() => void usersQuery.refetch()}
           />
         }
         emptyView={
-          <EmptyView title="暂无管理员数据" description="当前筛选条件下没有匹配的管理员账号。" />
+          <EmptyView
+            title={t('system:users.table.emptyTitle')}
+            description={t('system:users.table.emptyDescription')}
+          />
         }
         pagination={
           <DataTablePagination
@@ -540,135 +567,145 @@ export function UsersPage() {
         }
       >
         <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>ID</TableHead>
-                      <TableHead>用户名</TableHead>
-                      <TableHead>昵称</TableHead>
-                      <TableHead>所属部门</TableHead>
-                      <TableHead>绑定角色</TableHead>
-                      <TableHead>联系方式</TableHead>
-                      <TableHead>状态</TableHead>
-                      <TableHead>最近登录</TableHead>
-                      {hasAnyRowAction ? <TableHead className="text-right">操作</TableHead> : null}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {items.map((record) => (
-                      <TableRow key={String(record.id)}>
-                        <TableCell className="font-mono text-xs tabular-nums">
-                          {String(record.id)}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-2">
-                            <span className="font-medium">{record.username}</span>
-                            {record.is_super_admin ? <Badge variant="secondary">超管</Badge> : null}
-                          </div>
-                        </TableCell>
-                        <TableCell>{record.nickname}</TableCell>
-                        <TableCell className="text-sm text-muted-foreground">
-                          {record.dept_name ?? '—'}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-wrap gap-1">
-                            {Array.isArray(record.roles) && record.roles.length > 0 ? (
-                              record.roles.map((r) => (
-                                <Badge
-                                  key={String(r.id)}
-                                  variant={r.status === 1 ? 'outline' : 'destructive'}
-                                >
-                                  {r.name}
-                                </Badge>
-                              ))
-                            ) : (
-                              <span className="text-xs text-muted-foreground">—</span>
-                            )}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          <div>{record.email ?? '—'}</div>
-                          <div>{record.phone ?? '—'}</div>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant={record.status === 1 ? 'default' : 'destructive'}>
-                            {record.status === 1 ? '启用' : '禁用'}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          <div>{formatDateTime(record.last_login_at, '从未登录')}</div>
-                          {record.last_login_ip ? (
-                            <div className="font-mono tabular-nums">{record.last_login_ip}</div>
+          <TableHeader>
+            <TableRow>
+              <TableHead>ID</TableHead>
+              <TableHead>{t('system:users.table.username')}</TableHead>
+              <TableHead>{t('system:users.table.nickname')}</TableHead>
+              <TableHead>{t('system:users.table.dept')}</TableHead>
+              <TableHead>{t('system:users.table.roles')}</TableHead>
+              <TableHead>{t('system:users.table.contact')}</TableHead>
+              <TableHead>{t('system:users.table.status')}</TableHead>
+              <TableHead>{t('system:users.table.lastLoginAt')}</TableHead>
+              {hasAnyRowAction ? (
+                <TableHead className="text-right">{t('system:users.table.actions')}</TableHead>
+              ) : null}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {items.map((record) => (
+              <TableRow key={String(record.id)}>
+                <TableCell className="font-mono text-xs tabular-nums">
+                  {String(record.id)}
+                </TableCell>
+                <TableCell>
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium">{record.username}</span>
+                    {record.is_super_admin ? (
+                      <Badge variant="secondary">{t('system:users.table.superAdminBadge')}</Badge>
+                    ) : null}
+                  </div>
+                </TableCell>
+                <TableCell>{record.nickname}</TableCell>
+                <TableCell className="text-sm text-muted-foreground">
+                  {record.dept_name ?? '—'}
+                </TableCell>
+                <TableCell>
+                  <div className="flex flex-wrap gap-1">
+                    {Array.isArray(record.roles) && record.roles.length > 0 ? (
+                      record.roles.map((r) => (
+                        <Badge
+                          key={String(r.id)}
+                          variant={r.status === 1 ? 'outline' : 'destructive'}
+                        >
+                          {r.name}
+                        </Badge>
+                      ))
+                    ) : (
+                      <span className="text-xs text-muted-foreground">—</span>
+                    )}
+                  </div>
+                </TableCell>
+                <TableCell className="text-xs text-muted-foreground">
+                  <div>{record.email ?? '—'}</div>
+                  <div>{record.phone ?? '—'}</div>
+                </TableCell>
+                <TableCell>
+                  <Badge variant={record.status === 1 ? 'default' : 'destructive'}>
+                    {record.status === 1
+                      ? t('common:status.enabled')
+                      : t('common:status.disabled')}
+                  </Badge>
+                </TableCell>
+                <TableCell className="text-xs text-muted-foreground">
+                  <div>{formatDateTime(record.last_login_at, '—')}</div>
+                  {record.last_login_ip ? (
+                    <div className="font-mono tabular-nums">{record.last_login_ip}</div>
+                  ) : null}
+                </TableCell>
+                {hasAnyRowAction ? (
+                  <TableCell className="text-right">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={t('system:users.actions.moreAria', {
+                              username: record.username,
+                            })}
+                          />
+                        }
+                      >
+                        <MoreHorizontal aria-hidden="true" />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <PermissionGuard code="system:user:update">
+                          <DropdownMenuItem
+                            onClick={() => {
+                              setEditingUser(record);
+                              setFormOpen(true);
+                            }}
+                          >
+                            {t('system:users.actions.edit')}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() =>
+                              setConfirmAction({
+                                type: 'toggle-status',
+                                user: record,
+                                nextStatus: record.status === 1 ? 0 : 1,
+                              })
+                            }
+                          >
+                            {record.status === 1
+                              ? t('common:status.disabled')
+                              : t('common:status.enabled')}
+                          </DropdownMenuItem>
+                        </PermissionGuard>
+                        <PermissionGuard code="system:user:reset-password">
+                          <DropdownMenuItem onClick={() => setResetTarget(record)}>
+                            {t('system:users.actions.resetPassword')}
+                          </DropdownMenuItem>
+                        </PermissionGuard>
+                        <PermissionGuard code="system:user:kick">
+                          <DropdownMenuItem
+                            onClick={() => setConfirmAction({ type: 'kick', user: record })}
+                          >
+                            {t('system:users.actions.kick')}
+                          </DropdownMenuItem>
+                        </PermissionGuard>
+                        <PermissionGuard code="system:user:delete">
+                          {canUpdate || canResetPassword || canKick ? (
+                            <DropdownMenuSeparator />
                           ) : null}
-                        </TableCell>
-                        {hasAnyRowAction ? (
-                          <TableCell className="text-right">
-                            <DropdownMenu>
-                              <DropdownMenuTrigger
-                                render={
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    aria-label={`操作 ${record.username}`}
-                                  />
-                                }
-                              >
-                                <MoreHorizontal aria-hidden="true" />
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                <PermissionGuard code="system:user:update">
-                                  <DropdownMenuItem
-                                    onClick={() => {
-                                      setEditingUser(record);
-                                      setFormOpen(true);
-                                    }}
-                                  >
-                                    编辑
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem
-                                    onClick={() =>
-                                      setConfirmAction({
-                                        type: 'toggle-status',
-                                        user: record,
-                                        nextStatus: record.status === 1 ? 0 : 1,
-                                      })
-                                    }
-                                  >
-                                    {record.status === 1 ? '禁用' : '启用'}
-                                  </DropdownMenuItem>
-                                </PermissionGuard>
-                                <PermissionGuard code="system:user:reset-password">
-                                  <DropdownMenuItem onClick={() => setResetTarget(record)}>
-                                    重置密码
-                                  </DropdownMenuItem>
-                                </PermissionGuard>
-                                <PermissionGuard code="system:user:kick">
-                                  <DropdownMenuItem
-                                    onClick={() => setConfirmAction({ type: 'kick', user: record })}
-                                  >
-                                    强制下线
-                                  </DropdownMenuItem>
-                                </PermissionGuard>
-                                <PermissionGuard code="system:user:delete">
-                                  {canUpdate || canResetPassword || canKick ? (
-                                    <DropdownMenuSeparator />
-                                  ) : null}
-                                  <DropdownMenuItem
-                                    variant="destructive"
-                                    onClick={() =>
-                                      setConfirmAction({ type: 'delete', user: record })
-                                    }
-                                  >
-                                    删除
-                                  </DropdownMenuItem>
-                                </PermissionGuard>
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </TableCell>
-                        ) : null}
-                      </TableRow>
-                    ))}
-                  </TableBody>
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onClick={() =>
+                              setConfirmAction({ type: 'delete', user: record })
+                            }
+                          >
+                            {t('system:users.actions.delete')}
+                          </DropdownMenuItem>
+                        </PermissionGuard>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </TableCell>
+                ) : null}
+              </TableRow>
+            ))}
+          </TableBody>
         </Table>
       </DataTableCard>
 

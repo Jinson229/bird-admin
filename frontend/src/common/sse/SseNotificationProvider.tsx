@@ -12,6 +12,7 @@ import { useAuth } from '@/common/auth/AuthProvider';
 import { notify } from '@/common/feedback/notify';
 import { notifyBoundUnauthorized } from '@/common/http/authBridge';
 import { ApiAuthError } from '@/common/http/errors';
+import { i18n } from '@/common/i18n';
 import { SseNotificationManager } from './notificationManager';
 import { SseNotificationViewport } from './SseNotificationViewport';
 import {
@@ -54,18 +55,18 @@ export interface SseNotificationProviderProps {
 function resolveSessionRevokedMessage(reason: string): string {
   switch (reason) {
     case 'kicked':
-      return '当前账号已被管理员强制下线，请重新登录';
+      return i18n.t('common:sse.revokedReasons.kicked');
     case 'account_disabled':
-      return '当前账号已被禁用，请重新登录';
+      return i18n.t('common:sse.revokedReasons.account_disabled');
     case 'account_deleted':
-      return '当前账号已失效，请重新登录';
+      return i18n.t('common:sse.revokedReasons.account_deleted');
     case 'password_reset':
     case 'password_changed':
-      return '账号密码已变更，请重新登录';
+      return i18n.t('common:sse.revokedReasons.password_changed');
     case 'logout':
-      return '当前会话已退出登录';
+      return i18n.t('common:sse.revokedReasons.logout');
     default:
-      return '登录状态已过期或已下线，请重新登录';
+      return i18n.t('common:sse.revokedReasons.default');
   }
 }
 

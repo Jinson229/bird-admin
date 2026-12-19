@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import { ErrorView, LoadingView } from '@/common/components/StateViews';
 import { useManualRefetch } from '@/common/hooks/use-manual-refetch';
 import { ApiError } from '@/common/http/errors';
@@ -58,17 +59,23 @@ function DependencyCard({
   readonly name: string;
   readonly probe: DependencyProbeStatus;
 }) {
+  const { t } = useTranslation('ops');
   const isOk = probe.status === 'ok';
   return (
     <Card>
       <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-3">
         <CardTitle className="text-base font-medium">{name}</CardTitle>
-        <Badge variant={isOk ? 'default' : 'destructive'}>{isOk ? '正常' : '异常'}</Badge>
+        <Badge variant={isOk ? 'default' : 'destructive'}>
+          {isOk ? t('server.statusOk') : t('server.statusError')}
+        </Badge>
       </CardHeader>
       <CardContent className="space-y-1">
-        <MetricRow label="连通状态" value={probe.status} />
-        <MetricRow label="探活延迟" value={probe.latency_ms !== null ? `${probe.latency_ms} ms` : '-'} />
-        <MetricRow label="版本" value={probe.version ?? '-'} />
+        <MetricRow label={t('server.connectivity')} value={probe.status} />
+        <MetricRow
+          label={t('server.latency')}
+          value={probe.latency_ms !== null ? `${probe.latency_ms} ms` : '-'}
+        />
+        <MetricRow label={t('server.version')} value={probe.version ?? '-'} />
       </CardContent>
     </Card>
   );
@@ -76,6 +83,7 @@ function DependencyCard({
 
 /** 服务运行态只读监控页：区分当前 Worker 进程指标、宿主机磁盘容量与 MySQL/Redis 实时探活。 */
 export function ServerMonitorPage() {
+  const { t } = useTranslation(['ops', 'common']);
   const monitorQueryKey = ['ops', 'server-monitor'] as const;
 
   const monitorQuery = useQuery({
@@ -86,8 +94,8 @@ export function ServerMonitorPage() {
   const handleManualRefresh = useManualRefetch(monitorQuery.refetch, {
     queryKey: monitorQueryKey,
     id: 'refresh-server-monitor',
-    successMessage: '服务运行态已刷新',
-    errorMessage: '刷新服务运行态失败',
+    successMessage: t('ops:server.refreshed'),
+    errorMessage: t('ops:server.refreshFailed'),
   });
 
   useRestoreTabScroll('/ops/server', !monitorQuery.isPending);
@@ -106,16 +114,16 @@ export function ServerMonitorPage() {
           onClick={() => void handleManualRefresh()}
         >
           <RefreshCw className={`mr-1.5 size-4 ${monitorQuery.isFetching ? 'animate-spin' : ''}`} />
-          刷新
+          {t('ops:server.refresh')}
         </Button>
       </div>
 
       {monitorQuery.isPending ? (
-        <LoadingView label="正在检测服务运行态..." />
+        <LoadingView label={t('ops:server.loading')} />
       ) : monitorQuery.isError ? (
         <ErrorView
-          title="加载服务运行态失败"
-          message={errorObj instanceof Error ? errorObj.message : '请稍后重试'}
+          title={t('ops:server.loadErrorTitle')}
+          message={errorObj instanceof Error ? errorObj.message : t('common:states.errorMessage')}
           requestId={requestId}
           onRetry={() => {
             void monitorQuery.refetch();
@@ -131,28 +139,37 @@ export function ServerMonitorPage() {
           <div className="grid gap-4 md:grid-cols-2">
             <Card>
               <CardHeader className="pb-3">
-                <CardTitle className="text-base font-medium">当前 Worker 进程</CardTitle>
+                <CardTitle className="text-base font-medium">
+                  {t('ops:server.workerCardTitle')}
+                </CardTitle>
               </CardHeader>
               <CardContent className="space-y-1">
-                <MetricRow label="PHP 版本" value={monitorQuery.data.runtime.php_version} />
-                <MetricRow label="运行模式 (SAPI)" value={monitorQuery.data.runtime.sapi} />
-                <MetricRow label="操作系统" value={monitorQuery.data.runtime.os} />
-                <MetricRow label="时区" value={monitorQuery.data.runtime.timezone} />
+                <MetricRow label={t('ops:server.phpVersion')} value={monitorQuery.data.runtime.php_version} />
+                <MetricRow label={t('ops:server.sapi')} value={monitorQuery.data.runtime.sapi} />
+                <MetricRow label={t('ops:server.os')} value={monitorQuery.data.runtime.os} />
+                <MetricRow label={t('ops:server.timezone')} value={monitorQuery.data.runtime.timezone} />
                 <MetricRow
-                  label="服务端时间"
-                  value={formatDateTime(monitorQuery.data.runtime.server_time, '—', monitorQuery.data.runtime.timezone)}
+                  label={t('ops:server.serverTime')}
+                  value={formatDateTime(
+                    monitorQuery.data.runtime.server_time,
+                    '—',
+                    monitorQuery.data.runtime.timezone
+                  )}
                 />
                 <MetricRow
-                  label="当前内存"
+                  label={t('ops:server.memoryCurrent')}
                   value={formatBytes(monitorQuery.data.runtime.worker_memory_bytes)}
                 />
                 <MetricRow
-                  label="峰值内存"
+                  label={t('ops:server.memoryPeak')}
                   value={formatBytes(monitorQuery.data.runtime.worker_peak_memory_bytes)}
                 />
-                <MetricRow label="内存上限" value={monitorQuery.data.runtime.memory_limit || '-'} />
                 <MetricRow
-                  label="进程运行时长"
+                  label={t('ops:server.memoryLimit')}
+                  value={monitorQuery.data.runtime.memory_limit || '-'}
+                />
+                <MetricRow
+                  label={t('ops:server.uptime')}
                   value={formatDurationSeconds(monitorQuery.data.runtime.worker_uptime_seconds)}
                 />
               </CardContent>
@@ -160,14 +177,16 @@ export function ServerMonitorPage() {
 
             <Card>
               <CardHeader className="pb-3">
-                <CardTitle className="text-base font-medium">宿主机磁盘空间</CardTitle>
+                <CardTitle className="text-base font-medium">
+                  {t('ops:server.diskCardTitle')}
+                </CardTitle>
               </CardHeader>
               <CardContent className="space-y-1">
-                <MetricRow label="总容量" value={formatBytes(monitorQuery.data.disk.total_bytes)} />
-                <MetricRow label="已用容量" value={formatBytes(monitorQuery.data.disk.used_bytes)} />
-                <MetricRow label="可用容量" value={formatBytes(monitorQuery.data.disk.free_bytes)} />
+                <MetricRow label={t('ops:server.diskTotal')} value={formatBytes(monitorQuery.data.disk.total_bytes)} />
+                <MetricRow label={t('ops:server.diskUsed')} value={formatBytes(monitorQuery.data.disk.used_bytes)} />
+                <MetricRow label={t('ops:server.diskFree')} value={formatBytes(monitorQuery.data.disk.free_bytes)} />
                 <MetricRow
-                  label="使用率"
+                  label={t('ops:server.diskUsage')}
                   value={
                     monitorQuery.data.disk.usage_percent !== null
                       ? `${monitorQuery.data.disk.usage_percent}%`

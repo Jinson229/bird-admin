@@ -1,11 +1,13 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { ClearableInput } from '@/common/components/ClearableInput';
 import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
+import { useRevalidateErrorsOnLocaleChange } from '@/common/forms/useRevalidateErrorsOnLocaleChange';
 import { ApiError } from '@/common/http/errors';
 import { useSubmitLock } from '@/common/navigation/TabsProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -22,7 +24,7 @@ import { Field, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field
 import { Spinner } from '@/components/ui/spinner';
 import { resetSystemUserPassword } from '../api/users';
 import {
-  resetPasswordFormSchema,
+  createResetPasswordFormSchema,
   type ResetPasswordFormValues,
   type SystemUserRecord,
 } from '../types';
@@ -51,19 +53,28 @@ function ResetPasswordForm({
   onClose: () => void;
   onSuccess: () => void;
 }) {
+  const { t } = useTranslation(['system', 'common']);
   const [formError, setFormError] = useState<string | null>(null);
+  const schema = useMemo(() => createResetPasswordFormSchema((key) => t(`system:${key}`)), [t]);
 
   const {
     register,
     handleSubmit,
     setError,
+    trigger,
     formState: { errors },
   } = useForm<ResetPasswordFormValues>({
-    resolver: zodResolver(resetPasswordFormSchema),
+    resolver: zodResolver(schema),
     defaultValues: {
       new_password: '',
       new_password_confirmation: '',
     },
+  });
+
+  useRevalidateErrorsOnLocaleChange({
+    errors,
+    trigger,
+    disabled: isPending,
   });
 
   const onSubmit = handleSubmit(async (values) => {
@@ -73,7 +84,7 @@ function ResetPasswordForm({
       if (!executed) {
         return;
       }
-      notify.success(`已重置「${targetUser.username}」的密码`);
+      notify.success(t('system:users.toasts.passwordReset'));
       onSuccess();
       onClose();
     } catch (err: unknown) {
@@ -81,10 +92,10 @@ function ResetPasswordForm({
         return;
       }
       if (err instanceof ApiError) {
-        setFormError(err.message || '重置密码失败');
+        setFormError(err.message || t('system:users.resetPassword.failed'));
         return;
       }
-      setFormError('网络异常，请稍后重试。');
+      setFormError(t('system:users.resetPassword.networkError'));
     }
   });
 
@@ -99,11 +110,14 @@ function ResetPasswordForm({
         ) : null}
 
         <Field data-invalid={Boolean(errors.new_password) || undefined}>
-          <FieldLabel htmlFor="reset-pwd-new">新密码</FieldLabel>
+          <FieldLabel htmlFor="reset-pwd-new">
+            {t('system:users.resetPassword.newPasswordLabel')}
+          </FieldLabel>
           <ClearableInput
             id="reset-pwd-new"
             type="password"
-            clearLabel="清除新密码"
+            placeholder={t('system:users.resetPassword.newPasswordPlaceholder')}
+            clearLabel={t('system:users.resetPassword.clearNewPassword')}
             aria-invalid={Boolean(errors.new_password)}
             disabled={isPending}
             {...register('new_password')}
@@ -112,11 +126,14 @@ function ResetPasswordForm({
         </Field>
 
         <Field data-invalid={Boolean(errors.new_password_confirmation) || undefined}>
-          <FieldLabel htmlFor="reset-pwd-confirm">确认新密码</FieldLabel>
+          <FieldLabel htmlFor="reset-pwd-confirm">
+            {t('system:users.resetPassword.confirmPasswordLabel')}
+          </FieldLabel>
           <ClearableInput
             id="reset-pwd-confirm"
             type="password"
-            clearLabel="清除确认新密码"
+            placeholder={t('system:users.resetPassword.confirmPasswordPlaceholder')}
+            clearLabel={t('system:users.resetPassword.clearConfirmPassword')}
             aria-invalid={Boolean(errors.new_password_confirmation)}
             disabled={isPending}
             {...register('new_password_confirmation')}
@@ -127,16 +144,16 @@ function ResetPasswordForm({
 
       <DialogFooter>
         <Button type="button" variant="outline" disabled={isPending} onClick={onClose}>
-          取消
+          {t('common:actions.cancel')}
         </Button>
         <Button type="submit" disabled={isPending}>
           {isPending ? (
             <>
               <Spinner aria-hidden="true" />
-              重置中...
+              {t('system:users.resetPassword.submitting')}
             </>
           ) : (
-            '确认重置'
+            t('system:users.resetPassword.submit')
           )}
         </Button>
       </DialogFooter>
@@ -150,6 +167,7 @@ export function ResetPasswordDialog({
   onOpenChange,
   onSuccess,
 }: ResetPasswordDialogProps) {
+  const { t } = useTranslation('system');
   const queryClient = useQueryClient();
 
   const resetMutation = useMutation({
@@ -195,10 +213,10 @@ export function ResetPasswordDialog({
     >
       <DialogContent showCloseButton={!isPending} className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>重置密码</DialogTitle>
-          <DialogDescription>
-            为管理员「{targetUser?.username ?? ''}」设置新密码，成功后将立即吊销其全部在线会话。
-          </DialogDescription>
+          <DialogTitle>
+            {t('users.resetPassword.title', { name: targetUser?.username ?? '' })}
+          </DialogTitle>
+          <DialogDescription>{t('users.resetPassword.description')}</DialogDescription>
         </DialogHeader>
         {targetUser ? (
           <ResetPasswordForm

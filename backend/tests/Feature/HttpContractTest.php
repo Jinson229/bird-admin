@@ -341,7 +341,8 @@ test('CorsMiddleware remains silent by default and exposes X-Request-Id when ori
         ->and($preflightRes->getHeader('Access-Control-Allow-Origin'))->toBe('http://localhost:3000')
         ->and($preflightRes->getHeader('Access-Control-Allow-Headers'))->toContain('Authorization')
         ->and($preflightRes->getHeader('Access-Control-Allow-Headers'))->toContain('X-Request-Id')
-        ->and($preflightRes->getHeader('Access-Control-Expose-Headers'))->toBe('X-Request-Id')
+        ->and($preflightRes->getHeader('Access-Control-Allow-Headers'))->toContain('Accept-Language')
+        ->and($preflightRes->getHeader('Access-Control-Expose-Headers'))->toBe('X-Request-Id, Content-Language')
         ->and($preflightRes->getHeader(RequestId::HEADER))->toBeString()->not->toBe('');
 
     Context::destroy();
@@ -351,5 +352,5 @@ test('CorsMiddleware remains silent by default and exposes X-Request-Id when ori
 
     expect($corsRes->getStatusCode())->toBe(200)
         ->and($corsRes->getHeader('Access-Control-Allow-Origin'))->toBe('http://localhost:3000')
-        ->and($corsRes->getHeader('Access-Control-Expose-Headers'))->toBe('X-Request-Id');
+        ->and($corsRes->getHeader('Access-Control-Expose-Headers'))->toBe('X-Request-Id, Content-Language');
 });

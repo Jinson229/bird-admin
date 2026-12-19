@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation } from 'react-router';
 import { ErrorView, ForbiddenView, LoadingView } from '@/common/components/StateViews';
 import { Button } from '@/components/ui/button';
@@ -58,24 +59,25 @@ export function RouteGuard({
   permission,
   unauthenticatedFallback,
 }: RouteGuardProps) {
+  const { t } = useTranslation('common');
   const { status, isAuthenticated, hydrateError, hasPermission, retryHydrate, clearSession } = useAuth();
 
   if (requireAuth) {
     if (status === 'hydrating') {
-      return <LoadingView label="正在恢复登录状态..." />;
+      return <LoadingView label={t('states.hydratingSession')} />;
     }
 
     if (status === 'error') {
       return (
         <div className="mx-auto flex max-w-md flex-col items-center gap-3 p-6">
           <ErrorView
-            title="会话恢复失败"
-            message={hydrateError?.message ?? '无法连接认证服务，请稍后重试。'}
+            title={t('states.hydrateFailedTitle')}
+            message={hydrateError?.message ?? t('states.hydrateFailedMessage')}
             requestId={hydrateError?.requestId}
             onRetry={retryHydrate}
           />
           <Button type="button" variant="ghost" size="sm" onClick={clearSession}>
-            退出并重新登录
+            {t('states.relogin')}
           </Button>
         </div>
       );

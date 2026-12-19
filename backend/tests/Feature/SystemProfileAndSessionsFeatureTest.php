@@ -153,10 +153,10 @@ test('profile and online session routes register with auth_only, audit annotatio
         ->and($routes['system.auth.sessions.revoke-others']->param('auth_only'))->toBeTrue()
         ->and($routes['system.auth.sessions.revoke']->param('auth_only'))->toBeTrue();
 
-    // 验证写接口挂载了 #[AuditLog] 元数据
-    expect(AuditLog::resolveFromReflection(AuthController::class, 'updateProfile')?->action())->toBe('修改个人资料')
-        ->and(AuditLog::resolveFromReflection(AuthController::class, 'revokeSession')?->action())->toBe('下线其他在线会话')
-        ->and(AuditLog::resolveFromReflection(AuthController::class, 'revokeOtherSessions')?->action())->toBe('下线其他全部会话');
+    // 验证写接口挂载了 #[AuditLog] 稳定英文动作键元数据
+    expect(AuditLog::resolveFromReflection(AuthController::class, 'updateProfile')?->action())->toBe('system.auth.update_profile')
+        ->and(AuditLog::resolveFromReflection(AuthController::class, 'revokeSession')?->action())->toBe('system.auth.revoke_session')
+        ->and(AuditLog::resolveFromReflection(AuthController::class, 'revokeOtherSessions')?->action())->toBe('system.auth.revoke_other_sessions');
 
     // 验证 UserTable::PROFILE_WRITABLE_COLUMNS 严格不包含敏感/特权列
     expect(UserTable::PROFILE_WRITABLE_COLUMNS)->toBe([

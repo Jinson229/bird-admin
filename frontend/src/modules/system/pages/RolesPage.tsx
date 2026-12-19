@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { MoreHorizontal, Plus, RefreshCw, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
 import { ClearableInput } from '@/common/components/ClearableInput';
@@ -14,6 +15,7 @@ import { EmptyView, ErrorView, LoadingView } from '@/common/components/StateView
 import { notify } from '@/common/feedback/notify';
 import { useManualRefetch } from '@/common/hooks/use-manual-refetch';
 import { ApiError } from '@/common/http/errors';
+import { useLocale } from '@/common/i18n/I18nProvider';
 import { useRestoreTabScroll, useTabPageState } from '@/common/navigation/TabsProvider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -44,7 +46,6 @@ import { deleteSystemRole, listSystemRoles, listSystemRoleGrantOptions } from '.
 import { ConfirmActionDialog } from '../components/ConfirmActionDialog';
 import { RoleFormDialog } from '../components/RoleFormDialog';
 import {
-  DATA_SCOPE_LABELS,
   type DataScopeValue,
   type RoleListQuery,
   type RoleRecord,
@@ -54,34 +55,6 @@ import {
 
 type StatusFilterValue = 'all' | '1' | '0';
 type ScopeFilterValue = 'all' | DataScopeValue;
-
-const STATUS_FILTER_ITEMS: Record<StatusFilterValue, string> = {
-  all: '全部状态',
-  '1': '启用',
-  '0': '禁用',
-};
-
-const SCOPE_FILTER_ITEMS: Record<ScopeFilterValue, string> = {
-  all: '全部数据范围',
-  '1': DATA_SCOPE_LABELS['1'],
-  '2': DATA_SCOPE_LABELS['2'],
-  '3': DATA_SCOPE_LABELS['3'],
-  '4': DATA_SCOPE_LABELS['4'],
-  '5': DATA_SCOPE_LABELS['5'],
-};
-
-const SORT_FIELD_ITEMS: Record<RoleSortField, string> = {
-  sort: '按排序号',
-  id: '按 ID',
-  code: '按角色编码',
-  status: '按状态',
-  created_at: '按创建时间',
-};
-
-const SORT_DIR_ITEMS: Record<SortDirection, string> = {
-  asc: '升序',
-  desc: '降序',
-};
 
 interface RolesPagePersistedState {
   readonly codeInput: string;
@@ -117,8 +90,61 @@ function createInitialRolesPageState(): RolesPagePersistedState {
  * - 写操作成功后联动失效角色/选项/用户缓存并触发 refreshUser() 刷新当前会话权限。
  */
 export function RolesPage() {
+  const { t } = useTranslation(['system', 'common']);
+  const { locale } = useLocale();
   const { hasPermission, refreshUser } = useAuth();
   const queryClient = useQueryClient();
+
+  const statusFilterItems = useMemo<Record<StatusFilterValue, string>>(
+    () => ({
+      all: t('system:roles.filters.allStatus'),
+      '1': t('system:roles.filters.enabled'),
+      '0': t('system:roles.filters.disabled'),
+    }),
+    [t]
+  );
+
+  const dataScopeLabels = useMemo<Record<DataScopeValue, string>>(
+    () => ({
+      '1': t('system:dataScope.1'),
+      '2': t('system:dataScope.2'),
+      '3': t('system:dataScope.3'),
+      '4': t('system:dataScope.4'),
+      '5': t('system:dataScope.5'),
+    }),
+    [t]
+  );
+
+  const scopeFilterItems = useMemo<Record<ScopeFilterValue, string>>(
+    () => ({
+      all: t('system:roles.filters.allDataScopes'),
+      '1': dataScopeLabels['1'],
+      '2': dataScopeLabels['2'],
+      '3': dataScopeLabels['3'],
+      '4': dataScopeLabels['4'],
+      '5': dataScopeLabels['5'],
+    }),
+    [t, dataScopeLabels]
+  );
+
+  const sortFieldItems = useMemo<Record<RoleSortField, string>>(
+    () => ({
+      sort: t('system:roles.sort.sort'),
+      id: t('system:roles.sort.id'),
+      code: t('system:roles.sort.code'),
+      status: t('system:roles.sort.status'),
+      created_at: t('system:roles.sort.createdAt'),
+    }),
+    [t]
+  );
+
+  const sortDirItems = useMemo<Record<SortDirection, string>>(
+    () => ({
+      asc: t('common:sort.asc', { defaultValue: '升序' }),
+      desc: t('common:sort.desc', { defaultValue: '降序' }),
+    }),
+    [t]
+  );
 
   const [pageState, setPageState] = useTabPageState('/system/roles', createInitialRolesPageState);
   const { codeInput, nameInput, statusInput, scopeInput, query } = pageState;
@@ -149,8 +175,8 @@ export function RolesPage() {
   const handleManualRefresh = useManualRefetch(rolesQuery.refetch, {
     queryKey: rolesQueryKey,
     id: 'refresh-roles',
-    successMessage: '角色列表已刷新',
-    errorMessage: '刷新角色列表失败',
+    successMessage: t('common:actions.refresh'),
+    errorMessage: t('system:roles.table.loadErrorTitle'),
   });
 
   useRestoreTabScroll('/system/roles', !rolesQuery.isPending);
@@ -161,8 +187,9 @@ export function RolesPage() {
   const canWrite = canCreate || canUpdate;
   const hasAnyRowAction = canUpdate || canDelete;
 
+  // 角色授权树响应含按语言解析的 display_title，将 locale 纳入 queryKey 隔离在途旧语言请求，写操作沿用前缀键失效
   const menuTreeQuery = useQuery({
-    queryKey: ['system', 'roles', 'grant-options'] as const,
+    queryKey: ['system', 'roles', 'grant-options', locale] as const,
     queryFn: ({ signal }) => listSystemRoleGrantOptions(signal),
     enabled: canWrite && formOpen,
     retry: false,
@@ -188,7 +215,7 @@ export function RolesPage() {
     void queryClient.invalidateQueries({ queryKey: ['system', 'roles'] });
     void queryClient.invalidateQueries({ queryKey: ['system', 'users'] });
     void refreshUser().catch(() => {
-      notify.warning('角色已变更，但刷新当前账号权限与菜单失败，请手动刷新页面。');
+      notify.warning(t('system:roles.toasts.refreshNavFailed'));
     });
   };
 
@@ -235,28 +262,28 @@ export function RolesPage() {
             }}
           >
             <ClearableInput
-              aria-label="按角色编码筛选"
-              placeholder="角色编码"
-              clearLabel="清除角色编码筛选"
+              aria-label={t('system:roles.filters.codeAria')}
+              placeholder={t('system:roles.filters.codePlaceholder')}
+              clearLabel={t('system:roles.filters.clearCode')}
               wrapperClassName="w-36"
               value={codeInput}
               onChange={(e) => setCodeInput(e.target.value)}
             />
             <ClearableInput
-              aria-label="按角色名称筛选"
-              placeholder="角色名称"
-              clearLabel="清除角色名称筛选"
+              aria-label={t('system:roles.filters.nameAria')}
+              placeholder={t('system:roles.filters.namePlaceholder')}
+              clearLabel={t('system:roles.filters.clearName')}
               wrapperClassName="w-36"
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
             />
             <ClearableSelect
               hasValue={scopeInput !== 'all'}
-              clearLabel="清除数据范围筛选"
+              clearLabel={t('system:roles.filters.clearDataScope')}
               onClear={() => setScopeInput('all')}
             >
               <Select
-                items={SCOPE_FILTER_ITEMS}
+                items={scopeFilterItems}
                 value={scopeInput}
                 onValueChange={(val) => {
                   if (
@@ -271,26 +298,26 @@ export function RolesPage() {
                   }
                 }}
               >
-                <SelectTrigger aria-label="按数据范围筛选" className="w-36">
+                <SelectTrigger aria-label={t('system:roles.filters.dataScopeAria')} className="w-36">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">全部数据范围</SelectItem>
-                  <SelectItem value="1">全部数据</SelectItem>
-                  <SelectItem value="2">本部门及以下</SelectItem>
-                  <SelectItem value="3">仅本部门</SelectItem>
-                  <SelectItem value="4">仅本人</SelectItem>
-                  <SelectItem value="5">自定义部门</SelectItem>
+                  <SelectItem value="all">{scopeFilterItems.all}</SelectItem>
+                  <SelectItem value="1">{dataScopeLabels['1']}</SelectItem>
+                  <SelectItem value="2">{dataScopeLabels['2']}</SelectItem>
+                  <SelectItem value="3">{dataScopeLabels['3']}</SelectItem>
+                  <SelectItem value="4">{dataScopeLabels['4']}</SelectItem>
+                  <SelectItem value="5">{dataScopeLabels['5']}</SelectItem>
                 </SelectContent>
               </Select>
             </ClearableSelect>
             <ClearableSelect
               hasValue={statusInput !== 'all'}
-              clearLabel="清除状态筛选"
+              clearLabel={t('system:roles.filters.clearStatus')}
               onClear={() => setStatusInput('all')}
             >
               <Select
-                items={STATUS_FILTER_ITEMS}
+                items={statusFilterItems}
                 value={statusInput}
                 onValueChange={(val) => {
                   if (val === 'all' || val === '1' || val === '0') {
@@ -298,18 +325,18 @@ export function RolesPage() {
                   }
                 }}
               >
-                <SelectTrigger aria-label="按状态筛选" className="w-28">
+                <SelectTrigger aria-label={t('system:roles.filters.statusAria')} className="w-28">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">全部状态</SelectItem>
-                  <SelectItem value="1">启用</SelectItem>
-                  <SelectItem value="0">禁用</SelectItem>
+                  <SelectItem value="all">{t('system:roles.filters.allStatus')}</SelectItem>
+                  <SelectItem value="1">{t('system:roles.filters.enabled')}</SelectItem>
+                  <SelectItem value="0">{t('system:roles.filters.disabled')}</SelectItem>
                 </SelectContent>
               </Select>
             </ClearableSelect>
             <Select
-              items={SORT_FIELD_ITEMS}
+              items={sortFieldItems}
               value={query.sort_by ?? 'sort'}
               onValueChange={(val) => {
                 if (
@@ -323,19 +350,22 @@ export function RolesPage() {
                 }
               }}
             >
-              <SelectTrigger aria-label="排序字段" className="w-32">
+              <SelectTrigger
+                aria-label={t('common:sort.fieldAria', { defaultValue: '排序字段' })}
+                className="w-32"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="sort">按排序号</SelectItem>
-                <SelectItem value="id">按 ID</SelectItem>
-                <SelectItem value="code">按角色编码</SelectItem>
-                <SelectItem value="status">按状态</SelectItem>
-                <SelectItem value="created_at">按创建时间</SelectItem>
+                <SelectItem value="sort">{sortFieldItems.sort}</SelectItem>
+                <SelectItem value="id">{sortFieldItems.id}</SelectItem>
+                <SelectItem value="code">{sortFieldItems.code}</SelectItem>
+                <SelectItem value="status">{sortFieldItems.status}</SelectItem>
+                <SelectItem value="created_at">{sortFieldItems.created_at}</SelectItem>
               </SelectContent>
             </Select>
             <Select
-              items={SORT_DIR_ITEMS}
+              items={sortDirItems}
               value={query.sort_dir ?? 'asc'}
               onValueChange={(val) => {
                 if (val === 'asc' || val === 'desc') {
@@ -343,21 +373,24 @@ export function RolesPage() {
                 }
               }}
             >
-              <SelectTrigger aria-label="排序方向" className="w-24">
+              <SelectTrigger
+                aria-label={t('common:sort.dirAria', { defaultValue: '排序方向' })}
+                className="w-24"
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="asc">升序</SelectItem>
-                <SelectItem value="desc">降序</SelectItem>
+                <SelectItem value="asc">{sortDirItems.asc}</SelectItem>
+                <SelectItem value="desc">{sortDirItems.desc}</SelectItem>
               </SelectContent>
             </Select>
 
             <Button type="submit" variant="secondary">
               <Search aria-hidden="true" />
-              查询
+              {t('common:actions.search')}
             </Button>
             <Button type="button" variant="outline" onClick={handleReset}>
-              重置
+              {t('common:actions.reset')}
             </Button>
 
             <div className="ml-auto flex items-center gap-2">
@@ -365,7 +398,7 @@ export function RolesPage() {
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label="刷新"
+                aria-label={t('common:actions.refresh')}
                 onClick={() => void handleManualRefresh()}
                 disabled={rolesQuery.isFetching}
               >
@@ -383,7 +416,7 @@ export function RolesPage() {
                   }}
                 >
                   <Plus aria-hidden="true" />
-                  新建角色
+                  {t('system:roles.actions.create')}
                 </Button>
               </PermissionGuard>
             </div>
@@ -392,21 +425,24 @@ export function RolesPage() {
         isPending={rolesQuery.isPending}
         isError={rolesQuery.isError}
         isEmpty={items.length === 0}
-        loadingView={<LoadingView label="正在加载角色列表..." />}
+        loadingView={<LoadingView label={t('common:states.loading')} />}
         errorView={
           <ErrorView
-            title="加载角色列表失败"
+            title={t('system:roles.table.loadErrorTitle')}
             message={
               rolesQuery.error instanceof Error
                 ? rolesQuery.error.message
-                : '请求失败，请稍后重试。'
+                : t('common:states.errorMessage')
             }
             requestId={rolesQuery.error instanceof ApiError ? rolesQuery.error.requestId : null}
             onRetry={() => void rolesQuery.refetch()}
           />
         }
         emptyView={
-          <EmptyView title="暂无角色数据" description="当前筛选条件下没有匹配的角色记录。" />
+          <EmptyView
+            title={t('system:roles.table.emptyTitle')}
+            description={t('system:roles.table.emptyDescription')}
+          />
         }
         pagination={
           <DataTablePagination
@@ -421,89 +457,93 @@ export function RolesPage() {
         }
       >
         <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>ID</TableHead>
-                      <TableHead>角色编码</TableHead>
-                      <TableHead>角色名称</TableHead>
-                      <TableHead>数据权限范围</TableHead>
-                      <TableHead>排序</TableHead>
-                      <TableHead>状态</TableHead>
-                      <TableHead>备注</TableHead>
-                      {hasAnyRowAction ? <TableHead className="text-right">操作</TableHead> : null}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {items.map((record) => {
-                      const scopeKey = String(record.data_scope) as DataScopeValue;
-                      return (
-                        <TableRow key={String(record.id)}>
-                          <TableCell className="font-mono text-xs tabular-nums">
-                            {String(record.id)}
-                          </TableCell>
-                          <TableCell className="font-mono text-xs tabular-nums">
-                            {record.code}
-                          </TableCell>
-                          <TableCell className="font-medium">{record.name}</TableCell>
-                          <TableCell>
-                            <Badge variant="outline">
-                              {DATA_SCOPE_LABELS[scopeKey] ?? `范围 ${String(record.data_scope)}`}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>{record.sort}</TableCell>
-                          <TableCell>
-                            <Badge variant={record.status === 1 ? 'default' : 'destructive'}>
-                              {record.status === 1 ? '启用' : '禁用'}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="max-w-xs truncate text-xs text-muted-foreground">
-                            {record.remark || '—'}
-                          </TableCell>
-                          {hasAnyRowAction ? (
-                            <TableCell className="text-right">
-                              <DropdownMenu>
-                                <DropdownMenuTrigger
-                                  render={
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="icon-sm"
-                                      aria-label={`操作 ${record.name}`}
-                                    />
-                                  }
-                                >
-                                  <MoreHorizontal aria-hidden="true" />
-                                </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end">
-                                  {canUpdate ? (
-                                    <DropdownMenuItem
-                                      onClick={() => {
-                                        setEditingRole(record);
-                                        setFormOpen(true);
-                                      }}
-                                    >
-                                      编辑授权
-                                    </DropdownMenuItem>
-                                  ) : null}
-                                  {canDelete ? (
-                                    <>
-                                      {canUpdate ? <DropdownMenuSeparator /> : null}
-                                      <DropdownMenuItem
-                                        variant="destructive"
-                                        onClick={() => setDeleteTarget(record)}
-                                      >
-                                        删除
-                                      </DropdownMenuItem>
-                                    </>
-                                  ) : null}
-                                </DropdownMenuContent>
-                              </DropdownMenu>
-                            </TableCell>
+          <TableHeader>
+            <TableRow>
+              <TableHead>ID</TableHead>
+              <TableHead>{t('system:roles.table.code')}</TableHead>
+              <TableHead>{t('system:roles.table.name')}</TableHead>
+              <TableHead>{t('system:roles.table.dataScope')}</TableHead>
+              <TableHead>{t('system:roles.table.sort')}</TableHead>
+              <TableHead>{t('system:roles.table.status')}</TableHead>
+              <TableHead>{t('system:roles.table.remark')}</TableHead>
+              {hasAnyRowAction ? (
+                <TableHead className="text-right">{t('system:roles.table.actions')}</TableHead>
+              ) : null}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {items.map((record) => {
+              const scopeKey = String(record.data_scope) as DataScopeValue;
+              return (
+                <TableRow key={String(record.id)}>
+                  <TableCell className="font-mono text-xs tabular-nums">
+                    {String(record.id)}
+                  </TableCell>
+                  <TableCell className="font-mono text-xs tabular-nums">
+                    {record.code}
+                  </TableCell>
+                  <TableCell className="font-medium">{record.name}</TableCell>
+                  <TableCell>
+                    <Badge variant="outline">
+                      {dataScopeLabels[scopeKey] ?? String(record.data_scope)}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>{record.sort}</TableCell>
+                  <TableCell>
+                    <Badge variant={record.status === 1 ? 'default' : 'destructive'}>
+                      {record.status === 1
+                        ? t('common:status.enabled')
+                        : t('common:status.disabled')}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="max-w-xs truncate text-xs text-muted-foreground">
+                    {record.remark || '—'}
+                  </TableCell>
+                  {hasAnyRowAction ? (
+                    <TableCell className="text-right">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={t('system:roles.actions.moreAria', { name: record.name })}
+                            />
+                          }
+                        >
+                          <MoreHorizontal aria-hidden="true" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          {canUpdate ? (
+                            <DropdownMenuItem
+                              onClick={() => {
+                                setEditingRole(record);
+                                setFormOpen(true);
+                              }}
+                            >
+                              {t('system:roles.actions.edit')}
+                            </DropdownMenuItem>
                           ) : null}
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
+                          {canDelete ? (
+                            <>
+                              {canUpdate ? <DropdownMenuSeparator /> : null}
+                              <DropdownMenuItem
+                                variant="destructive"
+                                onClick={() => setDeleteTarget(record)}
+                              >
+                                {t('system:roles.actions.delete')}
+                              </DropdownMenuItem>
+                            </>
+                          ) : null}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </TableCell>
+                  ) : null}
+                </TableRow>
+              );
+            })}
+          </TableBody>
         </Table>
       </DataTableCard>
 
@@ -512,8 +552,10 @@ export function RolesPage() {
         editingRole={editingRole}
         menuTree={menuTree}
         deptOptions={deptOptions}
-        optionsLoading={menuTreeQuery.isPending || deptOptionsQuery.isPending}
-        optionsError={menuTreeQuery.isError ? menuTreeQuery.error : deptOptionsQuery.isError ? deptOptionsQuery.error : null}
+        menuOptionsLoading={menuTreeQuery.isPending}
+        menuOptionsError={menuTreeQuery.isError ? menuTreeQuery.error : null}
+        deptOptionsLoading={deptOptionsQuery.isPending}
+        deptOptionsError={deptOptionsQuery.isError ? deptOptionsQuery.error : null}
         onRetryOptions={() => {
           void menuTreeQuery.refetch();
           void deptOptionsQuery.refetch();
@@ -529,17 +571,22 @@ export function RolesPage() {
 
       <ConfirmActionDialog
         open={deleteTarget !== null}
-        title="确认删除角色"
+        title={t('system:roles.confirm.deleteTitle')}
         mutationKey={
-          deleteTarget ? ['system', 'roles', 'delete', String(deleteTarget.id)] : ['system', 'roles', 'delete']
+          deleteTarget
+            ? ['system', 'roles', 'delete', String(deleteTarget.id)]
+            : ['system', 'roles', 'delete']
         }
         description={
           deleteTarget
-            ? `确定永久删除角色「${deleteTarget.name} (${deleteTarget.code})」吗？若仍有管理员绑定该角色，操作将被安全拦截。`
+            ? t('system:roles.confirm.deleteDescription', {
+                name: deleteTarget.name,
+                code: deleteTarget.code,
+              })
             : ''
         }
-        confirmLabel="确认删除"
-        successMessage="角色已删除"
+        confirmLabel={t('system:roles.confirm.deleteConfirm')}
+        successMessage={t('system:roles.toasts.deleted')}
         destructive
         onOpenChange={(nextOpen) => {
           if (!nextOpen) {

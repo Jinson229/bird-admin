@@ -3,13 +3,16 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, AlertTriangle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { ClearableInput } from '@/common/components/ClearableInput';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
 import { MenuIcon } from '@/common/components/MenuIcon';
 import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
+import { useRevalidateErrorsOnLocaleChange } from '@/common/forms/useRevalidateErrorsOnLocaleChange';
 import { ApiError } from '@/common/http/errors';
-import { MENU_ICON_LABELS, MENU_ICON_NAMES } from '@/common/module/iconMap';
+import { useLocale } from '@/common/i18n/I18nProvider';
+import { getMenuIconLabel, MENU_ICON_NAMES } from '@/common/module/iconMap';
 import { useRegisteredRouteOptions } from '@/common/module/ModuleRegistryContext';
 import { useSubmitLock } from '@/common/navigation/TabsProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -35,9 +38,9 @@ import { Switch } from '@/components/ui/switch';
 import { createSystemMenu, updateSystemMenu } from '../api/menus';
 import {
   collectSelfAndDescendantIds,
+  createMenuFormSchema,
   emptyStringToNull,
   flattenMenuParentOptions,
-  menuFormSchema,
   type CreateMenuPayload,
   type MenuFormValues,
   type MenuNodeType,
@@ -53,17 +56,6 @@ const NO_PARENT_VALUE = 'none';
 const NO_ICON_VALUE = 'none';
 const NO_PERM_VALUE = 'none';
 const CUSTOM_ROUTE_VALUE = '__custom__';
-
-const MENU_TYPE_ITEMS: Record<'1' | '2' | '3', string> = {
-  '1': '目录',
-  '2': '页面菜单',
-  '3': '按钮 / 接口权限',
-};
-
-const MENU_STATUS_ITEMS: Record<'1' | '0', string> = {
-  '1': '启用',
-  '0': '禁用',
-};
 
 export interface MenuFormDialogProps {
   open: boolean;
@@ -99,8 +91,29 @@ function MenuFormBody({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { t } = useTranslation(['system', 'common']);
+  const { locale } = useLocale();
   const [formError, setFormError] = useState<string | null>(null);
   const registeredRoutes = useRegisteredRouteOptions();
+
+  const schema = useMemo(() => createMenuFormSchema((key) => t(`system:${key}`)), [t]);
+
+  const menuTypeItems = useMemo<Record<'1' | '2' | '3', string>>(
+    () => ({
+      '1': t('system:menus.types.1'),
+      '2': t('system:menus.types.2'),
+      '3': t('system:menus.types.3Form'),
+    }),
+    [t]
+  );
+
+  const menuStatusItems = useMemo<Record<'1' | '0', string>>(
+    () => ({
+      '1': t('common:status.enabled'),
+      '0': t('common:status.disabled'),
+    }),
+    [t]
+  );
 
   const initialType: '1' | '2' | '3' = editingMenu
     ? (String(editingMenu.type) as '1' | '2' | '3')
@@ -122,13 +135,15 @@ function MenuFormBody({
     handleSubmit,
     setError,
     setValue,
+    trigger,
     formState: { errors },
   } = useForm<MenuFormValues>({
-    resolver: zodResolver(menuFormSchema),
+    resolver: zodResolver(schema),
     defaultValues: {
       code: editingMenu?.code ?? '',
       parent_id: initialParentValue,
       type: initialType,
+      // 编辑始终绑定数据库原始 title，防止英文界面编辑其他字段时把 display_title 误写回数据库
       title: editingMenu?.title ?? '',
       icon: editingMenu?.icon ?? NO_ICON_VALUE,
       route_path: editingMenu?.route_path ?? '',
@@ -137,6 +152,12 @@ function MenuFormBody({
       visible: editingMenu ? editingMenu.visible : initialType !== '3',
       status: editingMenu?.status === 0 ? '0' : '1',
     },
+  });
+
+  useRevalidateErrorsOnLocaleChange({
+    errors,
+    trigger,
+    disabled: isPending,
   });
 
   const currentType = useWatch({ control, name: 'type' });
@@ -158,39 +179,44 @@ function MenuFormBody({
   const parentItemsMap = useMemo(() => {
     const map: Record<string, string> =
       currentType === '3'
-        ? { [NO_PARENT_VALUE]: '请选择所属页面菜单' }
-        : { [NO_PARENT_VALUE]: '无（作为顶层节点）' };
+        ? { [NO_PARENT_VALUE]: t('system:menus.form.buttonParentPlaceholder') }
+        : { [NO_PARENT_VALUE]: t('system:menus.form.rootNode') };
     for (const opt of parentOptions) {
       map[opt.id] = opt.label;
     }
     return map;
-  }, [currentType, parentOptions]);
+  }, [currentType, parentOptions, t]);
 
   const iconItemsMap = useMemo(() => {
-    const map: Record<string, string> = { [NO_ICON_VALUE]: '无图标' };
+    const map: Record<string, string> = { [NO_ICON_VALUE]: t('system:menus.form.noIcon') };
     for (const name of MENU_ICON_NAMES) {
-      map[name] = MENU_ICON_LABELS[name];
+      map[name] = getMenuIconLabel(name, locale);
     }
     return map;
-  }, []);
+  }, [t, locale]);
 
   const permissionItemsMap = useMemo(() => {
     const map: Record<string, string> = {
-      [NO_PERM_VALUE]: currentType === '3' ? '请选择权限码' : '不绑定权限码（公开可见）',
+      [NO_PERM_VALUE]:
+        currentType === '3'
+          ? t('system:menus.form.permissionPlaceholder')
+          : t('system:menus.form.noPermission'),
     };
     for (const opt of permissionOptions) {
       map[opt.code] = `${opt.code} (${opt.module})`;
     }
     return map;
-  }, [currentType, permissionOptions]);
+  }, [currentType, permissionOptions, t]);
 
   const routeItemsMap = useMemo(() => {
-    const map: Record<string, string> = { [CUSTOM_ROUTE_VALUE]: '手工输入站内路径' };
+    const map: Record<string, string> = {
+      [CUSTOM_ROUTE_VALUE]: t('system:menus.form.customRouteOption'),
+    };
     for (const r of registeredRoutes) {
       map[r.path] = `${r.label} (${r.path})`;
     }
     return map;
-  }, [registeredRoutes]);
+  }, [registeredRoutes, t]);
 
   const matchedRegisteredRoute = useMemo(
     () => registeredRoutes.find((r) => r.path === currentRoutePath.trim()) ?? null,
@@ -252,7 +278,9 @@ function MenuFormBody({
       if (!saved) {
         return;
       }
-      notify.success(editingMenu ? '菜单节点已更新' : '菜单节点创建成功');
+      notify.success(
+        editingMenu ? t('system:menus.toasts.updated') : t('system:menus.toasts.created')
+      );
       onSaved();
       onClose();
     } catch (err: unknown) {
@@ -260,10 +288,10 @@ function MenuFormBody({
         return;
       }
       if (err instanceof ApiError) {
-        setFormError(err.message || '保存失败');
+        setFormError(err.message || t('system:menus.form.saveFailed'));
         return;
       }
-      setFormError('网络异常，请稍后重试。');
+      setFormError(t('system:menus.form.networkError'));
     }
   });
 
@@ -279,13 +307,13 @@ function MenuFormBody({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field data-invalid={Boolean(errors.type) || undefined}>
-            <FieldLabel htmlFor="menu-form-type">节点类型</FieldLabel>
+            <FieldLabel htmlFor="menu-form-type">{t('system:menus.form.typeLabel')}</FieldLabel>
             <Controller
               control={control}
               name="type"
               render={({ field }) => (
                 <Select
-                  items={MENU_TYPE_ITEMS}
+                  items={menuTypeItems}
                   value={field.value}
                   onValueChange={(val) => {
                     if (val === '1' || val === '2' || val === '3') {
@@ -298,9 +326,9 @@ function MenuFormBody({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="1">目录</SelectItem>
-                    <SelectItem value="2">页面菜单</SelectItem>
-                    <SelectItem value="3">按钮 / 接口权限</SelectItem>
+                    <SelectItem value="1">{t('system:menus.types.1')}</SelectItem>
+                    <SelectItem value="2">{t('system:menus.types.2')}</SelectItem>
+                    <SelectItem value="3">{t('system:menus.types.3Form')}</SelectItem>
                   </SelectContent>
                 </Select>
               )}
@@ -309,11 +337,11 @@ function MenuFormBody({
           </Field>
 
           <Field data-invalid={Boolean(errors.code) || undefined}>
-            <FieldLabel htmlFor="menu-form-code">稳定标识 (code)</FieldLabel>
+            <FieldLabel htmlFor="menu-form-code">{t('system:menus.form.codeLabel')}</FieldLabel>
             <ClearableInput
               id="menu-form-code"
-              placeholder="例如：system.custom"
-              clearLabel="清除稳定标识"
+              placeholder={t('system:menus.form.codePlaceholder')}
+              clearLabel={t('system:menus.form.clearCode')}
               aria-invalid={Boolean(errors.code)}
               disabled={isPending || Boolean(editingMenu)}
               readOnly={Boolean(editingMenu)}
@@ -325,7 +353,9 @@ function MenuFormBody({
 
         <Field data-invalid={Boolean(errors.parent_id) || undefined}>
           <FieldLabel htmlFor="menu-form-parent">
-            {currentType === '3' ? '所属页面菜单' : '上级目录'}
+            {currentType === '3'
+              ? t('system:menus.form.buttonParentLabel')
+              : t('system:menus.form.parentLabel')}
           </FieldLabel>
           <Controller
             control={control}
@@ -336,7 +366,7 @@ function MenuFormBody({
                 clearable={currentType !== '3'}
                 hasValue={field.value !== NO_PARENT_VALUE}
                 disabled={isPending || !canManageAuthorization}
-                clearLabel="清除上级菜单"
+                clearLabel={t('system:menus.form.clearParent')}
                 onClear={() => field.onChange(NO_PARENT_VALUE)}
               >
                 <Select
@@ -354,7 +384,9 @@ function MenuFormBody({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value={NO_PARENT_VALUE} disabled={currentType === '3'}>
-                      {currentType === '3' ? '请选择所属页面菜单' : '无（作为顶层节点）'}
+                      {currentType === '3'
+                        ? t('system:menus.form.buttonParentPlaceholder')
+                        : t('system:menus.form.rootNode')}
                     </SelectItem>
                     {parentOptions.map((opt) => (
                       <SelectItem key={opt.id} value={opt.id} disabled={opt.disabled}>
@@ -370,21 +402,22 @@ function MenuFormBody({
         </Field>
 
         <Field data-invalid={Boolean(errors.title) || undefined}>
-          <FieldLabel htmlFor="menu-form-title">显示标题</FieldLabel>
+          <FieldLabel htmlFor="menu-form-title">{t('system:menus.form.titleLabel')}</FieldLabel>
           <ClearableInput
             id="menu-form-title"
-            placeholder="例如：部门管理"
-            clearLabel="清除显示标题"
+            placeholder={t('system:menus.form.titlePlaceholder')}
+            clearLabel={t('system:menus.form.clearTitle')}
             aria-invalid={Boolean(errors.title)}
             disabled={isPending}
             {...register('title')}
           />
+          <FieldDescription>{t('system:menus.form.titleRawHint')}</FieldDescription>
           <FieldError errors={[errors.title]} />
         </Field>
 
         {currentType !== '3' ? (
           <Field data-invalid={Boolean(errors.icon) || undefined}>
-            <FieldLabel htmlFor="menu-form-icon">白名单图标</FieldLabel>
+            <FieldLabel htmlFor="menu-form-icon">{t('system:menus.form.iconLabel')}</FieldLabel>
             <Controller
               control={control}
               name="icon"
@@ -393,7 +426,7 @@ function MenuFormBody({
                   className="w-full"
                   hasValue={field.value !== NO_ICON_VALUE}
                   disabled={isPending}
-                  clearLabel="清除菜单图标"
+                  clearLabel={t('system:menus.form.clearIcon')}
                   onClear={() => field.onChange(NO_ICON_VALUE)}
                 >
                   <Select
@@ -410,12 +443,12 @@ function MenuFormBody({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value={NO_ICON_VALUE}>无图标</SelectItem>
+                      <SelectItem value={NO_ICON_VALUE}>{t('system:menus.form.noIcon')}</SelectItem>
                       {MENU_ICON_NAMES.map((iconName) => (
                         <SelectItem key={iconName} value={iconName}>
                           <span className="inline-flex items-center gap-2">
                             <MenuIcon name={iconName} className="size-4" />
-                            <span>{MENU_ICON_LABELS[iconName]}</span>
+                            <span>{getMenuIconLabel(iconName, locale)}</span>
                           </span>
                         </SelectItem>
                       ))}
@@ -432,7 +465,9 @@ function MenuFormBody({
           <>
             {registeredRoutes.length > 0 ? (
               <Field>
-                <FieldLabel htmlFor="menu-form-route-preset">快速绑定已注册前端路由</FieldLabel>
+                <FieldLabel htmlFor="menu-form-route-preset">
+                  {t('system:menus.form.routeSelectAria')}
+                </FieldLabel>
                 <Select
                   items={routeItemsMap}
                   value={matchedRegisteredRoute ? matchedRegisteredRoute.path : CUSTOM_ROUTE_VALUE}
@@ -451,7 +486,9 @@ function MenuFormBody({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value={CUSTOM_ROUTE_VALUE}>手工输入站内路径</SelectItem>
+                    <SelectItem value={CUSTOM_ROUTE_VALUE}>
+                      {t('system:menus.form.customRouteOption')}
+                    </SelectItem>
                     {registeredRoutes.map((route) => (
                       <SelectItem key={route.path} value={route.path}>
                         {route.label} ({route.path})
@@ -463,7 +500,9 @@ function MenuFormBody({
             ) : null}
 
             <Field data-invalid={Boolean(errors.route_path) || undefined}>
-              <FieldLabel htmlFor="menu-form-route-path">路由路径 (route_path)</FieldLabel>
+              <FieldLabel htmlFor="menu-form-route-path">
+                {t('system:menus.form.routeSelectLabel')}
+              </FieldLabel>
               <Controller
                 control={control}
                 name="route_path"
@@ -471,8 +510,8 @@ function MenuFormBody({
                   <ClearableInput
                     {...field}
                     id="menu-form-route-path"
-                    placeholder="例如：/system/depts"
-                    clearLabel="清除路由路径"
+                    placeholder={t('system:menus.form.routeInputPlaceholder')}
+                    clearLabel={t('system:menus.form.clearRoute')}
                     aria-invalid={Boolean(errors.route_path)}
                     disabled={isPending || !canManageAuthorization}
                   />
@@ -483,7 +522,9 @@ function MenuFormBody({
               !matchedRegisteredRoute ? (
                 <FieldDescription className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
                   <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-                  该路径尚未在前端模块路由表注册，点击侧边栏可能呈现 404 页面。
+                  {t('system:menus.form.routeUnregisteredHint', {
+                    defaultValue: '该路径尚未在前端模块路由表注册，点击侧边栏可能呈现 404 页面。',
+                  })}
                 </FieldDescription>
               ) : null}
               <FieldError errors={[errors.route_path]} />
@@ -494,7 +535,10 @@ function MenuFormBody({
         {currentType !== '1' ? (
           <Field data-invalid={Boolean(errors.permission_code) || undefined}>
             <FieldLabel htmlFor="menu-form-permission">
-              绑定权限码 {currentType === '3' ? '（必填）' : '（可选）'}
+              {t('system:menus.form.permissionLabel')}
+              {currentType === '3'
+                ? t('system:menus.form.permissionRequiredSuffix')
+                : t('system:menus.form.permissionOptionalSuffix')}
             </FieldLabel>
             <Controller
               control={control}
@@ -505,7 +549,7 @@ function MenuFormBody({
                   clearable={currentType !== '3'}
                   hasValue={field.value !== ''}
                   disabled={isPending || !canManageAuthorization}
-                  clearLabel="清空权限选择"
+                  clearLabel={t('system:menus.form.clearPermission')}
                   onClear={() => field.onChange('')}
                 >
                   <Select
@@ -523,7 +567,9 @@ function MenuFormBody({
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value={NO_PERM_VALUE} disabled={currentType === '3'}>
-                        {currentType === '3' ? '请选择权限码' : '不绑定权限码（公开可见）'}
+                        {currentType === '3'
+                          ? t('system:menus.form.permissionPlaceholder')
+                          : t('system:menus.form.noPermission')}
                       </SelectItem>
                       {permissionOptions.map((opt) => (
                         <SelectItem key={opt.code} value={opt.code}>
@@ -541,7 +587,7 @@ function MenuFormBody({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field data-invalid={Boolean(errors.sort) || undefined}>
-            <FieldLabel htmlFor="menu-form-sort">排序号</FieldLabel>
+            <FieldLabel htmlFor="menu-form-sort">{t('system:menus.form.sortLabel')}</FieldLabel>
             <Input
               id="menu-form-sort"
               type="number"
@@ -555,13 +601,13 @@ function MenuFormBody({
           </Field>
 
           <Field data-invalid={Boolean(errors.status) || undefined}>
-            <FieldLabel htmlFor="menu-form-status">状态</FieldLabel>
+            <FieldLabel htmlFor="menu-form-status">{t('system:menus.form.statusLabel')}</FieldLabel>
             <Controller
               control={control}
               name="status"
               render={({ field }) => (
                 <Select
-                  items={MENU_STATUS_ITEMS}
+                  items={menuStatusItems}
                   value={field.value}
                   onValueChange={(val) => {
                     if (val === '0' || val === '1') {
@@ -574,8 +620,8 @@ function MenuFormBody({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="1">启用</SelectItem>
-                    <SelectItem value="0">禁用</SelectItem>
+                    <SelectItem value="1">{t('common:status.enabled')}</SelectItem>
+                    <SelectItem value="0">{t('common:status.disabled')}</SelectItem>
                   </SelectContent>
                 </Select>
               )}
@@ -585,7 +631,9 @@ function MenuFormBody({
 
           {currentType !== '3' ? (
             <Field>
-              <FieldLabel htmlFor="menu-form-visible">侧边栏可见</FieldLabel>
+              <FieldLabel htmlFor="menu-form-visible">
+                {t('system:menus.form.visibleLabel')}
+              </FieldLabel>
               <div className="flex h-8 items-center gap-2">
                 <Controller
                   control={control}
@@ -599,7 +647,6 @@ function MenuFormBody({
                     />
                   )}
                 />
-                <span className="text-xs text-muted-foreground">关闭后从导航隐藏</span>
               </div>
             </Field>
           ) : null}
@@ -608,18 +655,18 @@ function MenuFormBody({
 
       <DialogFooter>
         <Button type="button" variant="outline" disabled={isPending} onClick={onClose}>
-          取消
+          {t('common:actions.cancel')}
         </Button>
         <Button type="submit" disabled={isPending}>
           {isPending ? (
             <>
               <Spinner aria-hidden="true" />
-              提交中...
+              {t('common:actions.submitting')}
             </>
           ) : editingMenu ? (
-            '保存修改'
+            t('common:actions.save')
           ) : (
-            '确认创建'
+            t('common:actions.create')
           )}
         </Button>
       </DialogFooter>
@@ -643,6 +690,7 @@ export function MenuFormDialog({
   onOpenChange,
   onSaved,
 }: MenuFormDialogProps) {
+  const { t } = useTranslation('system');
   const queryClient = useQueryClient();
 
   const createMutation = useMutation({
@@ -684,7 +732,9 @@ export function MenuFormDialog({
     <Dialog open={open} onOpenChange={handleOpenChange} disablePointerDismissal={isPending}>
       <DialogContent showCloseButton={!isPending} className="sm:max-w-xl">
         <DialogHeader>
-          <DialogTitle>{editingMenu ? '编辑菜单节点' : '新建菜单节点'}</DialogTitle>
+          <DialogTitle>
+            {editingMenu ? t('menus.form.editTitle') : t('menus.form.createTitle')}
+          </DialogTitle>
         </DialogHeader>
 
         {open ? (

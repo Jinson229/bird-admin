@@ -12,11 +12,19 @@ import {
   type ReactNode,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { notify } from '@/common/feedback/notify';
 import { useAuth, type AuthMenuNode, type AuthStatus } from '@/common/auth/AuthProvider';
+import { notify } from '@/common/feedback/notify';
+import { i18n, type SupportedLocale } from '@/common/i18n';
+import { useLocale } from '@/common/i18n/I18nProvider';
 import { normalizeRoutePath } from '@/common/module/registry';
 import type { ModuleRegistry } from '@/common/module/types';
-import { PAGE_ICON_DASHBOARD, resolveRouteMeta, type ResolvedRouteMeta } from './pageTitle';
+import { resolveDisplayNavigationTree } from './displayMenus';
+import {
+  PAGE_ICON_DASHBOARD,
+  resolveRouteMeta,
+  resolveSpecialPageTitle,
+  type ResolvedRouteMeta,
+} from './pageTitle';
 
 export interface TabItem {
   /** 规范化后的站内路径（作为唯一去重键，如 /system/users）。 */
@@ -181,7 +189,9 @@ class TabsMemoryStore {
     activeMeta: ResolvedRouteMeta;
     activeFullPath: string;
     registry: ModuleRegistry;
-    dynamicMenus?: readonly AuthMenuNode[];
+    displayMenus?: readonly AuthMenuNode[];
+    menusLocale?: SupportedLocale | null;
+    locale: SupportedLocale;
     hasPermission: (code?: string) => boolean;
   }): void {
     let changed = false;
@@ -223,7 +233,9 @@ class TabsMemoryStore {
       const freshMeta = resolveRouteMeta({
         pathname: tab.key,
         registry: options.registry,
-        dynamicMenus: options.dynamicMenus,
+        displayMenus: options.displayMenus,
+        menusLocale: options.menusLocale,
+        locale: options.locale,
         isAuthenticated: true,
         hasPermission: options.hasPermission,
       });
@@ -440,7 +452,7 @@ export interface TabsContextValue {
 
 const TabsContext = createContext<TabsContextValue | null>(null);
 
-const SUBMIT_LOCK_TOAST_MESSAGE = '当前页面有操作正在提交，请等待完成后再离开。';
+const getSubmitLockToastMessage = (): string => i18n.t('common:tabs.leaveBlocked');
 
 function buildFullPath(pathname: string, search: string, hash: string): string {
   const normalized = normalizeRoutePath(pathname);
@@ -468,23 +480,38 @@ export function TabsProvider({
   readonly registry: ModuleRegistry;
   readonly children: ReactNode;
 }) {
-  const { status, user, isAuthenticated, sessionEpoch, hasPermission } = useAuth();
+  const { locale } = useLocale();
+  const { status, user, menusLocale, isAuthenticated, sessionEpoch, hasPermission } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
   const [store] = useState<TabsMemoryStore>(() => new TabsMemoryStore());
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
 
+  // 整棵导航展示树统一解析（供多标签与 document.title 消费，与侧边栏、面包屑、全局搜索完全同源）
+  const displayMenus = useMemo(
+    () =>
+      resolveDisplayNavigationTree({
+        menus: user?.menus,
+        menusLocale,
+        currentLocale: locale,
+        registry,
+      }),
+    [user?.menus, menusLocale, locale, registry]
+  );
+
   const activeMeta = useMemo(
     () =>
       resolveRouteMeta({
         pathname: location.pathname,
         registry,
-        dynamicMenus: user?.menus,
+        displayMenus,
+        menusLocale,
+        locale,
         isAuthenticated,
         hasPermission,
       }),
-    [location.pathname, registry, user?.menus, isAuthenticated, hasPermission]
+    [location.pathname, registry, displayMenus, menusLocale, locale, isAuthenticated, hasPermission]
   );
 
   const activeKey = activeMeta.normalizedPath;
@@ -504,7 +531,7 @@ export function TabsProvider({
     store.setActiveKey(activeKey);
   }, [store, activeKey]);
 
-  // 2. 单向由路由与认证状态同步标签仓库
+  // 2. 单向由路由、认证与语言状态同步标签仓库
   useEffect(() => {
     store.reconcile({
       sessionEpoch,
@@ -513,7 +540,9 @@ export function TabsProvider({
       activeMeta,
       activeFullPath,
       registry,
-      dynamicMenus: user?.menus,
+      displayMenus,
+      menusLocale,
+      locale,
       hasPermission,
     });
   }, [
@@ -524,7 +553,9 @@ export function TabsProvider({
     activeMeta,
     activeFullPath,
     registry,
-    user?.menus,
+    displayMenus,
+    menusLocale,
+    locale,
     hasPermission,
   ]);
 
@@ -541,11 +572,11 @@ export function TabsProvider({
       return;
     }
     if (status === 'unauthenticated') {
-      document.title = '登录';
+      document.title = resolveSpecialPageTitle('login', locale);
       return;
     }
     document.title = activeMeta.title;
-  }, [activeMeta, status]);
+  }, [activeMeta, status, locale]);
 
   const activeTab = useMemo(
     () => tabs.find((item) => item.key === activeKey) ?? null,
@@ -584,7 +615,7 @@ export function TabsProvider({
     (to: string, options?: { replace?: boolean }): boolean => {
       const targetKey = extractNormalizedPathname(to);
       if (targetKey !== activeKey && store.isLocked(activeKey)) {
-        notify.warning(SUBMIT_LOCK_TOAST_MESSAGE);
+        notify.warning(getSubmitLockToastMessage());
         return false;
       }
 
@@ -612,7 +643,7 @@ export function TabsProvider({
       const targetKey = extractNormalizedPathname(targetPath);
       if (targetKey !== activeKey && store.isLocked(activeKey)) {
         event.preventDefault();
-        notify.warning(SUBMIT_LOCK_TOAST_MESSAGE);
+        notify.warning(getSubmitLockToastMessage());
         return;
       }
       if (targetKey !== activeKey) {
@@ -643,7 +674,7 @@ export function TabsProvider({
 
       const closingActive = tabKey === activeKey;
       if (closingActive && store.isLocked(activeKey)) {
-        notify.warning(SUBMIT_LOCK_TOAST_MESSAGE);
+        notify.warning(getSubmitLockToastMessage());
         return;
       }
 
@@ -660,7 +691,7 @@ export function TabsProvider({
         const freshDashboard: TabItem = {
           key: '/',
           fullPath: '/',
-          title: '控制台',
+          title: resolveSpecialPageTitle('dashboard', locale),
           icon: PAGE_ICON_DASHBOARD,
           instanceId: store.allocateInstanceId(),
         };
@@ -670,7 +701,7 @@ export function TabsProvider({
       }
       void navigate(nextTarget, { replace: true });
     },
-    [store, activeKey, navigate]
+    [store, activeKey, navigate, locale]
   );
 
   const closeOtherTabs = useCallback(
@@ -683,7 +714,7 @@ export function TabsProvider({
 
       const closingActive = keepTabKey !== activeKey;
       if (closingActive && store.isLocked(activeKey)) {
-        notify.warning(SUBMIT_LOCK_TOAST_MESSAGE);
+        notify.warning(getSubmitLockToastMessage());
         return;
       }
 
@@ -701,7 +732,7 @@ export function TabsProvider({
 
   const closeAllTabs = useCallback(() => {
     if (store.isLocked(activeKey)) {
-      notify.warning(SUBMIT_LOCK_TOAST_MESSAGE);
+      notify.warning(getSubmitLockToastMessage());
       return;
     }
 
@@ -709,13 +740,13 @@ export function TabsProvider({
     const dashboardTab: TabItem = {
       key: '/',
       fullPath: '/',
-      title: '控制台',
+      title: resolveSpecialPageTitle('dashboard', locale),
       icon: PAGE_ICON_DASHBOARD,
       instanceId: store.allocateInstanceId(),
     };
     store.replaceTabs([dashboardTab], releasedKeys);
     void navigate('/', { replace: true });
-  }, [store, activeKey, navigate]);
+  }, [store, activeKey, navigate, locale]);
 
   const readPageState = useCallback(
     <T,>(tabKey: string, instanceId: number): T | undefined =>

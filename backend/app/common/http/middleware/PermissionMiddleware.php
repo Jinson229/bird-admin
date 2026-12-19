@@ -7,6 +7,7 @@ namespace app\common\http\middleware;
 use app\common\auth\AuthContext;
 use app\common\exception\AuthException;
 use app\common\exception\ForbiddenException;
+use app\common\i18n\Translator;
 use Webman\Http\Request;
 use Webman\Http\Response;
 use Webman\MiddlewareInterface;
@@ -33,7 +34,7 @@ final class PermissionMiddleware implements MiddlewareInterface
 
         $authContext = AuthContext::current();
         if ($authContext === null) {
-            throw new AuthException('Authentication required');
+            throw new AuthException(Translator::trans('auth.authentication_required'));
         }
 
         if (self::routeParam($request->route, self::ROUTE_PARAM_AUTH_ONLY) === true) {
@@ -45,11 +46,14 @@ final class PermissionMiddleware implements MiddlewareInterface
 
         $requiredPermission = self::routeParam($request->route, self::ROUTE_PARAM_PERMISSION);
         if (!is_string($requiredPermission) || trim($requiredPermission) === '') {
-            throw new ForbiddenException('Route is missing required permission metadata');
+            throw new ForbiddenException(Translator::trans('auth.route_missing_permission'));
         }
 
         if (!$authContext->hasPermission($requiredPermission)) {
-            throw new ForbiddenException('Missing required permission: ' . $requiredPermission);
+            throw new ForbiddenException(Translator::trans(
+                'auth.missing_permission',
+                ['permission' => $requiredPermission]
+            ));
         }
 
         /** @var Response $response */

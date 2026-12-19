@@ -7,6 +7,7 @@ namespace app\module\system\service;
 use app\common\auth\AuthContext;
 use app\common\auth\AuthenticatorInterface;
 use app\common\exception\AuthException;
+use app\common\i18n\Translator;
 use support\Container;
 use Throwable;
 use Webman\Http\Request;
@@ -36,14 +37,14 @@ final class RedisTokenAuthenticator implements AuthenticatorInterface
     {
         $plainToken = self::extractBearerToken($request);
         if ($plainToken === null) {
-            throw new AuthException('Authentication required');
+            throw new AuthException(Translator::trans('auth.authentication_required'));
         }
 
         $store = $this->resolveStore();
         $tokenHash = hash('sha256', $plainToken);
         $tokenPayload = $store->getTokenPayload($tokenHash);
         if ($tokenPayload === null) {
-            throw new AuthException('Invalid or expired access token');
+            throw new AuthException(Translator::trans('auth.invalid_or_expired_token', [], 'system'));
         }
 
         $userId = $tokenPayload['user_id'];

@@ -8,6 +8,7 @@ import {
   Search,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { PermissionGuard } from '@/common/auth/PermissionGuard';
 import { ClearableInput } from '@/common/components/ClearableInput';
@@ -49,12 +50,6 @@ import { DeptFormDialog } from '../components/DeptFormDialog';
 import type { DeptListQuery, DeptTreeNode } from '../types';
 
 type StatusFilterValue = 'all' | '1' | '0';
-
-const STATUS_FILTER_ITEMS: Record<StatusFilterValue, string> = {
-  all: '全部状态',
-  '1': '启用',
-  '0': '禁用',
-};
 
 interface FlattenedDeptRow {
   node: DeptTreeNode;
@@ -113,8 +108,18 @@ function createInitialDeptsPageState(): DeptsPagePersistedState {
  * - 写操作成功后同步失效部门树、部门下拉选项与管理员列表缓存，并在涉及当前用户所属部门时刷新会话。
  */
 export function DeptsPage() {
+  const { t } = useTranslation(['system', 'common']);
   const { user: currentUser, hasPermission, refreshUser } = useAuth();
   const queryClient = useQueryClient();
+
+  const statusFilterItems = useMemo<Record<StatusFilterValue, string>>(
+    () => ({
+      all: t('system:depts.filters.allStatus'),
+      '1': t('system:depts.filters.enabled'),
+      '0': t('system:depts.filters.disabled'),
+    }),
+    [t]
+  );
 
   const [pageState, setPageState] = useTabPageState('/system/depts', createInitialDeptsPageState);
   const { nameInput, statusInput, appliedQuery } = pageState;
@@ -147,8 +152,8 @@ export function DeptsPage() {
   const handleManualRefresh = useManualRefetch(deptsQuery.refetch, {
     queryKey: deptsQueryKey,
     id: 'refresh-depts',
-    successMessage: '部门树已刷新',
-    errorMessage: '刷新部门树失败',
+    successMessage: t('common:actions.refresh'),
+    errorMessage: t('system:depts.table.loadErrorTitle'),
   });
 
   useRestoreTabScroll('/system/depts', !deptsQuery.isPending);
@@ -187,7 +192,7 @@ export function DeptsPage() {
       String(affectedDeptId) === String(currentUser.deptId)
     ) {
       void refreshUser().catch(() => {
-        notify.warning('部门信息已更新，但刷新当前账号所属部门显示失败，请手动刷新页面。');
+        notify.warning(t('system:menus.toasts.refreshNavFailed'));
       });
     }
   };
@@ -246,7 +251,9 @@ export function DeptsPage() {
 
   const requestId = deptsQuery.error instanceof ApiError ? deptsQuery.error.requestId : null;
   const errorMessage =
-    deptsQuery.error instanceof Error ? deptsQuery.error.message : '加载部门树失败，请稍后重试。';
+    deptsQuery.error instanceof Error
+      ? deptsQuery.error.message
+      : t('system:depts.table.loadErrorTitle');
 
   return (
     <div className="space-y-4">
@@ -254,20 +261,20 @@ export function DeptsPage() {
         toolbar={
           <form onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
             <ClearableInput
-              aria-label="按部门名称筛选"
-              placeholder="部门名称"
-              clearLabel="清除部门名称筛选"
+              aria-label={t('system:depts.filters.nameAria')}
+              placeholder={t('system:depts.filters.namePlaceholder')}
+              clearLabel={t('system:depts.filters.clearName')}
               wrapperClassName="w-48"
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
             />
             <ClearableSelect
               hasValue={statusInput !== 'all'}
-              clearLabel="清除状态筛选"
+              clearLabel={t('system:depts.filters.clearStatus')}
               onClear={() => setStatusInput('all')}
             >
               <Select
-                items={STATUS_FILTER_ITEMS}
+                items={statusFilterItems}
                 value={statusInput}
                 onValueChange={(val) => {
                   if (val === 'all' || val === '1' || val === '0') {
@@ -275,29 +282,29 @@ export function DeptsPage() {
                   }
                 }}
               >
-                <SelectTrigger aria-label="按状态筛选" className="w-28">
+                <SelectTrigger aria-label={t('system:depts.filters.statusAria')} className="w-28">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">全部状态</SelectItem>
-                  <SelectItem value="1">启用</SelectItem>
-                  <SelectItem value="0">禁用</SelectItem>
+                  <SelectItem value="all">{t('system:depts.filters.allStatus')}</SelectItem>
+                  <SelectItem value="1">{t('system:depts.filters.enabled')}</SelectItem>
+                  <SelectItem value="0">{t('system:depts.filters.disabled')}</SelectItem>
                 </SelectContent>
               </Select>
             </ClearableSelect>
 
             <Button type="submit" variant="secondary">
               <Search aria-hidden="true" />
-              查询
+              {t('common:actions.search')}
             </Button>
             <Button type="button" variant="outline" onClick={handleReset}>
-              重置
+              {t('common:actions.reset')}
             </Button>
             <Button type="button" variant="ghost" size="sm" onClick={handleExpandAll}>
-              全部展开
+              {t('common:actions.expandAll')}
             </Button>
             <Button type="button" variant="ghost" size="sm" onClick={handleCollapseAll}>
-              全部收起
+              {t('common:actions.collapseAll')}
             </Button>
 
             <div className="ml-auto flex items-center gap-2">
@@ -305,7 +312,7 @@ export function DeptsPage() {
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label="刷新部门树"
+                aria-label={t('common:actions.refresh')}
                 onClick={() => void handleManualRefresh()}
                 disabled={deptsQuery.isFetching}
               >
@@ -317,7 +324,7 @@ export function DeptsPage() {
               <PermissionGuard code="system:dept:create">
                 <Button type="button" onClick={openCreateRoot}>
                   <Plus aria-hidden="true" />
-                  新建部门
+                  {t('system:depts.actions.create')}
                 </Button>
               </PermissionGuard>
             </div>
@@ -326,10 +333,10 @@ export function DeptsPage() {
         isPending={deptsQuery.isPending}
         isError={deptsQuery.isError}
         isEmpty={visibleRows.length === 0}
-        loadingView={<LoadingView label="正在加载部门树..." />}
+        loadingView={<LoadingView label={t('common:states.loading')} />}
         errorView={
           <ErrorView
-            title="加载部门树失败"
+            title={t('system:depts.table.loadErrorTitle')}
             message={errorMessage}
             requestId={requestId}
             onRetry={() => void deptsQuery.refetch()}
@@ -337,110 +344,118 @@ export function DeptsPage() {
         }
         emptyView={
           <EmptyView
-            title="暂无匹配的部门"
-            description="请尝试调整筛选条件，或点击右上角新建根部门。"
+            title={t('system:depts.table.emptyTitle')}
+            description={t('system:depts.table.emptyDescription')}
           />
         }
       >
         <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>部门名称</TableHead>
-                    <TableHead className="w-24">排序</TableHead>
-                    <TableHead className="w-24">状态</TableHead>
-                    <TableHead>备注</TableHead>
-                    <TableHead className="w-48">更新时间</TableHead>
-                    {hasAnyRowAction ? <TableHead className="w-20 text-right">操作</TableHead> : null}
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {visibleRows.map(({ node, depth, hasChildren }) => {
-                    const id = String(node.id);
-                    const isCollapsed = collapsedIds.has(id);
-                    return (
-                      <TableRow key={id}>
-                        <TableCell className="font-medium">
-                          <div
-                            className="flex items-center gap-1.5"
-                            style={{ paddingLeft: `${String(depth * 20)}px` }}
-                          >
-                            {hasChildren ? (
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon-xs"
-                                aria-label={isCollapsed ? `展开 ${node.name}` : `收起 ${node.name}`}
-                                onClick={() => toggleCollapse(id)}
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t('system:depts.table.name')}</TableHead>
+              <TableHead className="w-24">{t('system:depts.table.sort')}</TableHead>
+              <TableHead className="w-24">{t('system:depts.table.status')}</TableHead>
+              <TableHead>{t('system:depts.table.remark')}</TableHead>
+              <TableHead className="w-48">{t('system:depts.table.updatedAt')}</TableHead>
+              {hasAnyRowAction ? (
+                <TableHead className="w-20 text-right">{t('system:depts.table.actions')}</TableHead>
+              ) : null}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {visibleRows.map(({ node, depth, hasChildren }) => {
+              const id = String(node.id);
+              const isCollapsed = collapsedIds.has(id);
+              return (
+                <TableRow key={id}>
+                  <TableCell className="font-medium">
+                    <div
+                      className="flex items-center gap-1.5"
+                      style={{ paddingLeft: `${String(depth * 20)}px` }}
+                    >
+                      {hasChildren ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label={
+                            isCollapsed
+                              ? t('system:depts.actions.expandRow', { name: node.name })
+                              : t('system:depts.actions.collapseRow', { name: node.name })
+                          }
+                          onClick={() => toggleCollapse(id)}
+                        >
+                          {isCollapsed ? (
+                            <ChevronRight className="size-3.5" aria-hidden="true" />
+                          ) : (
+                            <ChevronDown className="size-3.5" aria-hidden="true" />
+                          )}
+                        </Button>
+                      ) : (
+                        <span className="inline-block w-6 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>{node.name}</span>
+                    </div>
+                  </TableCell>
+                  <TableCell>{node.sort}</TableCell>
+                  <TableCell>
+                    <Badge variant={node.status === 1 ? 'default' : 'destructive'}>
+                      {node.status === 1
+                        ? t('common:status.enabled')
+                        : t('common:status.disabled')}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="max-w-xs truncate text-muted-foreground">
+                    {node.remark || '—'}
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    {formatDateTime(node.updated_at)}
+                  </TableCell>
+                  {hasAnyRowAction ? (
+                    <TableCell className="text-right">
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={t('system:depts.actions.moreAria', { name: node.name })}
+                            />
+                          }
+                        >
+                          <MoreHorizontal className="size-4" aria-hidden="true" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          {canCreate ? (
+                            <DropdownMenuItem onClick={() => openCreateChild(node)}>
+                              {t('system:depts.actions.createChild')}
+                            </DropdownMenuItem>
+                          ) : null}
+                          {canUpdate ? (
+                            <DropdownMenuItem onClick={() => openEdit(node)}>
+                              {t('system:depts.actions.edit')}
+                            </DropdownMenuItem>
+                          ) : null}
+                          {canDelete ? (
+                            <>
+                              {canCreate || canUpdate ? <DropdownMenuSeparator /> : null}
+                              <DropdownMenuItem
+                                variant="destructive"
+                                onClick={() => setDeleteTarget(node)}
                               >
-                                {isCollapsed ? (
-                                  <ChevronRight className="size-3.5" aria-hidden="true" />
-                                ) : (
-                                  <ChevronDown className="size-3.5" aria-hidden="true" />
-                                )}
-                              </Button>
-                            ) : (
-                              <span className="inline-block w-6 shrink-0" aria-hidden="true" />
-                            )}
-                            <span>{node.name}</span>
-                          </div>
-                        </TableCell>
-                        <TableCell>{node.sort}</TableCell>
-                        <TableCell>
-                          <Badge variant={node.status === 1 ? 'default' : 'destructive'}>
-                            {node.status === 1 ? '启用' : '禁用'}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="max-w-xs truncate text-muted-foreground">
-                          {node.remark || '—'}
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {formatDateTime(node.updated_at)}
-                        </TableCell>
-                        {hasAnyRowAction ? (
-                          <TableCell className="text-right">
-                            <DropdownMenu>
-                              <DropdownMenuTrigger
-                                render={
-                                  <Button
-                                    type="button"
-                                    variant="ghost"
-                                    size="icon-sm"
-                                    aria-label={`操作 ${node.name}`}
-                                  />
-                                }
-                              >
-                                <MoreHorizontal className="size-4" aria-hidden="true" />
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                {canCreate ? (
-                                  <DropdownMenuItem onClick={() => openCreateChild(node)}>
-                                    新增子部门
-                                  </DropdownMenuItem>
-                                ) : null}
-                                {canUpdate ? (
-                                  <DropdownMenuItem onClick={() => openEdit(node)}>
-                                    编辑
-                                  </DropdownMenuItem>
-                                ) : null}
-                                {canDelete ? (
-                                  <>
-                                    {canCreate || canUpdate ? <DropdownMenuSeparator /> : null}
-                                    <DropdownMenuItem
-                                      variant="destructive"
-                                      onClick={() => setDeleteTarget(node)}
-                                    >
-                                      删除
-                                    </DropdownMenuItem>
-                                  </>
-                                ) : null}
-                              </DropdownMenuContent>
-                            </DropdownMenu>
-                          </TableCell>
-                        ) : null}
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
+                                {t('system:depts.actions.delete')}
+                              </DropdownMenuItem>
+                            </>
+                          ) : null}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </TableCell>
+                  ) : null}
+                </TableRow>
+              );
+            })}
+          </TableBody>
         </Table>
       </DataTableCard>
 
@@ -455,17 +470,19 @@ export function DeptsPage() {
 
       <ConfirmActionDialog
         open={deleteTarget !== null}
-        title="确认删除部门"
+        title={t('system:depts.confirm.deleteTitle')}
         mutationKey={
-          deleteTarget ? ['system', 'depts', 'delete', String(deleteTarget.id)] : ['system', 'depts', 'delete']
+          deleteTarget
+            ? ['system', 'depts', 'delete', String(deleteTarget.id)]
+            : ['system', 'depts', 'delete']
         }
         description={
           deleteTarget
-            ? `确定永久删除部门「${deleteTarget.name}」吗？若该部门仍存在子部门或管理员归属，操作将被安全拦截。`
+            ? t('system:depts.confirm.deleteDescription', { name: deleteTarget.name })
             : ''
         }
-        confirmLabel="确认删除"
-        successMessage="部门已删除"
+        confirmLabel={t('system:depts.confirm.deleteConfirm')}
+        successMessage={t('system:depts.toasts.deleted')}
         destructive
         onOpenChange={(nextOpen) => {
           if (!nextOpen) {

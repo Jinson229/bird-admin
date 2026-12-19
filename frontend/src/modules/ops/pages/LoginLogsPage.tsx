@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Eye, RefreshCw, Search } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '@/common/auth/AuthProvider';
 import { ClearableInput } from '@/common/components/ClearableInput';
 import { ClearableSelect } from '@/common/components/ClearableSelect';
@@ -39,18 +40,6 @@ import type { LoginActionValue, LoginLogListQuery, OpsId } from '../types';
 
 type ActionFilterValue = 'all' | LoginActionValue;
 type StatusFilterValue = 'all' | '1' | '0';
-
-const ACTION_FILTER_ITEMS: Record<ActionFilterValue, string> = {
-  all: '全部动作',
-  login: '账号登录',
-  logout: '退出登录',
-};
-
-const STATUS_FILTER_ITEMS: Record<StatusFilterValue, string> = {
-  all: '全部结果',
-  '1': '成功',
-  '0': '失败',
-};
 
 const PAGE_SIZE = DEFAULT_PAGE_SIZE;
 
@@ -93,6 +82,7 @@ function createInitialLoginLogsState(): LoginLogsPagePersistedState {
 
 /** 登录审计日志只读查询页（会话内保留筛选草稿/具体时间范围/分页、可清除下拉、快捷日期范围与只读详情弹窗）。 */
 export function LoginLogsPage() {
+  const { t } = useTranslation(['ops', 'common']);
   const { hasPermission } = useAuth();
   const canView = hasPermission('ops:login-log:view');
   const [pageState, setPageState] = useTabPageState(
@@ -103,6 +93,24 @@ export function LoginLogsPage() {
   const dateRangeRef = useRef<DateRangeFilterHandle | null>(null);
   const [detailLogId, setDetailLogId] = useState<OpsId | null>(null);
   const [detailOpen, setDetailOpen] = useState(false);
+
+  const actionFilterItems = useMemo<Record<ActionFilterValue, string>>(
+    () => ({
+      all: t('ops:loginLogs.filters.allActions'),
+      login: t('ops:loginLogs.filters.login'),
+      logout: t('ops:loginLogs.filters.logout'),
+    }),
+    [t]
+  );
+
+  const statusFilterItems = useMemo<Record<StatusFilterValue, string>>(
+    () => ({
+      all: t('ops:loginLogs.filters.allStatus'),
+      '1': t('ops:loginLogs.filters.success'),
+      '0': t('ops:loginLogs.filters.failed'),
+    }),
+    [t]
+  );
 
   const listQueryKey = ['ops', 'login-logs', pageState.appliedQuery] as const;
 
@@ -115,8 +123,8 @@ export function LoginLogsPage() {
   const handleManualRefresh = useManualRefetch(listQuery.refetch, {
     queryKey: listQueryKey,
     id: 'refresh-login-logs',
-    successMessage: '登录日志已刷新',
-    errorMessage: '刷新登录日志失败',
+    successMessage: t('ops:loginLogs.table.refreshed'),
+    errorMessage: t('ops:loginLogs.table.refreshFailed'),
   });
 
   useRestoreTabScroll('/ops/login-logs', !listQuery.isPending);
@@ -195,9 +203,9 @@ export function LoginLogsPage() {
         toolbar={
           <form noValidate onSubmit={handleSearch} className="flex flex-wrap items-center gap-2">
             <ClearableInput
-              aria-label="用户名"
-              placeholder="用户名"
-              clearLabel="清除用户名筛选"
+              aria-label={t('ops:loginLogs.filters.usernameAria')}
+              placeholder={t('ops:loginLogs.filters.usernamePlaceholder')}
+              clearLabel={t('ops:loginLogs.filters.clearUsername')}
               wrapperClassName="w-44"
               value={pageState.usernameInput}
               onChange={(e) =>
@@ -206,9 +214,9 @@ export function LoginLogsPage() {
             />
 
             <ClearableInput
-              aria-label="客户端 IP"
-              placeholder="客户端 IP"
-              clearLabel="清除客户端 IP 筛选"
+              aria-label={t('ops:loginLogs.filters.clientIpAria')}
+              placeholder={t('ops:loginLogs.filters.clientIpPlaceholder')}
+              clearLabel={t('ops:loginLogs.filters.clearClientIp')}
               wrapperClassName="w-36"
               value={pageState.clientIpInput}
               onChange={(e) =>
@@ -218,12 +226,12 @@ export function LoginLogsPage() {
 
             <ClearableSelect
               hasValue={pageState.actionInput !== 'all'}
-              clearLabel="清除动作筛选"
+              clearLabel={t('ops:loginLogs.filters.clearAction')}
               onClear={() => setPageState((prev) => ({ ...prev, actionInput: 'all' }))}
             >
               <Select
                 value={pageState.actionInput}
-                items={ACTION_FILTER_ITEMS}
+                items={actionFilterItems}
                 onValueChange={(value) =>
                   setPageState((prev) => ({
                     ...prev,
@@ -231,25 +239,25 @@ export function LoginLogsPage() {
                   }))
                 }
               >
-                <SelectTrigger aria-label="动作筛选" className="w-32">
+                <SelectTrigger aria-label={t('ops:loginLogs.filters.actionAria')} className="w-32">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">全部动作</SelectItem>
-                  <SelectItem value="login">账号登录</SelectItem>
-                  <SelectItem value="logout">退出登录</SelectItem>
+                  <SelectItem value="all">{actionFilterItems.all}</SelectItem>
+                  <SelectItem value="login">{actionFilterItems.login}</SelectItem>
+                  <SelectItem value="logout">{actionFilterItems.logout}</SelectItem>
                 </SelectContent>
               </Select>
             </ClearableSelect>
 
             <ClearableSelect
               hasValue={pageState.statusInput !== 'all'}
-              clearLabel="清除结果筛选"
+              clearLabel={t('ops:loginLogs.filters.clearStatus')}
               onClear={() => setPageState((prev) => ({ ...prev, statusInput: 'all' }))}
             >
               <Select
                 value={pageState.statusInput}
-                items={STATUS_FILTER_ITEMS}
+                items={statusFilterItems}
                 onValueChange={(value) =>
                   setPageState((prev) => ({
                     ...prev,
@@ -257,21 +265,21 @@ export function LoginLogsPage() {
                   }))
                 }
               >
-                <SelectTrigger aria-label="结果筛选" className="w-28">
+                <SelectTrigger aria-label={t('ops:loginLogs.filters.statusAria')} className="w-28">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">全部结果</SelectItem>
-                  <SelectItem value="1">成功</SelectItem>
-                  <SelectItem value="0">失败</SelectItem>
+                  <SelectItem value="all">{statusFilterItems.all}</SelectItem>
+                  <SelectItem value="1">{statusFilterItems['1']}</SelectItem>
+                  <SelectItem value="0">{statusFilterItems['0']}</SelectItem>
                 </SelectContent>
               </Select>
             </ClearableSelect>
 
             <ClearableInput
-              aria-label="链路 ID"
+              aria-label={t('ops:loginLogs.filters.requestIdAria')}
               placeholder="X-Request-Id"
-              clearLabel="清除链路 ID 筛选"
+              clearLabel={t('ops:loginLogs.filters.clearRequestId')}
               wrapperClassName="w-40"
               value={pageState.requestIdInput}
               onChange={(e) =>
@@ -303,17 +311,17 @@ export function LoginLogsPage() {
 
             <Button type="submit" variant="secondary">
               <Search aria-hidden="true" />
-              查询
+              {t('common:actions.search')}
             </Button>
             <Button type="button" variant="outline" onClick={handleReset}>
-              重置
+              {t('common:actions.reset')}
             </Button>
 
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              aria-label="刷新列表"
+              aria-label={t('ops:loginLogs.table.refreshAria')}
               className="ml-auto"
               disabled={listQuery.isFetching}
               onClick={() => void handleManualRefresh()}
@@ -332,11 +340,11 @@ export function LoginLogsPage() {
         isPending={listQuery.isPending}
         isError={listQuery.isError}
         isEmpty={items.length === 0}
-        loadingView={<LoadingView label="正在加载登录日志..." />}
+        loadingView={<LoadingView label={t('ops:loginLogs.table.loading')} />}
         errorView={
           <ErrorView
-            title="加载登录日志失败"
-            message={queryError instanceof Error ? queryError.message : '请稍后重试'}
+            title={t('ops:loginLogs.table.loadErrorTitle')}
+            message={queryError instanceof Error ? queryError.message : t('common:states.errorMessage')}
             requestId={requestId}
             onRetry={() => {
               void listQuery.refetch();
@@ -344,7 +352,10 @@ export function LoginLogsPage() {
           />
         }
         emptyView={
-          <EmptyView title="暂无登录日志" description="当前筛选条件下没有匹配的认证记录。" />
+          <EmptyView
+            title={t('ops:loginLogs.table.emptyTitle')}
+            description={t('ops:loginLogs.table.emptyDescription')}
+          />
         }
         pagination={
           <DataTablePagination
@@ -367,65 +378,73 @@ export function LoginLogsPage() {
         }
       >
         <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="w-20">ID</TableHead>
-                      <TableHead>用户</TableHead>
-                      <TableHead className="w-24">动作</TableHead>
-                      <TableHead className="w-24">结果</TableHead>
-                      <TableHead>原因</TableHead>
-                      <TableHead>客户端 IP</TableHead>
-                      <TableHead>时间</TableHead>
-                      {canView ? (
-                        <TableHead className="w-20 text-right">操作</TableHead>
-                      ) : null}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {items.map((item) => (
-                      <TableRow key={String(item.id)}>
-                        <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
-                          {String(item.id)}
-                        </TableCell>
-                        <TableCell>
-                          <div className="font-medium">{item.username || '—'}</div>
-                          {item.nickname ? (
-                            <div className="text-xs text-muted-foreground">{item.nickname}</div>
-                          ) : null}
-                        </TableCell>
-                        <TableCell>{item.action === 'logout' ? '退出登录' : '账号登录'}</TableCell>
-                        <TableCell>
-                          <Badge variant={item.status === 1 ? 'default' : 'destructive'}>
-                            {item.status === 1 ? '成功' : '失败'}
-                          </Badge>
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {item.reason || '—'}
-                        </TableCell>
-                        <TableCell className="font-mono text-xs tabular-nums">{item.client_ip || '—'}</TableCell>
-                        <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                          {formatDateTime(item.created_at)}
-                        </TableCell>
-                        {canView ? (
-                          <TableCell className="text-right">
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => {
-                                setDetailLogId(item.id);
-                                setDetailOpen(true);
-                              }}
-                            >
-                              <Eye className="mr-1 size-3.5" />
-                              详情
-                            </Button>
-                          </TableCell>
-                        ) : null}
-                      </TableRow>
-                    ))}
-                  </TableBody>
-          </Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-20">ID</TableHead>
+              <TableHead>{t('ops:loginLogs.table.user')}</TableHead>
+              <TableHead className="w-24">{t('ops:loginLogs.table.action')}</TableHead>
+              <TableHead className="w-24">{t('ops:loginLogs.table.result')}</TableHead>
+              <TableHead>{t('ops:loginLogs.table.reason')}</TableHead>
+              <TableHead>{t('ops:loginLogs.table.clientIp')}</TableHead>
+              <TableHead>{t('ops:loginLogs.table.time')}</TableHead>
+              {canView ? (
+                <TableHead className="w-20 text-right">{t('ops:loginLogs.table.actions')}</TableHead>
+              ) : null}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {items.map((item) => (
+              <TableRow key={String(item.id)}>
+                <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                  {String(item.id)}
+                </TableCell>
+                <TableCell>
+                  <div className="font-medium">{item.username || '—'}</div>
+                  {item.nickname ? (
+                    <div className="text-xs text-muted-foreground">{item.nickname}</div>
+                  ) : null}
+                </TableCell>
+                <TableCell>
+                  {item.action === 'logout'
+                    ? t('ops:loginLogs.filters.logout')
+                    : t('ops:loginLogs.filters.login')}
+                </TableCell>
+                <TableCell>
+                  <Badge variant={item.status === 1 ? 'default' : 'destructive'}>
+                    {item.status === 1
+                      ? t('ops:loginLogs.filters.success')
+                      : t('ops:loginLogs.filters.failed')}
+                  </Badge>
+                </TableCell>
+                <TableCell className="text-xs text-muted-foreground">
+                  {item.reason || '—'}
+                </TableCell>
+                <TableCell className="font-mono text-xs tabular-nums">
+                  {item.client_ip || '—'}
+                </TableCell>
+                <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                  {formatDateTime(item.created_at)}
+                </TableCell>
+                {canView ? (
+                  <TableCell className="text-right">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setDetailLogId(item.id);
+                        setDetailOpen(true);
+                      }}
+                    >
+                      <Eye className="mr-1 size-3.5" />
+                      {t('ops:loginLogs.table.detailButton')}
+                    </Button>
+                  </TableCell>
+                ) : null}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       </DataTableCard>
 
       <LogDetailDialog

@@ -3,11 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
+import { useTranslation } from 'react-i18next';
 import { ClearableInput } from '@/common/components/ClearableInput';
 import { ClearableTextarea } from '@/common/components/ClearableTextarea';
 import { ErrorView, LoadingView } from '@/common/components/StateViews';
 import { notify } from '@/common/feedback/notify';
 import { applyApiValidationErrors } from '@/common/forms/applyValidationErrors';
+import { useRevalidateErrorsOnLocaleChange } from '@/common/forms/useRevalidateErrorsOnLocaleChange';
 import { ApiError } from '@/common/http/errors';
 import { useSubmitLock } from '@/common/navigation/TabsProvider';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -31,14 +33,13 @@ import {
 import { Spinner } from '@/components/ui/spinner';
 import { createSystemRole, getSystemRole, updateSystemRole } from '../api/roles';
 import {
-  DATA_SCOPE_LABELS,
-  roleFormSchema,
+  createRoleFormSchema,
   type CreateRolePayload,
   type DataScopeValue,
   type DeptOptionNode,
-  type RoleGrantMenuNode,
   type RoleDetailRecord,
   type RoleFormValues,
+  type RoleGrantMenuNode,
   type RoleRecord,
   type UpdateRolePayload,
 } from '../types';
@@ -47,15 +48,10 @@ import { TreeCheckboxPicker, type TreeCheckboxNode } from './TreeCheckboxPicker'
 const CREATE_ROLE_MUTATION_KEY = ['system', 'roles', 'create'] as const;
 const UPDATE_ROLE_MUTATION_KEY = ['system', 'roles', 'update'] as const;
 
-const ROLE_STATUS_ITEMS: Record<'1' | '0', string> = {
-  '1': '启用',
-  '0': '禁用',
-};
-
 function mapMenusToCheckboxNodes(menus: readonly RoleGrantMenuNode[]): TreeCheckboxNode[] {
   return menus.map((menu) => ({
     id: String(menu.id),
-    label: menu.title,
+    label: menu.display_title ?? menu.title,
     meta: menu.permission_code ?? menu.route_path,
     selectable: menu.selectable,
     children: mapMenusToCheckboxNodes(menu.children),
@@ -75,8 +71,15 @@ export interface RoleFormDialogProps {
   editingRole: RoleRecord | null;
   menuTree: readonly RoleGrantMenuNode[];
   deptOptions: readonly DeptOptionNode[];
+  /** 当前语言授权菜单或部门选项处于加载态（限定在授权树区域展示且禁止保存，绝不卸载表单实例）。 */
   optionsLoading?: boolean;
+  /** 当前语言授权菜单或部门选项加载失败（限定在授权树区域展示错误与重试且禁止保存，绝不卸载表单实例）。 */
   optionsError?: Error | null;
+  /** 可选细分：菜单授权树独立加载/错误状态，未传时回退 optionsLoading/optionsError。 */
+  menuOptionsLoading?: boolean;
+  menuOptionsError?: Error | null;
+  deptOptionsLoading?: boolean;
+  deptOptionsError?: Error | null;
   onRetryOptions?: () => void;
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
@@ -86,6 +89,11 @@ function RoleFormBody({
   editingDetail,
   menuNodes,
   deptNodes,
+  menuLoading,
+  menuError,
+  deptLoading,
+  deptError,
+  onRetryOptions,
   isPending,
   onCreate,
   onUpdate,
@@ -95,13 +103,43 @@ function RoleFormBody({
   editingDetail: RoleDetailRecord | null;
   menuNodes: readonly TreeCheckboxNode[];
   deptNodes: readonly TreeCheckboxNode[];
+  menuLoading: boolean;
+  menuError: Error | null;
+  deptLoading: boolean;
+  deptError: Error | null;
+  onRetryOptions?: () => void;
   isPending: boolean;
   onCreate: (payload: CreateRolePayload) => Promise<RoleDetailRecord | undefined>;
-  onUpdate: (id: number | string, payload: UpdateRolePayload) => Promise<RoleDetailRecord | undefined>;
+  onUpdate: (
+    id: number | string,
+    payload: UpdateRolePayload
+  ) => Promise<RoleDetailRecord | undefined>;
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { t } = useTranslation(['system', 'common']);
   const [formError, setFormError] = useState<string | null>(null);
+
+  const schema = useMemo(() => createRoleFormSchema((key) => t(`system:${key}`)), [t]);
+
+  const dataScopeItems = useMemo<Record<DataScopeValue, string>>(
+    () => ({
+      '1': t('system:dataScope.1'),
+      '2': t('system:dataScope.2'),
+      '3': t('system:dataScope.3'),
+      '4': t('system:dataScope.4'),
+      '5': t('system:dataScope.5'),
+    }),
+    [t]
+  );
+
+  const roleStatusItems = useMemo<Record<'1' | '0', string>>(
+    () => ({
+      '1': t('common:status.enabled'),
+      '0': t('common:status.disabled'),
+    }),
+    [t]
+  );
 
   const initialScope: DataScopeValue = editingDetail
     ? (String(editingDetail.data_scope) as DataScopeValue)
@@ -112,9 +150,10 @@ function RoleFormBody({
     control,
     handleSubmit,
     setError,
+    trigger,
     formState: { errors },
   } = useForm<RoleFormValues>({
-    resolver: zodResolver(roleFormSchema),
+    resolver: zodResolver(schema),
     defaultValues: {
       code: editingDetail?.code ?? '',
       name: editingDetail?.name ?? '',
@@ -127,9 +166,19 @@ function RoleFormBody({
     },
   });
 
+  useRevalidateErrorsOnLocaleChange({
+    errors,
+    trigger,
+    disabled: isPending,
+  });
+
   const currentDataScope = useWatch({ control, name: 'data_scope' });
+  const optionsBlocked = menuLoading || menuError !== null || deptLoading || deptError !== null;
 
   const onSubmit = handleSubmit(async (values) => {
+    if (optionsBlocked) {
+      return;
+    }
     setFormError(null);
     const dataScopeNum = Number(values.data_scope);
     const basePayload: UpdateRolePayload = {
@@ -149,7 +198,9 @@ function RoleFormBody({
       if (!saved) {
         return;
       }
-      notify.success(editingDetail ? '角色信息与授权已更新' : '角色创建成功');
+      notify.success(
+        editingDetail ? t('system:roles.toasts.updated') : t('system:roles.toasts.created')
+      );
       onSaved();
       onClose();
     } catch (err: unknown) {
@@ -157,15 +208,19 @@ function RoleFormBody({
         return;
       }
       if (err instanceof ApiError) {
-        setFormError(err.message || '保存角色失败');
+        setFormError(err.message || t('system:roles.form.saveFailed'));
         return;
       }
-      setFormError('网络异常，请稍后重试。');
+      setFormError(t('system:roles.form.networkError'));
     }
   });
 
   return (
-    <form onSubmit={(e) => void onSubmit(e)} className="flex min-h-0 flex-1 flex-col gap-4" noValidate>
+    <form
+      onSubmit={(e) => void onSubmit(e)}
+      className="flex min-h-0 flex-1 flex-col gap-4"
+      noValidate
+    >
       <div className="min-h-0 flex-1 overflow-y-auto lg:grid lg:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] lg:gap-6 lg:overflow-hidden">
         <FieldGroup className="gap-3.5 lg:min-h-0 lg:overflow-y-auto lg:pr-2">
           {formError ? (
@@ -177,11 +232,11 @@ function RoleFormBody({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-1">
             <Field data-invalid={Boolean(errors.code) || undefined}>
-              <FieldLabel htmlFor="role-form-code">角色编码 (code)</FieldLabel>
+              <FieldLabel htmlFor="role-form-code">{t('system:roles.form.codeLabel')}</FieldLabel>
               <ClearableInput
                 id="role-form-code"
-                placeholder="例如：rd_manager"
-                clearLabel="清除角色编码"
+                placeholder={t('system:roles.form.codePlaceholder')}
+                clearLabel={t('system:roles.form.clearCode')}
                 aria-invalid={Boolean(errors.code)}
                 disabled={isPending || Boolean(editingDetail)}
                 readOnly={Boolean(editingDetail)}
@@ -191,11 +246,11 @@ function RoleFormBody({
             </Field>
 
             <Field data-invalid={Boolean(errors.name) || undefined}>
-              <FieldLabel htmlFor="role-form-name">角色名称</FieldLabel>
+              <FieldLabel htmlFor="role-form-name">{t('system:roles.form.nameLabel')}</FieldLabel>
               <ClearableInput
                 id="role-form-name"
-                placeholder="例如：研发主管"
-                clearLabel="清除角色名称"
+                placeholder={t('system:roles.form.namePlaceholder')}
+                clearLabel={t('system:roles.form.clearName')}
                 aria-invalid={Boolean(errors.name)}
                 disabled={isPending}
                 {...register('name')}
@@ -206,16 +261,24 @@ function RoleFormBody({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:grid-cols-2">
             <Field className="lg:col-span-2" data-invalid={Boolean(errors.data_scope) || undefined}>
-              <FieldLabel htmlFor="role-form-data-scope">数据权限范围</FieldLabel>
+              <FieldLabel htmlFor="role-form-data-scope">
+                {t('system:roles.form.dataScopeLabel')}
+              </FieldLabel>
               <Controller
                 control={control}
                 name="data_scope"
                 render={({ field }) => (
                   <Select
-                    items={DATA_SCOPE_LABELS}
+                    items={dataScopeItems}
                     value={field.value}
                     onValueChange={(val) => {
-                      if (val === '1' || val === '2' || val === '3' || val === '4' || val === '5') {
+                      if (
+                        val === '1' ||
+                        val === '2' ||
+                        val === '3' ||
+                        val === '4' ||
+                        val === '5'
+                      ) {
                         field.onChange(val);
                       }
                     }}
@@ -225,11 +288,11 @@ function RoleFormBody({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="1">全部数据</SelectItem>
-                      <SelectItem value="2">本部门及以下</SelectItem>
-                      <SelectItem value="3">仅本部门</SelectItem>
-                      <SelectItem value="4">仅本人</SelectItem>
-                      <SelectItem value="5">自定义部门</SelectItem>
+                      <SelectItem value="1">{dataScopeItems['1']}</SelectItem>
+                      <SelectItem value="2">{dataScopeItems['2']}</SelectItem>
+                      <SelectItem value="3">{dataScopeItems['3']}</SelectItem>
+                      <SelectItem value="4">{dataScopeItems['4']}</SelectItem>
+                      <SelectItem value="5">{dataScopeItems['5']}</SelectItem>
                     </SelectContent>
                   </Select>
                 )}
@@ -238,7 +301,7 @@ function RoleFormBody({
             </Field>
 
             <Field data-invalid={Boolean(errors.sort) || undefined}>
-              <FieldLabel htmlFor="role-form-sort">排序号</FieldLabel>
+              <FieldLabel htmlFor="role-form-sort">{t('system:roles.form.sortLabel')}</FieldLabel>
               <Input
                 id="role-form-sort"
                 type="number"
@@ -252,13 +315,15 @@ function RoleFormBody({
             </Field>
 
             <Field data-invalid={Boolean(errors.status) || undefined}>
-              <FieldLabel htmlFor="role-form-status">状态</FieldLabel>
+              <FieldLabel htmlFor="role-form-status">
+                {t('system:roles.form.statusLabel')}
+              </FieldLabel>
               <Controller
                 control={control}
                 name="status"
                 render={({ field }) => (
                   <Select
-                    items={ROLE_STATUS_ITEMS}
+                    items={roleStatusItems}
                     value={field.value}
                     onValueChange={(val) => {
                       if (val === '0' || val === '1') {
@@ -271,8 +336,8 @@ function RoleFormBody({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="1">启用</SelectItem>
-                      <SelectItem value="0">禁用</SelectItem>
+                      <SelectItem value="1">{t('common:status.enabled')}</SelectItem>
+                      <SelectItem value="0">{t('common:status.disabled')}</SelectItem>
                     </SelectContent>
                   </Select>
                 )}
@@ -283,31 +348,42 @@ function RoleFormBody({
 
           {currentDataScope === '5' ? (
             <Field data-invalid={Boolean(errors.dept_ids) || undefined}>
-              <FieldLabel>自定义数据权限部门（至少选 1 项）</FieldLabel>
-              <Controller
-                control={control}
-                name="dept_ids"
-                render={({ field }) => (
-                  <TreeCheckboxPicker
-                    ariaLabel="自定义部门树"
-                    nodes={deptNodes}
-                    selectedIds={field.value}
-                    onChange={(ids) => field.onChange(ids)}
-                    disabled={isPending}
-                    emptyText="暂无可选启用部门。"
-                  />
-                )}
-              />
+              <FieldLabel>{t('system:roles.form.deptGrantLabel')}</FieldLabel>
+              {deptError ? (
+                <ErrorView
+                  title={t('system:roles.form.optionsLoadFailed')}
+                  message={deptError.message}
+                  requestId={deptError instanceof ApiError ? deptError.requestId : null}
+                  onRetry={onRetryOptions}
+                />
+              ) : deptLoading ? (
+                <LoadingView label={t('system:roles.form.optionsLoading')} />
+              ) : (
+                <Controller
+                  control={control}
+                  name="dept_ids"
+                  render={({ field }) => (
+                    <TreeCheckboxPicker
+                      ariaLabel={t('system:roles.form.deptGrantAria')}
+                      nodes={deptNodes}
+                      selectedIds={field.value}
+                      onChange={(ids) => field.onChange(ids)}
+                      disabled={isPending}
+                      emptyText={t('system:roles.form.deptGrantEmpty')}
+                    />
+                  )}
+                />
+              )}
               <FieldError errors={[errors.dept_ids]} />
             </Field>
           ) : null}
 
           <Field data-invalid={Boolean(errors.remark) || undefined}>
-            <FieldLabel htmlFor="role-form-remark">备注</FieldLabel>
+            <FieldLabel htmlFor="role-form-remark">{t('system:roles.form.remarkLabel')}</FieldLabel>
             <ClearableTextarea
               id="role-form-remark"
-              placeholder="可选，不超过 255 字符"
-              clearLabel="清除备注"
+              placeholder={t('system:roles.form.remarkPlaceholder')}
+              clearLabel={t('system:roles.form.clearRemark')}
               aria-invalid={Boolean(errors.remark)}
               disabled={isPending}
               {...register('remark')}
@@ -315,44 +391,59 @@ function RoleFormBody({
             <FieldError errors={[errors.remark]} />
           </Field>
         </FieldGroup>
-        <Field className="mt-5 min-h-0 lg:mt-0 lg:h-full" data-invalid={Boolean(errors.menu_ids) || undefined}>
-          <FieldLabel>菜单与按钮功能权限</FieldLabel>
-          <Controller
-            control={control}
-            name="menu_ids"
-            render={({ field }) => (
-              <TreeCheckboxPicker
-                ariaLabel="菜单权限树"
-                nodes={menuNodes}
-                selectedIds={field.value}
-                onChange={(ids) => field.onChange(ids)}
-                disabled={isPending}
-                cascadeChildren
-                searchable
-                className="lg:flex-1"
-                scrollAreaClassName="h-[45dvh] max-h-[32rem] lg:h-auto lg:max-h-none lg:flex-1"
-                emptyText="暂无可分配菜单。"
-              />
-            )}
-          />
+
+        <Field
+          className="mt-5 min-h-0 lg:mt-0 lg:h-full"
+          data-invalid={Boolean(errors.menu_ids) || undefined}
+        >
+          <FieldLabel>{t('system:roles.form.menuGrantLabel')}</FieldLabel>
+          {menuError ? (
+            <ErrorView
+              title={t('system:roles.form.optionsLoadFailed')}
+              message={menuError.message}
+              requestId={menuError instanceof ApiError ? menuError.requestId : null}
+              onRetry={onRetryOptions}
+            />
+          ) : menuLoading ? (
+            <LoadingView label={t('system:roles.form.optionsLoading')} />
+          ) : (
+            <Controller
+              control={control}
+              name="menu_ids"
+              render={({ field }) => (
+                <TreeCheckboxPicker
+                  ariaLabel={t('system:roles.form.menuGrantAria')}
+                  nodes={menuNodes}
+                  selectedIds={field.value}
+                  onChange={(ids) => field.onChange(ids)}
+                  disabled={isPending}
+                  cascadeChildren
+                  searchable
+                  className="lg:flex-1"
+                  scrollAreaClassName="h-[45dvh] max-h-[32rem] lg:h-auto lg:max-h-none lg:flex-1"
+                  emptyText={t('system:roles.form.menuGrantEmpty')}
+                />
+              )}
+            />
+          )}
           <FieldError errors={[errors.menu_ids]} />
         </Field>
       </div>
 
       <DialogFooter>
         <Button type="button" variant="outline" disabled={isPending} onClick={onClose}>
-          取消
+          {t('common:actions.cancel')}
         </Button>
-        <Button type="submit" disabled={isPending}>
+        <Button type="submit" disabled={isPending || optionsBlocked}>
           {isPending ? (
             <>
               <Spinner aria-hidden="true" />
-              提交中...
+              {t('common:actions.submitting')}
             </>
           ) : editingDetail ? (
-            '保存修改'
+            t('common:actions.save')
           ) : (
-            '确认创建'
+            t('common:actions.create')
           )}
         </Button>
       </DialogFooter>
@@ -363,7 +454,9 @@ function RoleFormBody({
 /**
  * 角色新建与编辑授权对话框：
  * - 外层持有 useMutation 并在提交期间锁定关闭入口防重复提交；
- * - 编辑态自动拉取角色详情（含已绑定 menu_ids / dept_ids），所有 ID 保持十进制字符串防 64 位精度丢失。
+ * - 编辑态拉取角色详情（queryKey 不含 locale），表单实例 key 仅绑定角色标识，
+ *   语言切换及授权选项加载/失败/重试限定在授权树区域呈现，绝不卸载表单实例或清空已填草稿与勾选，
+ *   同时在当前语言选项未就绪时保持保存禁用。
  */
 export function RoleFormDialog({
   open,
@@ -372,10 +465,15 @@ export function RoleFormDialog({
   deptOptions,
   optionsLoading = false,
   optionsError = null,
+  menuOptionsLoading,
+  menuOptionsError,
+  deptOptionsLoading,
+  deptOptionsError,
   onRetryOptions,
   onOpenChange,
   onSaved,
 }: RoleFormDialogProps) {
+  const { t } = useTranslation('system');
   const queryClient = useQueryClient();
 
   const detailQuery = useQuery({
@@ -386,6 +484,11 @@ export function RoleFormDialog({
 
   const menuNodes = useMemo(() => mapMenusToCheckboxNodes(menuTree), [menuTree]);
   const deptNodes = useMemo(() => mapDeptsToCheckboxNodes(deptOptions), [deptOptions]);
+
+  const effectiveMenuLoading = menuOptionsLoading ?? optionsLoading;
+  const effectiveMenuError = menuOptionsError !== undefined ? menuOptionsError : optionsError;
+  const effectiveDeptLoading = deptOptionsLoading ?? optionsLoading;
+  const effectiveDeptError = deptOptionsError !== undefined ? deptOptionsError : optionsError;
 
   const createMutation = useMutation({
     mutationKey: CREATE_ROLE_MUTATION_KEY,
@@ -424,33 +527,41 @@ export function RoleFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange} disablePointerDismissal={isPending}>
-      <DialogContent showCloseButton={!isPending} className="flex h-[90dvh] max-h-[90dvh] flex-col overflow-hidden sm:max-w-6xl">
+      <DialogContent
+        showCloseButton={!isPending}
+        className="flex h-[90dvh] max-h-[90dvh] flex-col overflow-hidden sm:max-w-6xl"
+      >
         <DialogHeader>
-          <DialogTitle>{editingRole ? '编辑角色与授权' : '新建角色'}</DialogTitle>
+          <DialogTitle>
+            {editingRole ? t('roles.form.editTitle') : t('roles.form.createTitle')}
+          </DialogTitle>
         </DialogHeader>
 
-        {!open ? null : optionsError ? (
-          <ErrorView title="加载授权选项失败" message={optionsError.message}
-            requestId={optionsError instanceof ApiError ? optionsError.requestId : null}
-            onRetry={onRetryOptions} />
-        ) : optionsLoading ? (
-          <LoadingView label="正在加载授权选项..." />
-        ) : editingRole ? (
+        {!open ? null : editingRole ? (
           detailQuery.isPending ? (
-            <LoadingView label="正在加载角色授权详情..." />
+            <LoadingView label={t('roles.form.detailLoading')} />
           ) : detailQuery.isError ? (
             <ErrorView
-              title="加载角色详情失败"
-              message={detailQuery.error instanceof Error ? detailQuery.error.message : '加载失败'}
+              title={t('roles.form.detailLoadFailed')}
+              message={
+                detailQuery.error instanceof Error
+                  ? detailQuery.error.message
+                  : t('roles.form.detailLoadFailed')
+              }
               requestId={detailQuery.error instanceof ApiError ? detailQuery.error.requestId : null}
               onRetry={() => void detailQuery.refetch()}
             />
           ) : (
             <RoleFormBody
-              key={`edit-role-${editingRole.id}-${String(detailQuery.dataUpdatedAt)}`}
+              key={`edit-role-${String(editingRole.id)}`}
               editingDetail={detailQuery.data}
               menuNodes={menuNodes}
               deptNodes={deptNodes}
+              menuLoading={effectiveMenuLoading}
+              menuError={effectiveMenuError}
+              deptLoading={effectiveDeptLoading}
+              deptError={effectiveDeptError}
+              onRetryOptions={onRetryOptions}
               isPending={isPending}
               onCreate={handleCreate}
               onUpdate={handleUpdate}
@@ -464,6 +575,11 @@ export function RoleFormDialog({
             editingDetail={null}
             menuNodes={menuNodes}
             deptNodes={deptNodes}
+            menuLoading={effectiveMenuLoading}
+            menuError={effectiveMenuError}
+            deptLoading={effectiveDeptLoading}
+            deptError={effectiveDeptError}
+            onRetryOptions={onRetryOptions}
             isPending={isPending}
             onCreate={handleCreate}
             onUpdate={handleUpdate}

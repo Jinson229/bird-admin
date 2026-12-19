@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\module\ops\validator;
 
 use app\common\exception\ValidationException;
+use app\common\i18n\Translator;
 use app\common\validation\PaginationValidator;
 use app\module\ops\table\LoginLogTable;
 
@@ -54,7 +55,7 @@ final class LoginLogListValidator
         $action = null;
         if (array_key_exists('action', $input) && $input['action'] !== null && $input['action'] !== '') {
             if (!is_string($input['action']) || !in_array(strtolower(trim($input['action'])), ['login', 'logout'], true)) {
-                $errors['action'][] = 'action must be either login or logout.';
+                $errors['action'][] = Translator::trans('custom_rules.login_action_enum', [], 'ops_validation');
             } else {
                 $action = strtolower(trim($input['action']));
             }
@@ -67,7 +68,7 @@ final class LoginLogListValidator
             } elseif (is_string($input['status']) && in_array(trim($input['status']), ['0', '1'], true)) {
                 $status = (int) trim($input['status']);
             } else {
-                $errors['status'][] = 'status must be 0 or 1.';
+                $errors['status'][] = Translator::trans('custom_rules.status_binary', [], 'ops_validation');
             }
         }
 
@@ -76,7 +77,7 @@ final class LoginLogListValidator
         $sortBy = LoginLogTable::COL_CREATED_AT;
         if (array_key_exists('sort_by', $input) && $input['sort_by'] !== null && $input['sort_by'] !== '') {
             if (!is_string($input['sort_by']) || !in_array(trim($input['sort_by']), LoginLogTable::SORTABLE_COLUMNS, true)) {
-                $errors['sort_by'][] = 'sort_by is not in allowed sortable columns.';
+                $errors['sort_by'][] = Translator::trans('custom_rules.sort_by_invalid', [], 'ops_validation');
             } else {
                 $sortBy = trim($input['sort_by']);
             }
@@ -86,14 +87,17 @@ final class LoginLogListValidator
         $sortDir = 'desc';
         if (array_key_exists('sort_dir', $input) && $input['sort_dir'] !== null && $input['sort_dir'] !== '') {
             if (!is_string($input['sort_dir']) || !in_array(strtolower(trim($input['sort_dir'])), ['asc', 'desc'], true)) {
-                $errors['sort_dir'][] = 'sort_dir must be asc or desc.';
+                $errors['sort_dir'][] = Translator::trans('custom_rules.sort_dir_enum', [], 'ops_validation');
             } else {
                 $sortDir = strtolower(trim($input['sort_dir'])) === 'asc' ? 'asc' : 'desc';
             }
         }
 
         if ($errors !== []) {
-            throw new ValidationException('Validation failed', $errors);
+            $firstGroup = reset($errors);
+            $firstMessage = $firstGroup[0] ?? Translator::trans('http.validation_failed');
+
+            throw new ValidationException($firstMessage, $errors);
         }
 
         return [
@@ -121,7 +125,8 @@ final class LoginLogListValidator
             return null;
         }
         if (!is_string($input[$field])) {
-            $errors[$field][] = sprintf('%s must be a string.', $field);
+            $fieldLabel = Translator::trans('attributes.' . $field, [], 'ops_validation');
+            $errors[$field][] = Translator::trans('custom_rules.string_required', ['field' => $fieldLabel], 'ops_validation');
 
             return null;
         }
@@ -130,7 +135,12 @@ final class LoginLogListValidator
             return null;
         }
         if (mb_strlen($trimmed, 'UTF-8') > $maxLength) {
-            $errors[$field][] = sprintf('%s must not exceed %d characters.', $field, $maxLength);
+            $fieldLabel = Translator::trans('attributes.' . $field, [], 'ops_validation');
+            $errors[$field][] = Translator::trans(
+                'custom_rules.max_length',
+                ['field' => $fieldLabel, 'max' => $maxLength],
+                'ops_validation'
+            );
 
             return null;
         }

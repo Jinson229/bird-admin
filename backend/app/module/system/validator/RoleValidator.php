@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace app\module\system\validator;
 
 use app\common\exception\ValidationException;
+use app\common\i18n\Translator;
 use app\common\validation\BaseValidator;
 use app\module\system\enum\DataScopeType;
 use app\module\system\enum\UserStatus;
@@ -106,8 +107,9 @@ final class RoleValidator extends BaseValidator
         if ($raw === null) {
             return [];
         }
+        $fieldLabel = Translator::trans('attributes.' . $field, [], 'system_validation');
         if (!is_array($raw)) {
-            $errors[$field][] = sprintf('The %s field must be an array of positive integer IDs.', $field);
+            $errors[$field][] = Translator::trans('custom_rules.id_array_required', ['field' => $fieldLabel], 'system_validation');
 
             return [];
         }
@@ -115,13 +117,13 @@ final class RoleValidator extends BaseValidator
         $unique = [];
         foreach ($raw as $item) {
             if (is_bool($item)) {
-                $errors[$field][] = sprintf('The %s field must contain only positive integer IDs.', $field);
+                $errors[$field][] = Translator::trans('custom_rules.id_array_positive_only', ['field' => $fieldLabel], 'system_validation');
 
                 return [];
             }
             if (is_int($item)) {
                 if ($item < 1) {
-                    $errors[$field][] = sprintf('The %s field must contain only positive integer IDs.', $field);
+                    $errors[$field][] = Translator::trans('custom_rules.id_array_positive_only', ['field' => $fieldLabel], 'system_validation');
 
                     return [];
                 }
@@ -132,7 +134,7 @@ final class RoleValidator extends BaseValidator
                 $trimmed = trim($item);
                 $parsed = filter_var($trimmed, FILTER_VALIDATE_INT);
                 if (!is_int($parsed) || $parsed < 1) {
-                    $errors[$field][] = sprintf('The %s field contains an out-of-range integer ID.', $field);
+                    $errors[$field][] = Translator::trans('custom_rules.id_array_out_of_range', ['field' => $fieldLabel], 'system_validation');
 
                     return [];
                 }
@@ -140,7 +142,7 @@ final class RoleValidator extends BaseValidator
                 continue;
             }
 
-            $errors[$field][] = sprintf('The %s field must contain only positive integer IDs.', $field);
+            $errors[$field][] = Translator::trans('custom_rules.id_array_positive_only', ['field' => $fieldLabel], 'system_validation');
 
             return [];
         }
@@ -202,13 +204,14 @@ final class RoleValidator extends BaseValidator
 
         if ($scene === 'update' && array_key_exists('code', $prepared)) {
             if (!is_string($prepared['code']) || strtolower($prepared['code']) !== strtolower((string) $existingCode)) {
-                $extraErrors['code'][] = 'The role code is immutable and cannot be modified after creation.';
+                $extraErrors['code'][] = Translator::trans('custom_rules.role_code_immutable', [], 'system_validation');
             }
         }
 
         foreach (['data_scope', 'sort', 'status'] as $intField) {
             if (array_key_exists($intField, $prepared) && is_bool($prepared[$intField])) {
-                $extraErrors[$intField][] = sprintf('The %s field must be a valid integer.', $intField);
+                $fieldLabel = Translator::trans('attributes.' . $intField, [], 'system_validation');
+                $extraErrors[$intField][] = Translator::trans('custom_rules.valid_integer', ['field' => $fieldLabel], 'system_validation');
             }
         }
 
@@ -236,9 +239,9 @@ final class RoleValidator extends BaseValidator
         $dataScope = (int) $validated['data_scope'];
         if ($dataScope === DataScopeType::CUSTOM->value) {
             if ($scene === 'create' && $deptIds === []) {
-                $extraErrors['dept_ids'][] = 'Custom data scope requires at least one department ID.';
+                $extraErrors['dept_ids'][] = Translator::trans('custom_rules.custom_scope_requires_depts', [], 'system_validation');
             } elseif ($scene === 'update' && array_key_exists('dept_ids', $prepared) && $deptIds === []) {
-                $extraErrors['dept_ids'][] = 'Custom data scope requires at least one department ID.';
+                $extraErrors['dept_ids'][] = Translator::trans('custom_rules.custom_scope_requires_depts', [], 'system_validation');
             }
         }
 

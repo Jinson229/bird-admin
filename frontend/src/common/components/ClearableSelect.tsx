@@ -1,6 +1,7 @@
 import { cn } from 'cn';
 import { X } from 'lucide-react';
 import { useRef, type MouseEvent, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 
 export interface ClearableSelectProps {
@@ -28,11 +29,13 @@ export function ClearableSelect({
   hasValue,
   clearable = true,
   disabled = false,
-  clearLabel = '清除选择',
+  clearLabel,
   onClear,
   className,
   children,
 }: ClearableSelectProps) {
+  const { t } = useTranslation('common');
+  const resolvedClearLabel = clearLabel ?? t('controls.clearSelect');
   const containerRef = useRef<HTMLDivElement | null>(null);
   const showClear = clearable && hasValue && !disabled;
 
@@ -69,7 +72,7 @@ export function ClearableSelect({
           type="button"
           variant="ghost"
           size="icon-xs"
-          aria-label={clearLabel}
+          aria-label={resolvedClearLabel}
           onPointerDown={(event) => event.stopPropagation()}
           onMouseDown={(event) => {
             event.preventDefault();

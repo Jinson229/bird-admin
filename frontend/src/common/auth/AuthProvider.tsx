@@ -12,6 +12,9 @@ import { notify } from '@/common/feedback/notify';
 import { bindHttpAuthBridge, type HttpAuthBridgeBinding } from '@/common/http/authBridge';
 import { httpClient } from '@/common/http/client';
 import { ApiAuthError, ApiError } from '@/common/http/errors';
+import { i18n } from '@/common/i18n';
+import { getActiveLocale } from '@/common/i18n/localeBridge';
+import { normalizeSupportedLocale, type SupportedLocale } from '@/common/i18n/types';
 
 export const AUTH_TOKEN_STORAGE_KEY = 'bird_admin_token';
 
@@ -21,6 +24,7 @@ export interface BackendAuthMenuNode {
   code: string;
   type: number;
   title: string;
+  is_custom_title?: boolean | number;
   icon?: string | null;
   route_path?: string | null;
   permission_code?: string | null;
@@ -34,11 +38,40 @@ export interface AuthMenuNode {
   code: string;
   type: 1 | 2;
   title: string;
+  /** 后端标记该节点标题是否为运维手工改名或自定义菜单；缺失时默认 false（兼容旧测试夹具）。 */
+  isCustomTitle?: boolean;
   icon: string | null;
   routePath: string | null;
   permissionCode: string | null;
   sort: number;
   children: readonly AuthMenuNode[];
+}
+
+/** 携带显式载荷语言元数据的认证用户结果（登录、启动恢复、刷新共用）。 */
+export interface AuthUserWithLocale {
+  readonly user: AuthUser;
+  readonly menusLocale: SupportedLocale | null;
+}
+
+export type FetchCurrentUserResult = AuthUser | AuthUserWithLocale;
+
+function isAuthUserWithLocale(value: FetchCurrentUserResult): value is AuthUserWithLocale {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'user' in value &&
+    'menusLocale' in value &&
+    typeof (value as AuthUserWithLocale).user === 'object' &&
+    (value as AuthUserWithLocale).user !== null
+  );
+}
+
+/** 统一解析单次认证响应的动态菜单语言：优先响应头 Content-Language，缺失/非法时回退本次请求语言快照。 */
+export function resolveMenusLocaleFromMeta(
+  contentLanguage: SupportedLocale | null,
+  requestLocale: SupportedLocale
+): SupportedLocale {
+  return contentLanguage ?? requestLocale;
 }
 
 /** 后端认证载荷中的 5 档数据权限汇总结构（snake_case）。 */
@@ -108,6 +141,7 @@ export function mapBackendAuthMenus(
       code: node.code,
       type: node.type,
       title: node.title,
+      isCustomTitle: Boolean(node.is_custom_title),
       icon: node.icon ?? null,
       routePath: node.route_path ?? null,
       permissionCode: node.permission_code ?? null,
@@ -159,10 +193,20 @@ export interface HydrateErrorInfo {
   requestId: string | null;
 }
 
+/** refreshUser 可选守卫参数：用于按目标语言与协调轮次阻断在途过期刷新回写或触发 401。 */
+export interface RefreshUserOptions {
+  /** 期望的目标语言；若响应返回时当前活动语言已不再是该值，则丢弃过期的状态回写与 401 处理。 */
+  readonly expectedLocale?: SupportedLocale;
+  /** 可选自定义轮次有效性断言（如协调器代次校验）；返回 false 时丢弃过期响应与 401 处理。 */
+  readonly isCurrentRound?: () => boolean;
+}
+
 export interface AuthContextValue {
   status: AuthStatus;
   token: string | null;
   user: AuthUser | null;
+  /** 当前权威 user.menus 载荷所属语言（null 表示兼容夹具未提供语言元数据，默认视为匹配）。 */
+  menusLocale: SupportedLocale | null;
   isAuthenticated: boolean;
   /** 认证会话世代（每次退出、401 清理或切换账号递增），用于标签与页面状态严格隔离旧会话写回。 */
   sessionEpoch: number;
@@ -170,12 +214,12 @@ export interface AuthContextValue {
   getSessionEpoch: () => number;
   hydrateError: HydrateErrorInfo | null;
   hasPermission: (code?: string) => boolean;
-  setSession: (token: string, user: AuthUser) => void;
+  setSession: (token: string, user: AuthUser, menusLocale?: SupportedLocale | null) => void;
   clearSession: () => void;
   logout: () => Promise<void>;
   retryHydrate: () => void;
-  /** 重新拉取当前会话信息（含最新导航菜单树与部门名称），具备会话世代与序号双防乱序保护。 */
-  refreshUser: () => Promise<AuthUser>;
+  /** 重新拉取当前会话信息（含最新导航菜单树、部门名称与载荷语言），具备会话世代、序号及可选语言/轮次守卫保护。 */
+  refreshUser: (options?: RefreshUserOptions) => Promise<AuthUser>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -224,28 +268,38 @@ function isAbortError(err: unknown): boolean {
 export interface AuthProviderProps {
   children: ReactNode;
   /** 测试显式预设会话；不传时按生产模式自动从 localStorage 恢复。 */
-  initialSession?: { token: string; user: AuthUser } | null;
+  initialSession?: { token: string; user: AuthUser; menusLocale?: SupportedLocale | null } | null;
   /** 兼容旧测试的显式预设令牌（与 initialUser 同时传入非空值时跳过自动恢复）。 */
   initialToken?: string | null;
   /** 兼容旧测试的显式预设用户。 */
   initialUser?: AuthUser | null;
+  /** 可选显式预设动态菜单所属语言（不传时为 null，兼容旧测试夹具）。 */
+  initialMenusLocale?: SupportedLocale | null;
   /** 测试环境显式关闭 localStorage 自动恢复。 */
   disableAutoHydrate?: boolean;
-  /** 可选注入当前会话拉取器（默认请求 GET /api/v1/auth/me）。 */
-  fetchCurrentUser?: (token: string, signal: AbortSignal) => Promise<AuthUser>;
+  /** 可选注入当前会话拉取器（默认请求 GET /api/v1/auth/me 并透传 Content-Language / 请求语言快照）。 */
+  fetchCurrentUser?: (token: string, signal: AbortSignal) => Promise<FetchCurrentUserResult>;
   /** 可选注入服务端登出请求器（默认请求 POST /api/v1/auth/logout）。 */
   performLogout?: (token: string) => Promise<void>;
   /** 会话切换或退出时触发的清理回调（由 AppProviders 注入用于取消并清空 TanStack Query 缓存）。 */
   onSessionChange?: () => void;
 }
 
-async function defaultFetchCurrentUser(token: string, signal: AbortSignal): Promise<AuthUser> {
-  const raw = await httpClient.get<BackendAuthUser>('/api/v1/auth/me', {
-    signal,
-    headers: { Authorization: `Bearer ${token}` },
-    skipUnauthorizedHandler: true,
-  });
-  return mapBackendAuthUser(raw);
+async function defaultFetchCurrentUser(
+  token: string,
+  signal: AbortSignal
+): Promise<AuthUserWithLocale> {
+  const { data: raw, contentLanguage, requestLocale } =
+    await httpClient.requestWithMeta<BackendAuthUser>('/api/v1/auth/me', {
+      method: 'GET',
+      signal,
+      headers: { Authorization: `Bearer ${token}` },
+      skipUnauthorizedHandler: true,
+    });
+  return {
+    user: mapBackendAuthUser(raw),
+    menusLocale: resolveMenusLocaleFromMeta(contentLanguage, requestLocale),
+  };
 }
 
 async function defaultPerformLogout(token: string): Promise<void> {
@@ -259,6 +313,7 @@ interface InitialAuthState {
   status: AuthStatus;
   token: string | null;
   user: AuthUser | null;
+  menusLocale: SupportedLocale | null;
   shouldHydrate: boolean;
 }
 
@@ -268,6 +323,9 @@ function resolveInitialState(props: AuthProviderProps): InitialAuthState {
       status: 'authenticated',
       token: props.initialSession.token,
       user: props.initialSession.user,
+      menusLocale:
+        normalizeSupportedLocale(props.initialSession.menusLocale ?? props.initialMenusLocale) ??
+        null,
       shouldHydrate: false,
     };
   }
@@ -277,6 +335,7 @@ function resolveInitialState(props: AuthProviderProps): InitialAuthState {
       status: 'authenticated',
       token: props.initialToken,
       user: props.initialUser,
+      menusLocale: normalizeSupportedLocale(props.initialMenusLocale) ?? null,
       shouldHydrate: false,
     };
   }
@@ -286,6 +345,7 @@ function resolveInitialState(props: AuthProviderProps): InitialAuthState {
       status: 'unauthenticated',
       token: null,
       user: null,
+      menusLocale: null,
       shouldHydrate: false,
     };
   }
@@ -296,6 +356,7 @@ function resolveInitialState(props: AuthProviderProps): InitialAuthState {
       status: 'hydrating',
       token: stored,
       user: null,
+      menusLocale: null,
       shouldHydrate: true,
     };
   }
@@ -304,6 +365,7 @@ function resolveInitialState(props: AuthProviderProps): InitialAuthState {
     status: 'unauthenticated',
     token: null,
     user: null,
+    menusLocale: null,
     shouldHydrate: false,
   };
 }
@@ -324,6 +386,7 @@ export function AuthProvider(props: AuthProviderProps) {
   const [status, setStatus] = useState<AuthStatus>(initial.status);
   const [token, setToken] = useState<string | null>(initial.token);
   const [user, setUser] = useState<AuthUser | null>(initial.user);
+  const [menusLocale, setMenusLocale] = useState<SupportedLocale | null>(initial.menusLocale);
   const [hydrateError, setHydrateError] = useState<HydrateErrorInfo | null>(null);
   const [hydrateAttempt, setHydrateAttempt] = useState<number>(() => (initial.shouldHydrate ? 1 : 0));
   const [sessionEpoch, setSessionEpoch] = useState<number>(0);
@@ -362,13 +425,14 @@ export function AuthProvider(props: AuthProviderProps) {
     tokenRef.current = null;
     setToken(null);
     setUser(null);
+    setMenusLocale(null);
     setHydrateError(null);
     setStatus('unauthenticated');
     onSessionChangeRef.current?.();
   }, [abortHydration]);
 
   const setSession = useCallback(
-    (nextToken: string, nextUser: AuthUser) => {
+    (nextToken: string, nextUser: AuthUser, nextMenusLocale?: SupportedLocale | null) => {
       const prevToken = tokenRef.current;
       sessionEpochRef.current += 1;
       setSessionEpoch(sessionEpochRef.current);
@@ -378,6 +442,7 @@ export function AuthProvider(props: AuthProviderProps) {
       tokenRef.current = nextToken;
       setToken(nextToken);
       setUser(nextUser);
+      setMenusLocale(normalizeSupportedLocale(nextMenusLocale) ?? null);
       setHydrateError(null);
       setStatus('authenticated');
       if (prevToken !== nextToken) {
@@ -410,6 +475,7 @@ export function AuthProvider(props: AuthProviderProps) {
     tokenRef.current = null;
     setToken(null);
     setUser(null);
+    setMenusLocale(null);
     setHydrateError(null);
     setStatus('unauthenticated');
     onSessionChangeRef.current?.();
@@ -423,39 +489,62 @@ export function AuthProvider(props: AuthProviderProps) {
     }
   }, [abortHydration]);
 
-  const refreshUser = useCallback(async (): Promise<AuthUser> => {
-    const activeToken = tokenRef.current;
-    if (!activeToken) {
-      throw new ApiAuthError('Authentication required', 40100, null);
-    }
-
-    const epoch = sessionEpochRef.current;
-    const seq = ++refreshSeqRef.current;
-    const controller = new AbortController();
-
-    try {
-      const fetchedUser = await fetchCurrentUserRef.current(activeToken, controller.signal);
-      // 仅当会话世代与最新刷新序号均未变化时回写状态，丢弃同会话乱序旧响应与跨会话迟到响应
-      if (epoch === sessionEpochRef.current && seq === refreshSeqRef.current) {
-        setUser(fetchedUser);
-        setHydrateError(null);
-        setStatus('authenticated');
+  const refreshUser = useCallback(
+    async (options?: RefreshUserOptions): Promise<AuthUser> => {
+      const activeToken = tokenRef.current;
+      if (!activeToken) {
+        throw new ApiAuthError('Authentication required', 40100, null);
       }
-      return fetchedUser;
-    } catch (err: unknown) {
-      if (
-        epoch === sessionEpochRef.current &&
-        seq === refreshSeqRef.current &&
-        err instanceof ApiAuthError
-      ) {
-        // 仅当触发 401 的是当前会话最新一次刷新请求时才清理凭证，防止旧刷新迟到 401 误踢已成功的新会话
-        clearSession();
-        notify.warning('登录状态已过期，请重新登录', { id: 'auth-session-expired' });
+
+      const epoch = sessionEpochRef.current;
+      const seq = ++refreshSeqRef.current;
+      const controller = new AbortController();
+      const expectedLocale = options?.expectedLocale;
+      const isCurrentRound = options?.isCurrentRound;
+
+      const isRequestStillCurrent = (): boolean => {
+        if (epoch !== sessionEpochRef.current || seq !== refreshSeqRef.current) {
+          return false;
+        }
+        if (expectedLocale !== undefined && getActiveLocale() !== expectedLocale) {
+          return false;
+        }
+        if (isCurrentRound !== undefined && !isCurrentRound()) {
+          return false;
+        }
+        return true;
+      };
+
+      try {
+        const fetchedResult = await fetchCurrentUserRef.current(activeToken, controller.signal);
+        const fetchedUser = isAuthUserWithLocale(fetchedResult)
+          ? fetchedResult.user
+          : fetchedResult;
+        const fetchedLocale = isAuthUserWithLocale(fetchedResult)
+          ? normalizeSupportedLocale(fetchedResult.menusLocale) ?? null
+          : null;
+        // 仅当会话世代、最新刷新序号及语言/轮次守卫均有效时原子回写 user 与 menusLocale，
+        // 防止“中 -> 英(在途) -> 中”来回切换后过期英文响应覆写当前中文状态
+        if (isRequestStillCurrent()) {
+          setUser(fetchedUser);
+          setMenusLocale(fetchedLocale);
+          setHydrateError(null);
+          setStatus('authenticated');
+        }
+        return fetchedUser;
+      } catch (err: unknown) {
+        if (isRequestStillCurrent() && err instanceof ApiAuthError) {
+          // 仅当触发 401 的刷新仍属于当前有效会话、最新序号及当前目标语言/轮次时才清理凭证，
+          // 防止旧语言或已取消轮次的迟到 401 误踢当前正常会话
+          clearSession();
+          notify.warning(i18n.t('common:sse.sessionExpired'), { id: 'auth-session-expired' });
+        }
+        // 网络故障或 5xx 保留当前已认证状态、原菜单载荷与本地令牌，原样向上抛出供调用方弹非阻塞告警
+        throw err;
       }
-      // 网络故障或 5xx 保留当前已认证状态与本地令牌，原样向上抛出供调用方弹非阻塞告警
-      throw err;
-    }
-  }, [clearSession]);
+    },
+    [clearSession]
+  );
 
   useEffect(() => {
     if (hydrateAttempt === 0) {
@@ -473,13 +562,20 @@ export function AuthProvider(props: AuthProviderProps) {
 
     void fetchCurrentUserRef
       .current(targetToken, controller.signal)
-      .then((fetchedUser) => {
+      .then((fetchedResult) => {
         if (epoch !== sessionEpochRef.current || controller.signal.aborted) {
           return;
         }
+        const fetchedUser = isAuthUserWithLocale(fetchedResult)
+          ? fetchedResult.user
+          : fetchedResult;
+        const fetchedLocale = isAuthUserWithLocale(fetchedResult)
+          ? normalizeSupportedLocale(fetchedResult.menusLocale) ?? null
+          : null;
         tokenRef.current = targetToken;
         setToken(targetToken);
         setUser(fetchedUser);
+        setMenusLocale(fetchedLocale);
         setHydrateError(null);
         setStatus('authenticated');
       })
@@ -495,15 +591,18 @@ export function AuthProvider(props: AuthProviderProps) {
           tokenRef.current = null;
           setToken(null);
           setUser(null);
+          setMenusLocale(null);
           setHydrateError(null);
           setStatus('unauthenticated');
           onSessionChangeRef.current?.();
-          notify.warning('登录状态已过期，请重新登录', { id: 'auth-session-expired' });
+          notify.warning(i18n.t('common:sse.sessionExpired'), { id: 'auth-session-expired' });
           return;
         }
 
         const message =
-          err instanceof Error && err.message !== '' ? err.message : '恢复登录状态失败，请稍后重试。';
+          err instanceof Error && err.message !== ''
+            ? err.message
+            : i18n.t('common:states.hydrateFailedMessage');
         const requestId = err instanceof ApiError ? err.requestId : null;
         setHydrateError({ message, requestId });
         setStatus('error');
@@ -527,7 +626,7 @@ export function AuthProvider(props: AuthProviderProps) {
           return;
         }
         clearSessionRef.current();
-        notify.warning('登录状态已过期，请重新登录', { id: 'auth-session-expired' });
+        notify.warning(i18n.t('common:sse.sessionExpired'), { id: 'auth-session-expired' });
       },
     };
     return bindHttpAuthBridge(binding);
@@ -556,6 +655,7 @@ export function AuthProvider(props: AuthProviderProps) {
       status,
       token,
       user,
+      menusLocale,
       isAuthenticated: status === 'authenticated' && Boolean(token && user),
       sessionEpoch,
       getSessionEpoch,
@@ -571,6 +671,7 @@ export function AuthProvider(props: AuthProviderProps) {
       status,
       token,
       user,
+      menusLocale,
       sessionEpoch,
       getSessionEpoch,
       hydrateError,

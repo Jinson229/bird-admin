@@ -7,6 +7,8 @@ namespace app\common\exception;
 use app\common\http\JsonResponder;
 use app\common\http\middleware\CorsMiddleware;
 use app\common\http\RequestId;
+use app\common\i18n\RequestLocale;
+use app\common\i18n\Translator;
 use Illuminate\Database\RecordNotFoundException;
 use support\exception\InputTypeException;
 use support\exception\InputValueException;
@@ -21,7 +23,8 @@ use Webman\Http\Response;
 
 /**
  * 全局异常渲染器：将自研异常与 Webman/Illuminate 框架异常统一转为标准 JSON 信封，
- * 始终附带 X-Request-Id 与受控 CORS 响应头，且在非 debug 模式下屏蔽内部细节。
+ * 按当前请求语言输出兜底错误消息，始终附带 X-Request-Id、Content-Language 与受控 CORS 响应头，
+ * 且在非 debug 模式下屏蔽内部细节。
  */
 final class Handler extends ExceptionHandler
 {
@@ -40,8 +43,12 @@ final class Handler extends ExceptionHandler
     public function render(Request $request, Throwable $exception): Response
     {
         $requestId = RequestId::resolve($request);
-        $headers = [RequestId::HEADER => $requestId];
-        $response = $this->buildErrorResponse($exception, $headers);
+        $locale = RequestLocale::ensureFromRequest($request);
+        $headers = [
+            RequestId::HEADER => $requestId,
+            RequestLocale::CONTENT_HEADER => RequestLocale::toHttpTag($locale),
+        ];
+        $response = $this->buildErrorResponse($exception, $headers, $locale);
         CorsMiddleware::applyResponseHeaders($request, $response);
 
         return $response;
@@ -50,7 +57,7 @@ final class Handler extends ExceptionHandler
     /**
      * @param array<string, string> $headers
      */
-    private function buildErrorResponse(Throwable $exception, array $headers): Response
+    private function buildErrorResponse(Throwable $exception, array $headers, string $locale): Response
     {
         if ($exception instanceof ValidationException) {
             return JsonResponder::error(
@@ -63,7 +70,9 @@ final class Handler extends ExceptionHandler
         }
 
         if ($exception instanceof WebmanValidationException) {
-            $message = $exception->getMessage() !== '' ? $exception->getMessage() : 'Validation failed';
+            $message = $exception->getMessage() !== ''
+                ? $exception->getMessage()
+                : Translator::trans('http.validation_failed', [], Translator::DOMAIN_COMMON, $locale);
 
             return JsonResponder::error(
                 42200,
@@ -79,7 +88,9 @@ final class Handler extends ExceptionHandler
             || $exception instanceof InputValueException
             || $exception instanceof MissingInputException
         ) {
-            $message = $exception->getMessage() !== '' ? $exception->getMessage() : 'Invalid input parameter';
+            $message = $exception->getMessage() !== ''
+                ? $exception->getMessage()
+                : Translator::trans('http.invalid_input', [], Translator::DOMAIN_COMMON, $locale);
 
             return JsonResponder::error(
                 42200,
@@ -107,7 +118,7 @@ final class Handler extends ExceptionHandler
         ) {
             return JsonResponder::error(
                 40400,
-                'Resource not found',
+                Translator::trans('http.not_found', [], Translator::DOMAIN_COMMON, $locale),
                 404,
                 null,
                 $headers
@@ -116,7 +127,7 @@ final class Handler extends ExceptionHandler
 
         $message = $this->debug && $exception->getMessage() !== ''
             ? $exception->getMessage()
-            : 'Internal server error';
+            : Translator::trans('http.internal_error', [], Translator::DOMAIN_COMMON, $locale);
 
         return JsonResponder::error(
             50000,

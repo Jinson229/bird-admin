@@ -8,6 +8,7 @@ use app\common\audit\AuditLog;
 use app\common\auth\AuthContext;
 use app\common\exception\AuthException;
 use app\common\http\JsonResponder;
+use app\common\i18n\Translator;
 use app\module\system\service\UserService;
 use app\module\system\validator\ResetPasswordValidator;
 use app\module\system\validator\UserListValidator;
@@ -47,7 +48,7 @@ final class UserController
         return JsonResponder::success($this->resolveService()->detail($id, $actor));
     }
 
-    #[AuditLog('新建管理员')]
+    #[AuditLog('system.user.create')]
     public function store(Request $request): Response
     {
         $actor = self::requireAuthContext();
@@ -59,7 +60,7 @@ final class UserController
         return JsonResponder::success($this->resolveService()->create($validated, $actor));
     }
 
-    #[AuditLog('编辑管理员')]
+    #[AuditLog('system.user.update')]
     public function update(Request $request, int $id): Response
     {
         $actor = self::requireAuthContext();
@@ -71,7 +72,7 @@ final class UserController
         return JsonResponder::success($this->resolveService()->update($actor, $id, $validated));
     }
 
-    #[AuditLog('重置管理员密码', recordBody: false)]
+    #[AuditLog('system.user.reset_password', recordBody: false)]
     public function resetPassword(Request $request, int $id): Response
     {
         $actor = self::requireAuthContext();
@@ -85,7 +86,7 @@ final class UserController
         return JsonResponder::success(null, 'Password reset');
     }
 
-    #[AuditLog('强制管理员下线')]
+    #[AuditLog('system.user.kick')]
     public function kick(Request $request, int $id): Response
     {
         $actor = self::requireAuthContext();
@@ -94,7 +95,7 @@ final class UserController
         return JsonResponder::success(null, 'User sessions revoked');
     }
 
-    #[AuditLog('删除管理员')]
+    #[AuditLog('system.user.delete')]
     public function destroy(Request $request, int $id): Response
     {
         $actor = self::requireAuthContext();
@@ -107,7 +108,7 @@ final class UserController
     {
         $ctx = AuthContext::current();
         if ($ctx === null) {
-            throw new AuthException('Authentication required');
+            throw new AuthException(Translator::trans('auth.authentication_required'));
         }
 
         return $ctx;
